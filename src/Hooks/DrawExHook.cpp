@@ -276,9 +276,13 @@ DEFINE_HOOK(0x707480, TechnoClass_BlitVoxelSprite_Springy, 0x5)
 		: (spanCols > 0.5 ? status->MySpringyData.ShearY / spanCols : 0.0);
 	status->SpringySlopeValid = true;
 
+	// 锚定规则回到 0090d4f 那版：一律相对「绘制基准点」做变换，不用枢轴线。
+	// 主体/炮塔/炮管的基准点是临时表面中心，影子的基准点是它自己的屏幕落点 ——
+	// 两者在屏幕上是同一个点，所以只要都相对各自基准点、用同一个斜率和同一套跨度，
+	// 它们就天然同步（这正是旧版缩放时影子不会盖住/挖掉车身的原因）。
 	VoxelCacheStruct* pScaled = SpringyVoxelSprite::Transform(pSprite, scaleW, scaleH,
 		status->MySpringyData.ShearX, status->MySpringyData.ShearY, status->MySpringyData.ShearMode,
-		spanRows, spanCols, pivotY, box);
+		spanRows, spanCols, 0.0, box);
 	if (!pScaled)
 	{
 		// 精灵格式与预期不符时放弃变形、按原精灵画：画面退化成没有效果，但不能出错
