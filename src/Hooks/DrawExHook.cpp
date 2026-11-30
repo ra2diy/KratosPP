@@ -143,42 +143,51 @@ DEFINE_HOOK(0x707235, TechnoClass_DrawVoxel_PrewarmSkipComposite, 0x5)
 }
 
 
-// 影子的缓存未命中路径与本体不一样：它把原尺寸影子合成到绘制表面（0x707432）之后，
-// 还会建精灵、存缓存，然后**自己重入一遍**（0x706EBF 调 0x706BD0），那一遍命中、
-// 走 0x707480 贴图。也就是说影子这一帧本来就会画出缩放后的那张，多出来的只有先落的
-// 那一笔原尺寸——放大后它会在缩放版周围留一圈基准大小的残影。
-//
-// 所以影子不需要本体的「预置」：只要把那一笔掐掉就行。标记在光栅化调用之前打，
-// 由合成点消费，不跨调用残留
-DEFINE_HOOK(0x706D27, TechnoClass_DrawVoxelShadow_SpringySkipRaw, 0x5)
+// 影子放大（2026-12-01 定案）：不改成品精灵，改「光栅化矩阵」。
+// 入口参数 7（[esp+0x1C]）是 Matrix3D*：row0/row1 是体素坐标到屏幕 X/Y 的基，
+// 把前三个分量乘倍率，引擎就会自己光栅化出一张放大的影子（形状/抖动/行编码全由引擎产生）。
+// 键（入口 +0xC；函数内部读的是 [esp+0x58]，已 sub 0x3C 并压了 4 个寄存器）设为 -1 =
+// 跳过影子缓存、每次重新光栅化；否则朝向不变时会命中旧矩阵建出的缓存，影子不放大。
+// 预置那一趟仍要跳过整个影子绘制。
+DEFINE_HOOK(0x706BD0, TechnoClass_DrawVoxelShadow_Springy, 0x5)
 {
-	GET(int, shadowKey, EBX);
-	GET(TechnoClass*, pTechno, ESI);
+	if (SpringyVoxelCache::Prewarming())
+	{
+		const DWORD ret = R->Stack<DWORD>(0);
+		R->ESP(R->ESP() + 4 + 0x2C);
+		return ret;
+	}
 
-	// key == -1（DisableVoxelCache / 类型上关了缓存）时引擎不建精灵、也不会重入，
-	// 那一笔是这张影子唯一的绘制，不能掐
-	SpringyVoxelCache::SkipShadowComposite() =
-		shadowKey != -1 && SpringyHelper::GetSnapshot(pTechno) != nullptr;
+	GET(TechnoClass*, pTechno, ECX);
 
-	return 0;
-}
-
-
-// 0x707280 收尾处把光栅化结果合成到绘制表面的那一条 call（与本体同一条函数）
-DEFINE_HOOK(0x707432, TechnoClass_DrawVoxelShadow_SpringySkipComposite, 0x5)
-{
-	if (!SpringyVoxelCache::SkipShadowComposite())
+	TechnoStatus* status = nullptr;
+	if (!TryGetStatus<TechnoExt>(pTechno, status) || !status->MySpringyData.Active)
 	{
 		return 0;
 	}
 
-	// 只消费一次：紧跟着的重入那一趟走的是贴图，不会再到 0x707280
-	SpringyVoxelCache::SkipShadowComposite() = false;
+	double scaleW = 1.0;
+	double scaleH = 1.0;
+	SpringyHelper::GetRenderScales(status->MySpringyData, scaleW, scaleH);
+	if (scaleW == 1.0)
+	{
+		return 0;
+	}
 
-	// 同 0x707235：`call 0x4AF2A0` 固定 `ret 0x2C`，跳过它就把 11 个 dword 参数抹掉
-	R->ESP(R->ESP() + 0x2C);
-	return 0x707437;
+	if (float* m = reinterpret_cast<float*>(R->Stack<DWORD>(0x1C)))
+	{
+		m[0] = static_cast<float>(m[0] * scaleW);
+		m[1] = static_cast<float>(m[1] * scaleW);
+		m[2] = static_cast<float>(m[2] * scaleW);
+		m[4] = static_cast<float>(m[4] * scaleW);
+		m[5] = static_cast<float>(m[5] * scaleW);
+		m[6] = static_cast<float>(m[6] * scaleW);
+	}
+
+	R->Stack<DWORD>(0xC, 0xFFFFFFFF);
+	return 0;
 }
+
 
 
 // 体素精灵的贴图点。全游戏只有两个调用者：0x706866（主体 / 炮塔 / 炮管）、
@@ -217,6 +226,18 @@ DEFINE_HOOK(0x707480, TechnoClass_BlitVoxelSprite_Springy, 0x5)
 	SpringyHelper::GetRenderScales(status->MySpringyData, scaleW, scaleH);
 
 	GET_STACK(VoxelCacheStruct*, pSprite, 0x4);
+
+	// 影子（基准点不是临时表面中心）交给引擎按矩阵光栅化，这里一律不替换它的精灵
+	{
+		GET_STACK(int*, pBaseEarly, 0x8);
+		DSurface* pTempEarly = DSurface::Temp;
+		if (!(pTempEarly && pBaseEarly
+			&& pBaseEarly[0] == pTempEarly->GetWidth() / 2
+			&& pBaseEarly[1] == pTempEarly->GetHeight() / 2))
+		{
+			return 0;
+		}
+	}
 	if (!pSprite)
 	{
 		return 0;
