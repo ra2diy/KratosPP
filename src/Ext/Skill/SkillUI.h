@@ -61,6 +61,7 @@ public:
 	void Cancel();
 	void BeginTargeting(uint64_t skillId, uint8_t targetKind);
 	void CancelTargeting();
+	void EndTargeting();
 	void ProcessTargetingInput();
 	bool IsTargeting() const;
 	bool ConsumeSuppressClick();
@@ -95,6 +96,7 @@ public:
 	int ButtonHeight = 48;
 	int Spacing = 4;
 	int MaxSlots = 32;
+	int GroupSwitchKey = 0xC0; // VK_OEM_3 (~/`)
 
 	int BarX = 0;
 	int BarY = 0;

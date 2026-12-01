@@ -46,10 +46,12 @@ public:
 
 	bool HasPendingCast() const;
 	void CancelPendingCast();
+	void OnNewOrder();
 
 	struct PendingCastData
 	{
 		bool Active = false;
+		bool IssuingCommand = false;
 		uint64_t SkillId = 0;
 		uint8_t Kind = 0;
 		CellStruct Cell{};

@@ -405,12 +405,22 @@ void SkillStatus::ApplyEffects(const SkillTypeData* data, TargetClass target, Ce
 
 	if (data->EffectWeaponIsOnTurret && this->pTechno->HasTurret())
 	{
-		const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), pTarget->GetCoords());
+		CoordStruct targetPos = pTarget->GetCoords();
+		if (data->TargetType == SkillTargetType::Ground)
+		{
+			if (CellClass* targetCell = MapClass::Instance->GetCellAt(cell))
+			{
+				targetPos = targetCell->GetCoords();
+			}
+		}
+
+		const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), targetPos);
 		FacingClass buffer{};
 		if (FacingClass* turret = this->pTechno->TurretFacing(&buffer))
 		{
 			turret->SetCurrent(dir);
 		}
+		this->pTechno->SecondaryFacing.SetCurrent(dir);
 	}
 
 	WeaponTypeExt::TypeData weaponData = *GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(data->EffectWeapon);
@@ -500,6 +510,14 @@ void SkillStatus::CancelPendingCast()
 	this->Pending = {};
 }
 
+void SkillStatus::OnNewOrder()
+{
+	if (this->Pending.Active && !this->Pending.IssuingCommand)
+	{
+		this->CancelPendingCast();
+	}
+}
+
 bool SkillStatus::IsInRange(const CellStruct& targetCell, int range)
 {
 	if (!this->pTechno)
@@ -518,34 +536,22 @@ bool SkillStatus::IsInRange(const CellStruct& targetCell, int range)
 
 void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
 {
-	if (!this->pTechno || range <= 0)
+	(void)range;
+	if (!this->pTechno)
 	{
 		return;
 	}
 
-	const CellStruct myCell = CellClass::Coord2Cell(this->pTechno->GetCoords());
-	const int dx = targetCell.X - myCell.X;
-	const int dy = targetCell.Y - myCell.Y;
-	const int ax = dx < 0 ? -dx : dx;
-	const int ay = dy < 0 ? -dy : dy;
-	const int distance = ax > ay ? ax : ay;
-	if (distance <= range)
+	CellClass* pTargetCell = MapClass::Instance->GetCellAt(targetCell);
+	if (pTargetCell)
 	{
-		return;
-	}
-
-	CellStruct moveCell = targetCell;
-	moveCell.X -= dx * range / distance;
-	moveCell.Y -= dy * range / distance;
-	this->Pending.MoveCell = moveCell;
-
-	CellClass* pCell = MapClass::Instance->GetCellAt(moveCell);
-	if (pCell)
-	{
-		this->pTechno->SetDestination(pCell, true);
+		this->Pending.IssuingCommand = true;
+		const bool ok = this->pTechno->ClickedMission(Mission::Move, nullptr, pTargetCell, nullptr);
+		this->Pending.IssuingCommand = false;
+		Debug::Log("[SkillMove] ClickedMission target=%d,%d result=%d mission=%d\n",
+			targetCell.X, targetCell.Y, ok ? 1 : 0, static_cast<int>(this->pTechno->CurrentMission));
 	}
 }
-
 void SkillStatus::ProcessPendingCast()
 {
 	if (!this->Pending.Active || !this->pTechno)
@@ -573,13 +579,20 @@ void SkillStatus::ProcessPendingCast()
 	if (this->IsInRange(this->Pending.Cell, data->Range))
 	{
 		const PendingCastData pending = this->Pending;
+		this->pTechno->Guard();
 		this->CancelPendingCast();
 		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target);
 		return;
 	}
 
 	FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
-	if (foot && !foot->Destination)
+	if (!foot)
+	{
+		this->MoveToRange(this->Pending.Cell, data->Range);
+		return;
+	}
+
+	if (foot->CurrentMission == Mission::Stop || foot->CurrentMission == Mission::Guard)
 	{
 		this->MoveToRange(this->Pending.Cell, data->Range);
 	}
