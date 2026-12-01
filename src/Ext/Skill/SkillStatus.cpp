@@ -77,11 +77,14 @@ void SkillStatus::OnUpdate()
 			}
 		}
 	}
+
+	ProcessPendingCast();
 }
 
 void SkillStatus::Clean()
 {
 	TechnoScript::Clean();
+	this->CancelPendingCast();
 	this->Runtimes.clear();
 }
 
@@ -309,7 +312,7 @@ bool SkillStatus::CanCast(uint64_t skillId)
 	}
 
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	if (!data || data->TargetType != SkillTargetType::Self)
+	if (!data)
 	{
 		return false;
 	}
@@ -392,10 +395,13 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
-	// v1: only Self target; Ground/Object aiming is the next slice.
-	if (targetKind != 0 || data->TargetType != SkillTargetType::Self)
+	const bool kindOk =
+		(data->TargetType == SkillTargetType::Self && targetKind == 0)
+		|| (data->TargetType == SkillTargetType::Ground && targetKind == 1)
+		|| (data->TargetType == SkillTargetType::Object && targetKind == 2);
+	if (!kindOk)
 	{
-		Debug::Log("[Skill] [%s] cast ignored: target kind %d is not implemented yet\n",
+		Debug::Log("[Skill] [%s] cast ignored: target kind %d does not match TargetType\n",
 			data->ID.c_str(), static_cast<int>(targetKind));
 		return;
 	}
@@ -413,4 +419,136 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	this->ApplyEffects(data, target, cell);
 
 	Debug::Log("[Skill] [%s] cast by [%s]\n", data->ID.c_str(), this->pTechno->GetTechnoType()->ID);
+}
+
+void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target)
+{
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data || !this->pTechno || !this->CanCast(skillId))
+	{
+		return;
+	}
+
+	const bool kindOk =
+		(data->TargetType == SkillTargetType::Self && targetKind == 0)
+		|| (data->TargetType == SkillTargetType::Ground && targetKind == 1)
+		|| (data->TargetType == SkillTargetType::Object && targetKind == 2);
+	if (!kindOk)
+	{
+		return;
+	}
+
+	if (data->TargetType == SkillTargetType::Self)
+	{
+		this->ExecuteCast(skillId, targetKind, cell, target);
+		return;
+	}
+
+	if (data->Range > 0 && !this->IsInRange(cell, data->Range))
+	{
+		this->Pending.Active = true;
+		this->Pending.SkillId = skillId;
+		this->Pending.Kind = targetKind;
+		this->Pending.Cell = cell;
+		this->Pending.Target = target;
+		this->MoveToRange(cell, data->Range);
+		return;
+	}
+
+	this->ExecuteCast(skillId, targetKind, cell, target);
+}
+
+bool SkillStatus::HasPendingCast() const
+{
+	return this->Pending.Active;
+}
+
+void SkillStatus::CancelPendingCast()
+{
+	this->Pending = {};
+}
+
+bool SkillStatus::IsInRange(const CellStruct& targetCell, int range)
+{
+	if (!this->pTechno)
+	{
+		return false;
+	}
+
+	const CellStruct myCell = CellClass::Coord2Cell(this->pTechno->GetCoords());
+	const int dx = targetCell.X - myCell.X;
+	const int dy = targetCell.Y - myCell.Y;
+	const int ax = dx < 0 ? -dx : dx;
+	const int ay = dy < 0 ? -dy : dy;
+	const int distance = ax > ay ? ax : ay;
+	return range <= 0 || distance <= range;
+}
+
+void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
+{
+	if (!this->pTechno || range <= 0)
+	{
+		return;
+	}
+
+	const CellStruct myCell = CellClass::Coord2Cell(this->pTechno->GetCoords());
+	const int dx = targetCell.X - myCell.X;
+	const int dy = targetCell.Y - myCell.Y;
+	const int ax = dx < 0 ? -dx : dx;
+	const int ay = dy < 0 ? -dy : dy;
+	const int distance = ax > ay ? ax : ay;
+	if (distance <= range)
+	{
+		return;
+	}
+
+	CellStruct moveCell = targetCell;
+	moveCell.X -= dx * range / distance;
+	moveCell.Y -= dy * range / distance;
+	this->Pending.MoveCell = moveCell;
+
+	CellClass* pCell = MapClass::Instance->GetCellAt(moveCell);
+	if (pCell)
+	{
+		this->pTechno->SetDestination(pCell, true);
+	}
+}
+
+void SkillStatus::ProcessPendingCast()
+{
+	if (!this->Pending.Active || !this->pTechno)
+	{
+		return;
+	}
+
+	SkillTypeData* data = SkillTypeRegistry::Get(this->Pending.SkillId);
+	if (!data)
+	{
+		this->CancelPendingCast();
+		return;
+	}
+
+	if (this->Pending.Kind == 2)
+	{
+		ObjectClass* target = this->Pending.Target.As_Object();
+		if (!target || !target->IsAlive || target->InLimbo)
+		{
+			this->CancelPendingCast();
+			return;
+		}
+	}
+
+	if (this->IsInRange(this->Pending.Cell, data->Range))
+	{
+		const PendingCastData pending = this->Pending;
+		this->CancelPendingCast();
+		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target);
+		return;
+	}
+
+	FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
+	if (foot && !foot->Destination)
+	{
+		this->MoveToRange(this->Pending.Cell, data->Range);
+	}
 }

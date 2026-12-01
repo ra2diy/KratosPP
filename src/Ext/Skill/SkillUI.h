@@ -59,6 +59,11 @@ public:
 	void OpenSet(const std::string& id);
 	void Back();
 	void Cancel();
+	void BeginTargeting(uint64_t skillId, uint8_t targetKind);
+	void CancelTargeting();
+	void ProcessTargetingInput();
+	bool IsTargeting() const;
+	bool ConsumeSuppressClick();
 	bool IsMouseOver() const;
 
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);
@@ -71,6 +76,12 @@ public:
 	TechnoClass* Subject = nullptr;
 	TechnoTypeClass* ActiveGroupType = nullptr;
 	std::vector<TechnoClass*> ActiveUnits{};
+	bool Targeting = false;
+	uint64_t TargetingSkill = 0;
+	uint8_t TargetingKind = 0;
+	std::vector<TechnoClass*> TargetingUnits{};
+	bool TargetingWaitRelease = true;
+	bool SuppressNextClick = false;
 	CommandSetData* CurrentSet = nullptr;
 	std::vector<CommandSetData*> SetStack{};
 	int SubMenuX = 0;

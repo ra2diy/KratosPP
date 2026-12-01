@@ -84,3 +84,15 @@ DEFINE_HOOK(0x4AE51E, DisplayClass_GetToolTip_SkillUI, 0x6)
 
 	return 0;
 }
+DEFINE_HOOK(0x692419, DisplayClass_ProcessClickCoords_SkillTargeting, 0x7)
+{
+	enum { DoNothing = 0x6925FC };
+
+	if (SkillUIManager::Instance.IsTargeting()
+		|| SkillUIManager::Instance.ConsumeSuppressClick())
+	{
+		return DoNothing;
+	}
+
+	return 0;
+}

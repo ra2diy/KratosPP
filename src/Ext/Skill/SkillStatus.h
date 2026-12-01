@@ -38,10 +38,27 @@ public:
 	/// <summary>按钮是否应标灰。</summary>
 	bool IsDisabled(uint64_t skillId);
 
-	/// <summary>同步事件收端/发端共用的执行入口。v1 只支持 TargetType=Self。</summary>
+	/// <summary>同步事件收端/发端共用的执行入口。</summary>
 	void ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target);
 
+	/// <summary>目标确认入口：射程内直接施法，射程外先走到射程边缘。</summary>
+	void RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target);
+
+	bool HasPendingCast() const;
+	void CancelPendingCast();
+
+	struct PendingCastData
+	{
+		bool Active = false;
+		uint64_t SkillId = 0;
+		uint8_t Kind = 0;
+		CellStruct Cell{};
+		TargetClass Target{};
+		CellStruct MoveCell{};
+	};
+
 	std::map<uint64_t, SkillRuntime> Runtimes{};
+	PendingCastData Pending{};
 
 #pragma region save/load
 	template <typename T>
@@ -71,5 +88,8 @@ private:
 	bool CanPay(const SkillTypeData* data);
 	bool Pay(const SkillTypeData* data);
 	void ApplyEffects(const SkillTypeData* data, TargetClass target, CellStruct cell);
+	void ProcessPendingCast();
+	bool IsInRange(const CellStruct& targetCell, int range);
+	void MoveToRange(const CellStruct& targetCell, int range);
 	AttachEffect* GetAE();
 };

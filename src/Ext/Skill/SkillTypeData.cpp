@@ -110,6 +110,8 @@ namespace
 		}
 		data.EffectAE = ReadString(reader, "EffectAE", "");
 		data.EffectAETargetSelf = uppercase(ReadString(reader, "EffectAETarget", "Self")) != "TARGET";
+		const std::string repeat = uppercase(ReadString(reader, "Repeat", "No"));
+		data.Repeat = repeat == "YES" || repeat == "TRUE" || repeat == "1";
 
 		data.RequireAE = reader->GetList<std::string>("RequireAE", {});
 		data.RequireMark = reader->GetList<std::string>("RequireMark", {});

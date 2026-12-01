@@ -282,7 +282,10 @@ void SkillButton::OnMouseEnter()
 		toolTip->SaveTimerDelay();
 		toolTip->SetTimerDelay(0);
 	}
-	MouseClass::Instance->UpdateCursor(MouseCursorType::Default, false);
+	if (MouseClass* mouse = MouseClass::Instance)
+	{
+		mouse->UpdateCursor(MouseCursorType::Default, false);
+	}
 }
 
 void SkillButton::OnMouseLeave()
@@ -296,7 +299,10 @@ void SkillButton::OnMouseLeave()
 	{
 		toolTip->RestoreTimeDelay();
 	}
-	MouseClass::Instance->UpdateCursor(MouseCursorType::Default, false);
+	if (MouseClass* mouse = MouseClass::Instance)
+	{
+		mouse->UpdateCursor(MouseCursorType::Default, false);
+	}
 }
 
 bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
@@ -447,6 +453,8 @@ void SkillUIManager::Hide()
 
 void SkillUIManager::Update()
 {
+	ProcessTargetingInput();
+
 	struct CasterGroup
 	{
 		TechnoTypeClass* Type;
@@ -917,6 +925,14 @@ void SkillUIManager::OnButtonClick(int slot)
 		return;
 	}
 
+	const SkillTypeData* skill = SkillTypeRegistry::Get(button->Button->SkillId);
+	if (skill && skill->TargetType != SkillTargetType::Self)
+	{
+		this->BeginTargeting(button->Button->SkillId,
+			skill->TargetType == SkillTargetType::Object ? 2 : 1);
+		return;
+	}
+
 	if (this->ActiveUnits.empty())
 	{
 		this->ActiveUnits.push_back(button->Subject);
@@ -969,6 +985,154 @@ void SkillUIManager::Cancel()
 	this->CurrentSet = nullptr;
 	this->SubMenuX = 0;
 	this->SubMenuY = 0;
+}
+
+void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind)
+{
+	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data || data->TargetType == SkillTargetType::Self)
+	{
+		return;
+	}
+
+	this->TargetingUnits = this->ActiveUnits;
+	if (this->TargetingUnits.empty() && this->Subject)
+	{
+		this->TargetingUnits.push_back(this->Subject);
+	}
+	if (this->TargetingUnits.empty())
+	{
+		return;
+	}
+
+	this->Targeting = true;
+	this->TargetingSkill = skillId;
+	this->TargetingKind = targetKind;
+	this->TargetingWaitRelease = true;
+	this->SuppressNextClick = false;
+	if (MouseClass* mouse = MouseClass::Instance)
+	{
+		mouse->UpdateCursor(MouseCursorType::Attack, false);
+	}
+}
+
+void SkillUIManager::CancelTargeting()
+{
+	this->Targeting = false;
+	this->TargetingSkill = 0;
+	this->TargetingKind = 0;
+	this->TargetingUnits.clear();
+	this->TargetingWaitRelease = true;
+	if (MouseClass* mouse = MouseClass::Instance)
+	{
+		mouse->UpdateCursor(MouseCursorType::Default, false);
+	}
+}
+
+bool SkillUIManager::IsTargeting() const
+{
+	return this->Targeting;
+}
+
+bool SkillUIManager::ConsumeSuppressClick()
+{
+	const bool value = this->SuppressNextClick;
+	this->SuppressNextClick = false;
+	return value;
+}
+
+void SkillUIManager::ProcessTargetingInput()
+{
+	if (!this->Targeting)
+	{
+		return;
+	}
+
+	static bool leftWasDown = false;
+	static bool rightWasDown = false;
+
+	if (GetAsyncKeyState(VK_ESCAPE) & 0x8000)
+	{
+		this->CancelTargeting();
+		return;
+	}
+
+	const bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+	if (rightDown && !rightWasDown)
+	{
+		this->CancelTargeting();
+		rightWasDown = rightDown;
+		return;
+	}
+	rightWasDown = rightDown;
+
+	const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+	if (this->TargetingWaitRelease)
+	{
+		if (!leftDown)
+		{
+			this->TargetingWaitRelease = false;
+		}
+		leftWasDown = leftDown;
+		return;
+	}
+
+	if (leftDown && !leftWasDown)
+	{
+		CellClass* pCell = nullptr;
+		if (WWMouseClass* mouse = WWMouseClass::Instance)
+		{
+			pCell = MapClass::Instance->GetTargetCell(mouse->XY1);
+		}
+		if (!pCell)
+		{
+			leftWasDown = leftDown;
+			return;
+		}
+
+		const CellStruct cell = pCell->MapCoords;
+		uint8_t kind = this->TargetingKind;
+		TargetClass target{};
+		if (kind == 2)
+		{
+			ObjectClass* object = pCell->GetContent();
+			if (!object)
+			{
+				leftWasDown = leftDown;
+				return;
+			}
+			target = TargetClass(object);
+		}
+		else
+		{
+			kind = 1;
+			target = TargetClass(cell);
+		}
+
+		for (TechnoClass* unit : this->TargetingUnits)
+		{
+			SkillCastEvent::Raise(unit, this->TargetingSkill,
+				static_cast<SkillCastEvent::TargetKind>(kind), cell,
+				kind == 2 ? static_cast<AbstractClass*>(pCell->GetContent()) : nullptr);
+		}
+
+		this->SuppressNextClick = true;
+		const SkillTypeData* data = SkillTypeRegistry::Get(this->TargetingSkill);
+		if (!data || !data->Repeat)
+		{
+			this->CancelTargeting();
+		}
+		else
+		{
+			this->TargetingWaitRelease = true;
+			if (MouseClass* mouse = MouseClass::Instance)
+	{
+		mouse->UpdateCursor(MouseCursorType::Attack, false);
+	}
+		}
+	}
+
+	leftWasDown = leftDown;
 }
 
 void SkillUIManager::Back()
