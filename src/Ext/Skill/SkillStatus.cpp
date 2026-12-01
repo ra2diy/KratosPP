@@ -291,6 +291,10 @@ bool SkillStatus::Pay(const SkillTypeData* data)
 			return false;
 		}
 		--runtime->ChargeCount;
+		if (runtime->ChargeCount < data->MaxCharges && runtime->RechargeTimer <= 0)
+		{
+			runtime->RechargeTimer = data->ChargeTime;
+		}
 	}
 
 	runtime->Cooldown = std::max(0, data->Cooldown);

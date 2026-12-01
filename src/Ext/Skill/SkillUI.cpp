@@ -93,13 +93,17 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
+	const bool noCharges = cast && skill && skill->MaxCharges > 0 && runtime->ChargeCount <= 0;
+
 	DSurface* surface = DSurface::Composite;
 	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
-	surface->FillRect(&rect, Drawing::RGB_To_Int(32, 32, 32));
+	surface->FillRect(&rect, noCharges
+		? Drawing::RGB_To_Int(72, 72, 72)
+		: Drawing::RGB_To_Int(32, 32, 32));
 
 	bool drewIcon = false;
 
-	if (!this->Button->Icon.empty())
+	if (!noCharges && !this->Button->Icon.empty())
 	{
 		if (!this->Button->IconSHPLoaded)
 		{
@@ -122,7 +126,7 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
-	if (!drewIcon && !this->Button->IconPCX.empty())
+	if (!noCharges && !drewIcon && !this->Button->IconPCX.empty())
 	{
 		if (!this->Button->IconLoaded)
 		{
@@ -142,9 +146,43 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
-	surface->DrawRect(&rect, this->IsHovering
-		? Drawing::RGB_To_Int(240, 220, 120)
-		: Drawing::RGB_To_Int(180, 180, 180));
+	if (cast && !noCharges && skill->MaxCharges > 0 && skill->ChargeTime > 0
+		&& runtime->ChargeCount < skill->MaxCharges)
+	{
+		static SHPStruct* clockSHP = nullptr;
+		static bool clockChecked = false;
+		if (!clockChecked)
+		{
+			clockChecked = true;
+			clockSHP = FileSystem::LoadSHPFile("gclock2.shp");
+			if (!clockSHP)
+			{
+				Debug::Log("[CommandButton] gclock2.shp not found, charge clock disabled\n");
+			}
+		}
+
+		if (clockSHP && clockSHP->Frames > 1)
+		{
+			const int remain = std::clamp(runtime->RechargeTimer, 0, skill->ChargeTime);
+			const float progress = 1.0f - static_cast<float>(remain) / static_cast<float>(skill->ChargeTime);
+			const int lastFrame = std::max(1, static_cast<int>(clockSHP->Frames) - 1);
+			const int frame = std::clamp(
+				1 + static_cast<int>(progress * static_cast<float>(lastFrame - 1)),
+				1, lastFrame);
+
+			Point2D location{ this->X, this->Y };
+			RectangleStruct bounds = surface->GetRect();
+			surface->DrawSHP(FileSystem::SIDEBAR_PAL, clockSHP, frame,
+				&location, &bounds, BlitterFlags::bf_400 | BlitterFlags::TransLucent50,
+				0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+		}
+	}
+
+	surface->DrawRect(&rect, noCharges
+		? Drawing::RGB_To_Int(90, 90, 90)
+		: (this->IsHovering
+			? Drawing::RGB_To_Int(240, 220, 120)
+			: Drawing::RGB_To_Int(180, 180, 180)));
 
 	std::wstring name{};
 	if (!this->Button->UIName.empty())
@@ -207,7 +245,9 @@ bool SkillButton::Draw(bool forced)
 	if (cast && skill->MaxCharges > 0)
 	{
 		std::wstring charges = L"x" + std::to_wstring(runtime->ChargeCount);
-		Point2D chargesPos{ this->X + this->Width - 18, this->Y + this->Height - 14 };
+		RectangleStruct chargeBox{ this->X + this->Width - 30, this->Y + 2, 28, 14 };
+		surface->FillRect(&chargeBox, Drawing::RGB_To_Int(10, 10, 10));
+		Point2D chargesPos{ this->X + this->Width - 28, this->Y + 2 };
 		surface->DrawText(charges.c_str(), &bounds, &chargesPos, textColor, 0,
 			TextPrintType::Point8 | TextPrintType::FullShadow);
 	}
