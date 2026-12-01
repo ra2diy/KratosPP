@@ -21,6 +21,13 @@ enum class SkillRequireMode : int
 	Any = 1
 };
 
+enum class SkillEffectTargetType : int
+{
+	Auto = 0,
+	Self = 1,
+	Target = 2
+};
+
 enum class SkillOnFail : int
 {
 	Hide = 0,
@@ -56,12 +63,15 @@ struct SkillTypeData
 	int ChannelTick = 0;
 
 	WeaponTypeClass* EffectWeapon = nullptr;
-	std::string EffectAE{};
-	bool EffectAETargetSelf = true;
+	std::vector<std::string> AttachEffects{};
 	bool EffectWeaponIsOnTurret = false;
 	CoordStruct EffectWeaponFLH = CoordStruct::Empty;
 	CoordStruct EffectWeaponTargetFLH = CoordStruct::Empty;
 	bool EffectWeaponFireToTarget = false;
+	SkillEffectTargetType WeaponTargetType = SkillEffectTargetType::Auto;
+	SkillEffectTargetType AttachEffectTargetType = SkillEffectTargetType::Auto;
+	std::string CursorInRange = "Attack";
+	std::string CursorOutOfRange = "AttackOutOfRange";
 	bool Repeat = false;
 
 	std::vector<std::string> RequireAE{};

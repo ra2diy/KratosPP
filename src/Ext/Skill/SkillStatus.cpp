@@ -407,12 +407,6 @@ void SkillStatus::ApplyEffects(const SkillTypeData* data, TargetClass target, Ce
 		return;
 	}
 
-	if (!data->EffectWeapon)
-	{
-		Debug::Log("[Skill] [%s] has no EffectWeapon, nothing fired\n", data->ID.c_str());
-		return;
-	}
-
 	AbstractClass* pTarget = nullptr;
 	if (data->TargetType == SkillTargetType::Ground)
 	{
@@ -432,51 +426,96 @@ void SkillStatus::ApplyEffects(const SkillTypeData* data, TargetClass target, Ce
 		return;
 	}
 
-	AttachFire* fire = FindOrAttachScript<TechnoExt, AttachFire>(this->pTechno);
-	if (!fire)
+	if (data->EffectWeapon)
 	{
-		return;
-	}
-
-	AbstractClass* pFireTarget = pTarget;
-	FireBulletToTarget callback = nullptr;
-	if (data->EffectWeaponFireToTarget)
-	{
-		pFireTarget = this->pTechno->Target;
-		if (!pFireTarget)
+		if (AttachFire* fire = FindOrAttachScript<TechnoExt, AttachFire>(this->pTechno))
 		{
-			Debug::Log("[Skill] [%s] FireToTarget but caster has no target\n", data->ID.c_str());
-			return;
+			AbstractClass* pFireTarget = pTarget;
+			FireBulletToTarget callback = nullptr;
+			bool canFire = true;
+
+			if (data->WeaponTargetType == SkillEffectTargetType::Self)
+			{
+				pFireTarget = this->pTechno;
+			}
+			else if (data->EffectWeaponFireToTarget)
+			{
+				pFireTarget = this->pTechno->Target;
+				if (!pFireTarget)
+				{
+					Debug::Log("[Skill] [%s] FireToTarget but caster has no target\n", data->ID.c_str());
+					canFire = false;
+				}
+			}
+			else if (CoordStruct targetFLH = data->EffectWeaponTargetFLH; !targetFLH.IsEmpty())
+			{
+				const CoordStruct base = pTarget->GetCoords();
+				const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), base);
+				const CoordStruct targetPos = GetFLHAbsoluteCoords(base, targetFLH, dir);
+				pFireTarget = MakeSkillFakeTarget(targetPos, this->pTechno->Owner);
+				if (!pFireTarget)
+				{
+					canFire = false;
+				}
+				else
+				{
+					callback = SetupSkillFakeTarget;
+				}
+			}
+
+			if (canFire && pFireTarget)
+			{
+				if (data->EffectWeaponIsOnTurret && this->pTechno->HasTurret())
+				{
+					const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), pFireTarget->GetCoords());
+					FacingClass buffer{};
+					if (FacingClass* turret = this->pTechno->TurretFacing(&buffer))
+					{
+						turret->SetCurrent(dir);
+					}
+					this->pTechno->SecondaryFacing.SetCurrent(dir);
+				}
+
+				WeaponTypeExt::TypeData weaponData = *GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(data->EffectWeapon);
+				fire->FireCustomWeapon(this->pTechno, pFireTarget, this->pTechno->Owner,
+					data->EffectWeapon, weaponData, data->EffectWeaponFLH,
+					!data->EffectWeaponIsOnTurret, false, callback);
+			}
 		}
 	}
-	else if (CoordStruct targetFLH = data->EffectWeaponTargetFLH; !targetFLH.IsEmpty())
-	{
-		const CoordStruct base = pTarget->GetCoords();
-		const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), base);
-		const CoordStruct targetPos = GetFLHAbsoluteCoords(base, targetFLH, dir);
-		pFireTarget = MakeSkillFakeTarget(targetPos, this->pTechno->Owner);
-		if (!pFireTarget)
-		{
-			return;
-		}
-		callback = SetupSkillFakeTarget;
-	}
 
-	if (data->EffectWeaponIsOnTurret && this->pTechno->HasTurret())
+	if (!data->AttachEffects.empty())
 	{
-		const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), pFireTarget->GetCoords());
-		FacingClass buffer{};
-		if (FacingClass* turret = this->pTechno->TurretFacing(&buffer))
+		TechnoClass* aeTarget = nullptr;
+		if (data->AttachEffectTargetType == SkillEffectTargetType::Self)
 		{
-			turret->SetCurrent(dir);
+			aeTarget = this->pTechno;
 		}
-		this->pTechno->SecondaryFacing.SetCurrent(dir);
-	}
+		else if (data->AttachEffectTargetType == SkillEffectTargetType::Target)
+		{
+			aeTarget = abstract_cast<TechnoClass*>(pTarget);
+		}
+		else if (data->TargetType == SkillTargetType::Self)
+		{
+			aeTarget = this->pTechno;
+		}
+		else if (data->TargetType == SkillTargetType::Object)
+		{
+			aeTarget = abstract_cast<TechnoClass*>(pTarget);
+		}
+		else
+		{
+			Debug::Log("[Skill] [%s] AttachEffects is ignored for Ground target\n", data->ID.c_str());
+		}
 
-	WeaponTypeExt::TypeData weaponData = *GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(data->EffectWeapon);
-	fire->FireCustomWeapon(this->pTechno, pFireTarget, this->pTechno->Owner,
-		data->EffectWeapon, weaponData, data->EffectWeaponFLH,
-		!data->EffectWeaponIsOnTurret, false, callback);
+		if (aeTarget)
+		{
+			if (AttachEffect* ae = GetAEManager<TechnoExt>(aeTarget))
+			{
+				ae->Attach(data->AttachEffects, {}, false, this->pTechno, this->pTechno->Owner);
+			}
+		}
+	}
 }
 void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target)
 {

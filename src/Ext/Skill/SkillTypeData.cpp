@@ -21,6 +21,14 @@ namespace
 		return reader->Get<int>(full.c_str(), def);
 	}
 
+	SkillEffectTargetType ParseEffectTarget(const std::string& value)
+	{
+		const std::string key = uppercase(value);
+		if (key == "SELF") return SkillEffectTargetType::Self;
+		if (key == "TARGET") return SkillEffectTargetType::Target;
+		return SkillEffectTargetType::Auto;
+	}
+
 	std::string Canonical(const std::string& id)
 	{
 		std::string value = id;
@@ -48,7 +56,7 @@ namespace
 		// GetSection but not through HasSection. Any real skill has at least one key.
 		std::string probe;
 		if (!reader->TryGet<std::string>("Skill.Name", probe)
-			&& !reader->TryGet<std::string>("Skill.EffectAE", probe)
+			&& !reader->TryGet<std::string>("Skill.AttachEffects", probe)
 			&& !reader->TryGet<std::string>("Skill.EffectWeapon", probe)
 			&& !reader->TryGet<std::string>("Skill.TargetType", probe))
 		{
@@ -110,14 +118,17 @@ namespace
 				Debug::Log("[Skill] [%s] effect weapon [%s] not found\n", section.c_str(), weaponId.c_str());
 			}
 		}
-		data.EffectAE = ReadString(reader, "EffectAE", "");
-		data.EffectAETargetSelf = uppercase(ReadString(reader, "EffectAETarget", "Self")) != "TARGET";
+		data.AttachEffects = reader->GetList<std::string>("Skill.AttachEffects", {});
+		data.WeaponTargetType = ParseEffectTarget(ReadString(reader, "WeaponTargetType", "Auto"));
+		data.AttachEffectTargetType = ParseEffectTarget(ReadString(reader, "AttachEffectTargetType", "Auto"));
 		data.EffectWeaponIsOnTurret = reader->Get("Skill.EffectWeapon.IsOnTurret", false);
 		data.EffectWeaponFLH = reader->Get("Skill.EffectWeapon.FireFLH", CoordStruct::Empty);
 		data.EffectWeaponTargetFLH = reader->Get("Skill.EffectWeapon.TargetFLH", CoordStruct::Empty);
 		data.EffectWeaponFireToTarget = reader->Get("Skill.EffectWeapon.FireToTarget", false);
 		const std::string repeat = uppercase(ReadString(reader, "Repeat", "No"));
 		data.Repeat = repeat == "YES" || repeat == "TRUE" || repeat == "1";
+		data.CursorInRange = ReadString(reader, "Cursor.InRange", "Attack");
+		data.CursorOutOfRange = ReadString(reader, "Cursor.OutOfRange", "AttackOutOfRange");
 
 		data.RequireAE = reader->GetList<std::string>("Skill.RequireAE", {});
 		data.RequireMark = reader->GetList<std::string>("Skill.RequireMark", {});

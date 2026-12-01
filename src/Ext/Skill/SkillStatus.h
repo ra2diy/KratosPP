@@ -84,6 +84,9 @@ public:
 	}
 #pragma endregion
 
+public:
+	bool IsInRange(const CellStruct& targetCell, int range);
+
 private:
 	void RebuildRuntimes();
 	bool CheckPreconditions(const SkillTypeData* data);
@@ -91,7 +94,6 @@ private:
 	bool Pay(const SkillTypeData* data);
 	void ApplyEffects(const SkillTypeData* data, TargetClass target, CellStruct cell);
 	void ProcessPendingCast();
-	bool IsInRange(const CellStruct& targetCell, int range);
 	void MoveToRange(const CellStruct& targetCell, int range);
 	AttachEffect* GetAE();
 };
