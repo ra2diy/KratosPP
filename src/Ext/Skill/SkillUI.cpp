@@ -1,8 +1,10 @@
 #include <GameClasses.h>
 #include "SkillUI.h"
 
-#include <algorithm>`r`n#include <exception>
+#include <algorithm>
+#include <exception>
 #include <string>
+#include <cwchar>
 #include <utility>
 
 #include <PCX.h>
@@ -11,6 +13,9 @@
 #include <Drawing.h>
 #include <MouseClass.h>
 #include <Surface.h>
+#include <StringTable.h>
+#include <FileSystem.h>
+#include <FileFormats/SHP.h>
 
 #include <Common/INI/INI.h>
 #include <Ext/Helper/CastEx.h>
@@ -91,17 +96,42 @@ bool SkillButton::Draw(bool forced)
 	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
 	surface->FillRect(&rect, Drawing::RGB_To_Int(32, 32, 32));
 
+	bool drewIcon = false;
+
 	if (!this->Button->Icon.empty())
+	{
+		if (!this->Button->IconSHPLoaded)
+		{
+			this->Button->IconSHPLoaded = true;
+			this->Button->IconSHP = FileSystem::LoadSHPFile(this->Button->Icon.c_str());
+			if (!this->Button->IconSHP)
+			{
+				Debug::Log("[CommandButton] SHP icon [%s] not found for [%s]\n",
+					this->Button->Icon.c_str(), this->Button->ID.c_str());
+			}
+		}
+		if (this->Button->IconSHP)
+		{
+			Point2D location{ this->X, this->Y };
+			RectangleStruct bounds = surface->GetRect();
+			surface->DrawSHP(FileSystem::CAMEO_PAL, this->Button->IconSHP, this->Button->IconFrame,
+				&location, &bounds, BlitterFlags::bf_400, 0, 0,
+				ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+			drewIcon = true;
+		}
+	}
+
+	if (!drewIcon && !this->Button->IconPCX.empty())
 	{
 		if (!this->Button->IconLoaded)
 		{
 			this->Button->IconLoaded = true;
-			PCX::Instance->LoadFile(this->Button->Icon.c_str());
-			this->Button->IconSurface = PCX::Instance->GetSurface(this->Button->Icon.c_str());
+			PCX::Instance->LoadFile(this->Button->IconPCX.c_str());
+			this->Button->IconSurface = PCX::Instance->GetSurface(this->Button->IconPCX.c_str());
 			if (!this->Button->IconSurface)
 			{
-				Debug::Log("[CommandButton] icon [%s] not found for [%s]\n",
-					this->Button->Icon.c_str(), this->Button->ID.c_str());
+				Debug::Log("[CommandButton] PCX icon [%s] not found for [%s]\n",
+					this->Button->IconPCX.c_str(), this->Button->ID.c_str());
 			}
 		}
 		if (this->Button->IconSurface)
@@ -115,23 +145,44 @@ bool SkillButton::Draw(bool forced)
 		? Drawing::RGB_To_Int(240, 220, 120)
 		: Drawing::RGB_To_Int(180, 180, 180));
 
-	std::string label = this->Button->Text;
-	if (label.empty())
+	std::wstring name{};
+	if (!this->Button->UIName.empty())
 	{
-		if (skill)
+		if (!this->Button->UITextLoaded)
 		{
-			label = skill->Name.empty() ? skill->ID : skill->Name;
+			this->Button->UITextLoaded = true;
+			const wchar_t* csf = StringTable::LoadString(this->Button->UIName.c_str());
+			if (csf && *csf && std::wcsncmp(csf, L"MISSING:", 8) != 0)
+			{
+				this->Button->UIText = csf;
+			}
 		}
-		else
+		if (this->Button->UIText)
 		{
-			label = this->Button->ID;
+			name = this->Button->UIText;
 		}
 	}
 
-	std::wstring name = String2WString(label);
-	if (name.size() > 6)
+	if (name.empty())
 	{
-		name = name.substr(0, 6);
+		std::string label = this->Button->Text;
+		if (label.empty())
+		{
+			if (skill)
+			{
+				label = skill->Name.empty() ? skill->ID : skill->Name;
+			}
+			else
+			{
+				label = this->Button->ID;
+			}
+		}
+		name = String2WString(label);
+	}
+
+	if (name.size() > 8)
+	{
+		name = name.substr(0, 8);
 	}
 
 	RectangleStruct bounds = rect;
