@@ -632,25 +632,14 @@ void SkillUIManager::Update()
 		return requirementsOk || button->OnFail != SkillOnFail::Hide;
 	};
 
-	auto slotOf = [](CommandButtonData* button, int index) -> int
-	{
-		return button->Slot > 0 ? button->Slot - 1 : index;
-	};
-
 	auto fillBase = [&](CommandSetData* source)
 	{
-		for (int i = 0; i < static_cast<int>(source->Buttons.size()); ++i)
+		auto add = [&](int slot, const std::string& id)
 		{
-			CommandButtonData* button = CommandSetRegistry::GetButton(source->Buttons[i]);
-			if (!button)
+			CommandButtonData* button = CommandSetRegistry::GetButton(id);
+			if (!button || slot < 0 || slot >= this->MaxSlots || occupied[slot])
 			{
-				continue;
-			}
-
-			const int slot = slotOf(button, i);
-			if (slot < 0 || slot >= this->MaxSlots || occupied[slot])
-			{
-				continue;
+				return;
 			}
 
 			// The base Set owns its slots even when this button is currently hidden.
@@ -659,27 +648,51 @@ void SkillUIManager::Update()
 			{
 				entries.push_back(SlotEntry{ button, slot });
 			}
+		};
+
+		if (!source->SlotButtons.empty())
+		{
+			for (const auto& [slotNumber, id] : source->SlotButtons)
+			{
+				add(slotNumber - 1, id);
+			}
+		}
+		else
+		{
+			for (int i = 0; i < static_cast<int>(source->Buttons.size()); ++i)
+			{
+				add(i, source->Buttons[i]);
+			}
 		}
 	};
 
 	auto fillLower = [&](CommandSetData* source)
 	{
-		for (int i = 0; i < static_cast<int>(source->Buttons.size()); ++i)
+		auto add = [&](int slot, const std::string& id)
 		{
-			CommandButtonData* button = CommandSetRegistry::GetButton(source->Buttons[i]);
-			if (!button || !isVisibleButton(button))
+			CommandButtonData* button = CommandSetRegistry::GetButton(id);
+			if (!button || !isVisibleButton(button) || slot < 0 || slot >= this->MaxSlots || occupied[slot])
 			{
-				continue;
-			}
-
-			const int slot = slotOf(button, i);
-			if (slot < 0 || slot >= this->MaxSlots || occupied[slot])
-			{
-				continue;
+				return;
 			}
 
 			occupied[slot] = true;
 			entries.push_back(SlotEntry{ button, slot });
+		};
+
+		if (!source->SlotButtons.empty())
+		{
+			for (const auto& [slotNumber, id] : source->SlotButtons)
+			{
+				add(slotNumber - 1, id);
+			}
+		}
+		else
+		{
+			for (int i = 0; i < static_cast<int>(source->Buttons.size()); ++i)
+			{
+				add(i, source->Buttons[i]);
+			}
 		}
 	};
 

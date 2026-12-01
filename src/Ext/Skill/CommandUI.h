@@ -52,7 +52,6 @@ struct CommandButtonData
 	std::string Skill{};
 	uint64_t SkillId = 0;
 	std::string CommandSet{};
-	int Slot = 0;
 
 	std::string Icon{};
 	int IconFrame = 0;
@@ -111,6 +110,7 @@ struct CommandSetData
 	bool Combine = false;
 
 	std::vector<std::string> Buttons{};
+	std::map<int, std::string> SlotButtons{};
 	std::vector<std::string> RequireAE{};
 	std::vector<std::string> RequireMark{};
 	SkillRequireMode RequireMode = SkillRequireMode::All;
