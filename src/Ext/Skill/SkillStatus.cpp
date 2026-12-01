@@ -403,9 +403,20 @@ void SkillStatus::ApplyEffects(const SkillTypeData* data, TargetClass target, Ce
 		return;
 	}
 
+	if (data->EffectWeaponIsOnTurret && this->pTechno->HasTurret())
+	{
+		const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), pTarget->GetCoords());
+		FacingClass buffer{};
+		if (FacingClass* turret = this->pTechno->TurretFacing(&buffer))
+		{
+			turret->SetCurrent(dir);
+		}
+	}
+
 	WeaponTypeExt::TypeData weaponData = *GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(data->EffectWeapon);
 	fire->FireCustomWeapon(this->pTechno, pTarget, this->pTechno->Owner,
-		data->EffectWeapon, weaponData, CoordStruct::Empty);
+		data->EffectWeapon, weaponData, data->EffectWeaponFLH,
+		!data->EffectWeaponIsOnTurret, false);
 }
 
 void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target)
