@@ -474,6 +474,8 @@ void SkillUIManager::Hide()
 {
 	this->Visible = false;
 	this->Subject = nullptr;
+	this->ActiveGroupType = nullptr;
+	this->ActiveUnits.clear();
 	this->CurrentButton = nullptr;
 	this->CurrentSet = nullptr;
 	this->SetStack.clear();
@@ -494,26 +496,76 @@ void SkillUIManager::Hide()
 
 void SkillUIManager::Update()
 {
+	struct CasterGroup
+	{
+		TechnoTypeClass* Type;
+		std::vector<TechnoClass*> Units;
+	};
+
 	int selectedCount = 0;
-	TechnoClass* subject = nullptr;
+	std::vector<CasterGroup> groups{};
 	for (int i = 0; i < ObjectClass::CurrentObjects->Count; ++i)
 	{
 		TechnoClass* techno = abstract_cast<TechnoClass*>(ObjectClass::CurrentObjects->GetItem(i));
-		if (techno && techno->IsAlive && !techno->InLimbo)
+		if (!techno || !techno->IsAlive || techno->InLimbo)
 		{
-			++selectedCount;
-			if (!subject)
-			{
-				subject = techno;
-			}
+			continue;
+		}
+
+		TechnoTypeClass* type = techno->GetTechnoType();
+		if (!type)
+		{
+			continue;
+		}
+
+		++selectedCount;
+		auto it = std::find_if(groups.begin(), groups.end(),
+			[type](const CasterGroup& group) { return group.Type == type; });
+		if (it == groups.end())
+		{
+			groups.push_back(CasterGroup{ type, { techno } });
+		}
+		else
+		{
+			it->Units.push_back(techno);
 		}
 	}
 
-	if (!subject)
+	if (groups.empty())
 	{
 		this->Hide();
 		return;
 	}
+
+	int activeGroup = 0;
+	for (int i = 0; i < static_cast<int>(groups.size()); ++i)
+	{
+		if (groups[i].Type == this->ActiveGroupType)
+		{
+			activeGroup = i;
+			break;
+		}
+	}
+
+	static bool tabWasDown = false;
+	const bool tabDown = (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+	if (tabDown && !tabWasDown && groups.size() > 1)
+	{
+		activeGroup = (activeGroup + 1) % static_cast<int>(groups.size());
+		this->ActiveGroupType = groups[activeGroup].Type;
+		this->SetStack.clear();
+		this->CurrentSet = nullptr;
+	}
+	tabWasDown = tabDown;
+
+	if (this->ActiveGroupType != groups[activeGroup].Type)
+	{
+		this->SetStack.clear();
+		this->CurrentSet = nullptr;
+	}
+	this->ActiveGroupType = groups[activeGroup].Type;
+	this->ActiveUnits = groups[activeGroup].Units;
+	TechnoClass* subject = this->ActiveUnits.front();
 
 	if (subject != this->Subject)
 	{
@@ -542,15 +594,6 @@ void SkillUIManager::Update()
 		return;
 	}
 
-	// keyboardmd.ini has no Tab binding in this install; keep an explicit edge
-	// trigger for now. A configurable CommandClass can replace it later.
-	static bool tabWasDown = false;
-	const bool tabDown = (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
-	if (tabDown && !tabWasDown)
-	{
-		this->CycleCommandSet();
-	}
-	tabWasDown = tabDown;
 
 	CommandSetData* set = this->CurrentSet;
 	if (!set)
@@ -791,20 +834,33 @@ void SkillUIManager::OnButtonClick(int slot)
 		return;
 	}
 
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(button->Subject);
-	if (!ext)
+	if (this->ActiveUnits.empty())
 	{
-		return;
+		this->ActiveUnits.push_back(button->Subject);
 	}
 
-	SkillStatus* status = ext->GetScript<SkillStatus>();
-	if (!status || !status->CanCast(button->Button->SkillId))
+	for (TechnoClass* unit : this->ActiveUnits)
 	{
-		return;
-	}
+		if (!unit)
+		{
+			continue;
+		}
 
-	SkillCastEvent::Raise(button->Subject, button->Button->SkillId,
-		SkillCastEvent::TargetKind::Self, CellStruct{}, nullptr);
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		if (!ext)
+		{
+			continue;
+		}
+
+		SkillStatus* status = ext->GetScript<SkillStatus>();
+		if (!status || !status->CanCast(button->Button->SkillId))
+		{
+			continue;
+		}
+
+		SkillCastEvent::Raise(unit, button->Button->SkillId,
+			SkillCastEvent::TargetKind::Self, CellStruct{}, nullptr);
+	}
 }
 
 void SkillUIManager::OpenSet(const std::string& id)
@@ -830,100 +886,6 @@ void SkillUIManager::Cancel()
 	this->CurrentSet = nullptr;
 	this->SubMenuX = 0;
 	this->SubMenuY = 0;
-}
-
-void SkillUIManager::CycleCommandSet()
-{
-	TechnoClass* subject = nullptr;
-	int selectedCount = 0;
-	for (int i = 0; i < ObjectClass::CurrentObjects->Count; ++i)
-	{
-		TechnoClass* techno = abstract_cast<TechnoClass*>(ObjectClass::CurrentObjects->GetItem(i));
-		if (techno && techno->IsAlive && !techno->InLimbo)
-		{
-			++selectedCount;
-			if (!subject)
-			{
-				subject = techno;
-			}
-		}
-	}
-
-	if (!subject)
-	{
-		return;
-	}
-
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(subject);
-	if (!ext)
-	{
-		return;
-	}
-
-	SkillStatus* status = ext->GetScript<SkillStatus>();
-	if (!status)
-	{
-		return;
-	}
-
-	TechnoTypeExt::TypeData* typeData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(subject->GetTechnoType());
-	if (!typeData || typeData->CommandSets.empty())
-	{
-		return;
-	}
-
-	std::vector<CommandSetData*> sets{};
-	for (const auto& setId : typeData->CommandSets)
-	{
-		CommandSetData* candidate = CommandSetRegistry::GetOrRegister(setId);
-		if (!candidate || candidate->Scope != CommandScope::Unit)
-		{
-			continue;
-		}
-		if (uppercase(candidate->VisibleSelection) == "SINGLE" && selectedCount != 1)
-		{
-			continue;
-		}
-		if (!status->CheckRequirements(candidate->RequireAE, candidate->RequireMark, candidate->RequireMode))
-		{
-			continue;
-		}
-		sets.push_back(candidate);
-	}
-
-	if (sets.empty())
-	{
-		return;
-	}
-
-	std::stable_sort(sets.begin(), sets.end(),
-		[](const CommandSetData* a, const CommandSetData* b)
-		{
-			return a->Priority > b->Priority;
-		});
-
-	if (sets.size() == 1)
-	{
-		if (!this->SetStack.empty() || this->CurrentSet != sets[0])
-		{
-			this->SetStack.clear();
-			this->CurrentSet = sets[0];
-		}
-		return;
-	}
-
-	int current = -1;
-	for (int i = 0; i < static_cast<int>(sets.size()); ++i)
-	{
-		if (sets[i] == this->CurrentSet)
-		{
-			current = i;
-			break;
-		}
-	}
-
-	this->SetStack.clear();
-	this->CurrentSet = sets[(current + 1) % sets.size()];
 }
 
 void SkillUIManager::Back()
