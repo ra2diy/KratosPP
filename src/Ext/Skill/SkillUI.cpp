@@ -245,11 +245,12 @@ bool SkillButton::Draw(bool forced)
 	if (cast && skill->MaxCharges > 0)
 	{
 		std::wstring charges = L"x" + std::to_wstring(runtime->ChargeCount);
-		Point2D chargesPos{ this->X + this->Width - 18, this->Y + this->Height - 14 };
+		Point2D chargesPos{ this->X + this->Width - 20, this->Y + 2 };
+		RectangleStruct fullBounds = surface->GetRect();
 		const COLORREF chargeColor = noCharges
 			? Drawing::RGB_To_Int(45, 45, 45)
-			: Drawing::RGB_To_Int(255, 255, 255);
-		surface->DrawText(charges.c_str(), &bounds, &chargesPos, chargeColor, 0,
+			: Drawing::RGB_To_Int(255, 255, 0);
+		surface->DrawText(charges.c_str(), &fullBounds, &chargesPos, chargeColor, 0,
 			TextPrintType::Point8 | TextPrintType::FullShadow);
 	}
 
