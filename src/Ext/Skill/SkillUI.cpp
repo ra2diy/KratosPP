@@ -59,24 +59,32 @@ bool SkillButton::Draw(bool forced)
 		return false;
 	}
 
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
-	if (!ext)
-	{
-		return false;
-	}
-
-	SkillStatus* status = ext->GetScript<SkillStatus>();
-	if (!status)
-	{
-		return false;
-	}
-
+	const bool cast = this->Button->Action == CommandAction::CastSkill;
 	const uint64_t skillId = this->Button->SkillId;
-	SkillRuntime* runtime = status->GetRuntime(skillId);
-	SkillTypeData* skill = SkillTypeRegistry::Get(skillId);
-	if (!runtime || !skill)
+	SkillStatus* status = nullptr;
+	SkillRuntime* runtime = nullptr;
+	SkillTypeData* skill = nullptr;
+
+	if (cast)
 	{
-		return false;
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
+		if (!ext)
+		{
+			return false;
+		}
+
+		status = ext->GetScript<SkillStatus>();
+		if (!status)
+		{
+			return false;
+		}
+
+		runtime = status->GetRuntime(skillId);
+		skill = SkillTypeRegistry::Get(skillId);
+		if (!runtime || !skill)
+		{
+			return false;
+		}
 	}
 
 	DSurface* surface = DSurface::Composite;
@@ -107,9 +115,19 @@ bool SkillButton::Draw(bool forced)
 		? Drawing::RGB_To_Int(240, 220, 120)
 		: Drawing::RGB_To_Int(180, 180, 180));
 
-	const std::string label = !this->Button->Text.empty()
-		? this->Button->Text
-		: (skill->Name.empty() ? skill->ID : skill->Name);
+	std::string label = this->Button->Text;
+	if (label.empty())
+	{
+		if (skill)
+		{
+			label = skill->Name.empty() ? skill->ID : skill->Name;
+		}
+		else
+		{
+			label = this->Button->ID;
+		}
+	}
+
 	std::wstring name = String2WString(label);
 	if (name.size() > 6)
 	{
@@ -118,13 +136,14 @@ bool SkillButton::Draw(bool forced)
 
 	RectangleStruct bounds = rect;
 	Point2D pos{ this->X + 2, this->Y + 2 };
-	const COLORREF textColor = status->IsDisabled(skillId)
+	const bool disabled = this->Disabled || (cast && status && status->IsDisabled(skillId));
+	const COLORREF textColor = disabled
 		? Drawing::RGB_To_Int(120, 120, 120)
 		: Drawing::RGB_To_Int(240, 240, 240);
 	surface->DrawText(name.c_str(), &bounds, &pos, textColor, 0,
 		TextPrintType::Point8 | TextPrintType::FullShadow);
 
-	if (runtime->Cooldown > 0)
+	if (cast && runtime->Cooldown > 0)
 	{
 		std::wstring cooldown = std::to_wstring(runtime->Cooldown);
 		Point2D cooldownPos{ this->X + 2, this->Y + this->Height - 14 };
@@ -133,7 +152,7 @@ bool SkillButton::Draw(bool forced)
 			TextPrintType::Point8 | TextPrintType::FullShadow);
 	}
 
-	if (skill->MaxCharges > 0)
+	if (cast && skill->MaxCharges > 0)
 	{
 		std::wstring charges = L"x" + std::to_wstring(runtime->ChargeCount);
 		Point2D chargesPos{ this->X + this->Width - 18, this->Y + this->Height - 14 };
@@ -143,7 +162,6 @@ bool SkillButton::Draw(bool forced)
 
 	return true;
 }
-
 void SkillButton::OnMouseEnter()
 {
 	this->IsHovering = true;
@@ -230,6 +248,8 @@ void SkillUIManager::InitClear()
 
 	this->Visible = false;
 	this->Subject = nullptr;
+	this->CurrentSet = nullptr;
+	this->SetStack.clear();
 }
 
 void SkillUIManager::InitIO()
@@ -280,6 +300,8 @@ void SkillUIManager::Hide()
 {
 	this->Visible = false;
 	this->Subject = nullptr;
+	this->CurrentSet = nullptr;
+	this->SetStack.clear();
 	if (this->Bar)
 	{
 		this->Bar->Disabled = true;
@@ -297,15 +319,18 @@ void SkillUIManager::Hide()
 
 void SkillUIManager::Update()
 {
-
+	int selectedCount = 0;
 	TechnoClass* subject = nullptr;
 	for (int i = 0; i < ObjectClass::CurrentObjects->Count; ++i)
 	{
 		TechnoClass* techno = abstract_cast<TechnoClass*>(ObjectClass::CurrentObjects->GetItem(i));
 		if (techno && techno->IsAlive && !techno->InLimbo)
 		{
-			subject = techno;
-			break;
+			++selectedCount;
+			if (!subject)
+			{
+				subject = techno;
+			}
 		}
 	}
 
@@ -313,6 +338,12 @@ void SkillUIManager::Update()
 	{
 		this->Hide();
 		return;
+	}
+
+	if (subject != this->Subject)
+	{
+		this->SetStack.clear();
+		this->CurrentSet = nullptr;
 	}
 
 	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(subject);
@@ -336,8 +367,38 @@ void SkillUIManager::Update()
 		return;
 	}
 
-	CommandSetData* set = CommandSetRegistry::GetOrRegister(typeData->CommandSets.front());
-	if (!set || set->Scope != CommandScope::Unit)
+	CommandSetData* set = this->CurrentSet;
+	if (!set)
+	{
+		for (const auto& setId : typeData->CommandSets)
+		{
+			CommandSetData* candidate = CommandSetRegistry::GetOrRegister(setId);
+			if (!candidate || candidate->Scope != CommandScope::Unit)
+			{
+				continue;
+			}
+			if (!set || candidate->Priority > set->Priority)
+			{
+				set = candidate;
+			}
+		}
+	}
+
+	if (!set)
+	{
+		this->Hide();
+		return;
+	}
+
+	if (set->Scope == CommandScope::Unit
+		&& uppercase(set->VisibleSelection) == "SINGLE"
+		&& selectedCount != 1)
+	{
+		this->Hide();
+		return;
+	}
+
+	if (!status->CheckRequirements(set->RequireAE, set->RequireMark, set->RequireMode))
 	{
 		this->Hide();
 		return;
@@ -347,14 +408,46 @@ void SkillUIManager::Update()
 	for (const auto& buttonId : set->Buttons)
 	{
 		CommandButtonData* button = CommandSetRegistry::GetButton(buttonId);
-		if (!button || button->Action != CommandAction::CastSkill || button->SkillId == 0)
+		if (!button)
 		{
 			continue;
 		}
-		if (!status->HasSkill(button->SkillId) || !status->IsVisible(button->SkillId))
+
+		if (button->Action == CommandAction::CastSkill)
+		{
+			if (button->SkillId == 0
+				|| !status->HasSkill(button->SkillId)
+				|| !status->IsVisible(button->SkillId))
+			{
+				continue;
+			}
+		}
+		else if (button->Action == CommandAction::OpenSet)
+		{
+			if (button->CommandSet.empty())
+			{
+				continue;
+			}
+		}
+		else if (button->Action == CommandAction::Back)
+		{
+			if (this->SetStack.empty())
+			{
+				continue;
+			}
+		}
+		else
 		{
 			continue;
 		}
+
+		const bool requirementsOk = status->CheckRequirements(
+			button->RequireAE, button->RequireMark, button->RequireMode);
+		if (!requirementsOk && button->OnFail == SkillOnFail::Hide)
+		{
+			continue;
+		}
+
 		entries.push_back(button);
 	}
 
@@ -434,12 +527,16 @@ void SkillUIManager::Update()
 		{
 			const int row = i / columns;
 			const int column = i % columns;
-			button->Button = entries[i];
+			CommandButtonData* data = entries[i];
+			const bool requirementsOk = status->CheckRequirements(
+				data->RequireAE, data->RequireMark, data->RequireMode);
+			button->Button = data;
 			button->Subject = subject;
 			button->SetPosition(x + column * (buttonWidth + spacing),
 				y + row * (buttonHeight + spacing));
 			button->SetDimension(buttonWidth, buttonHeight);
-			button->Disabled = status->IsDisabled(entries[i]->SkillId);
+			button->Disabled = !requirementsOk
+				|| (data->Action == CommandAction::CastSkill && status->IsDisabled(data->SkillId));
 		}
 		else
 		{
@@ -450,6 +547,7 @@ void SkillUIManager::Update()
 	}
 
 	this->Subject = subject;
+	this->CurrentSet = set;
 	this->Visible = true;
 }
 
@@ -465,7 +563,25 @@ void SkillUIManager::OnButtonClick(int slot)
 	{
 		return;
 	}
-	if (button->Button->Action != CommandAction::CastSkill || button->Button->SkillId == 0)
+
+	switch (button->Button->Action)
+	{
+	case CommandAction::OpenSet:
+		this->OpenSet(button->Button->CommandSet);
+		return;
+
+	case CommandAction::Back:
+		this->Back();
+		return;
+
+	case CommandAction::CastSkill:
+		break;
+
+	default:
+		return;
+	}
+
+	if (button->Button->SkillId == 0)
 	{
 		return;
 	}
@@ -484,6 +600,33 @@ void SkillUIManager::OnButtonClick(int slot)
 
 	SkillCastEvent::Raise(button->Subject, button->Button->SkillId,
 		SkillCastEvent::TargetKind::Self, CellStruct{}, nullptr);
+}
+
+void SkillUIManager::OpenSet(const std::string& id)
+{
+	CommandSetData* next = CommandSetRegistry::GetOrRegister(id);
+	if (!next)
+	{
+		return;
+	}
+
+	if (this->CurrentSet)
+	{
+		this->SetStack.push_back(this->CurrentSet);
+	}
+	this->CurrentSet = next;
+}
+
+void SkillUIManager::Back()
+{
+	if (this->SetStack.empty())
+	{
+		this->CurrentSet = nullptr;
+		return;
+	}
+
+	this->CurrentSet = this->SetStack.back();
+	this->SetStack.pop_back();
 }
 
 bool SkillUIManager::IsMouseOver() const

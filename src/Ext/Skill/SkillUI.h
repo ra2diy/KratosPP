@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <GadgetClass.h>
@@ -10,10 +11,8 @@
 
 class SkillStatus;
 struct CommandButtonData;
+struct CommandSetData;
 
-/// <summary>
-/// 单个技能按钮。自己只负责画和收鼠标；数据由 SkillUIManager 在每帧 Update 时绑定。
-/// </summary>
 class SkillButton : public GadgetClass
 {
 public:
@@ -31,9 +30,6 @@ public:
 	bool IsHovering = false;
 };
 
-/// <summary>
-/// 技能条背景/容器。负责画背景，并强制画子按钮；按钮自己 Draw(false) 不画。
-/// </summary>
 class SkillBar : public GadgetClass
 {
 public:
@@ -48,9 +44,6 @@ public:
 	bool IsHovering = false;
 };
 
-/// <summary>
-/// 技能 UI 管理器。v1：右下角固定技能条，显示当前选中单位的技能。
-/// </summary>
 class SkillUIManager
 {
 public:
@@ -61,6 +54,8 @@ public:
 	void Update();
 
 	void OnButtonClick(int slot);
+	void OpenSet(const std::string& id);
+	void Back();
 	bool IsMouseOver() const;
 
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);
@@ -70,6 +65,8 @@ public:
 
 	bool Visible = false;
 	TechnoClass* Subject = nullptr;
+	CommandSetData* CurrentSet = nullptr;
+	std::vector<CommandSetData*> SetStack{};
 
 	int OffsetX = 8;
 	int OffsetY = 8;
