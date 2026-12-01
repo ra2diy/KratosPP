@@ -97,13 +97,11 @@ bool SkillButton::Draw(bool forced)
 
 	DSurface* surface = DSurface::Composite;
 	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
-	surface->FillRect(&rect, noCharges
-		? Drawing::RGB_To_Int(72, 72, 72)
-		: Drawing::RGB_To_Int(32, 32, 32));
+	surface->FillRect(&rect, Drawing::RGB_To_Int(32, 32, 32));
 
 	bool drewIcon = false;
 
-	if (!noCharges && !this->Button->Icon.empty())
+	if (!this->Button->Icon.empty())
 	{
 		if (!this->Button->IconSHPLoaded)
 		{
@@ -126,7 +124,7 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
-	if (!noCharges && !drewIcon && !this->Button->IconPCX.empty())
+	if (!drewIcon && !this->Button->IconPCX.empty())
 	{
 		if (!this->Button->IconLoaded)
 		{
@@ -143,6 +141,23 @@ bool SkillButton::Draw(bool forced)
 		{
 			RectangleStruct iconRect{ this->X, this->Y, this->Width, this->Height };
 			PCX::Instance->BlitToSurface(&iconRect, surface, this->Button->IconSurface);
+		}
+	}
+
+	if (noCharges)
+	{
+		SHPStruct* darken = FileSystem::DARKEN_SHP;
+		if (!darken)
+		{
+			darken = FileSystem::LoadSHPFile("darken.shp");
+		}
+		if (darken)
+		{
+			Point2D location{ this->X, this->Y };
+			RectangleStruct bounds = surface->GetRect();
+			surface->DrawSHP(FileSystem::SIDEBAR_PAL, darken, 0,
+				&location, &bounds, BlitterFlags::bf_400 | BlitterFlags::Darken,
+				0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
 		}
 	}
 
