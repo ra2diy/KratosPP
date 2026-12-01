@@ -82,6 +82,8 @@ public:
 	std::vector<TechnoClass*> TargetingUnits{};
 	bool TargetingWaitRelease = true;
 	bool SuppressNextClick = false;
+	CellStruct TargetClickCell{};
+	bool TargetClickCellValid = false;
 	CommandSetData* CurrentSet = nullptr;
 	std::vector<CommandSetData*> SetStack{};
 	int SubMenuX = 0;

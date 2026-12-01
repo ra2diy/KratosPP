@@ -14,6 +14,7 @@
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/Weapon.h>
 #include <Ext/ObjectType/AttachEffect.h>
+#include <Ext/ObjectType/AttachFire.h>
 
 #include <Utilities/Debug.h>
 
@@ -366,25 +367,45 @@ bool SkillStatus::IsDisabled(uint64_t skillId)
 
 void SkillStatus::ApplyEffects(const SkillTypeData* data, TargetClass target, CellStruct cell)
 {
-	if (!data)
+	if (!data || !this->pTechno)
 	{
 		return;
 	}
 
-	if (data->EffectWeapon)
+	if (!data->EffectWeapon)
 	{
-		FireWeaponTo(this->pTechno, this->pTechno, this->pTechno, this->pTechno->Owner,
-			data->EffectWeapon, CoordStruct::Empty, true);
+		Debug::Log("[Skill] [%s] has no EffectWeapon, nothing fired\n", data->ID.c_str());
+		return;
 	}
 
-	if (!data->EffectAE.empty())
+	AbstractClass* pTarget = nullptr;
+	if (data->TargetType == SkillTargetType::Ground)
 	{
-		AttachEffect* ae = this->GetAE();
-		if (ae)
-		{
-			ae->Attach(data->EffectAE, false, this->pTechno, this->pTechno->Owner);
-		}
+		pTarget = MapClass::Instance->GetCellAt(cell);
 	}
+	else if (data->TargetType == SkillTargetType::Object)
+	{
+		pTarget = target.As_Object();
+	}
+	else
+	{
+		pTarget = this->pTechno;
+	}
+
+	if (!pTarget)
+	{
+		return;
+	}
+
+	AttachFire* fire = FindOrAttachScript<TechnoExt, AttachFire>(this->pTechno);
+	if (!fire)
+	{
+		return;
+	}
+
+	WeaponTypeExt::TypeData weaponData = *GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(data->EffectWeapon);
+	fire->FireCustomWeapon(this->pTechno, pTarget, this->pTechno->Owner,
+		data->EffectWeapon, weaponData, CoordStruct::Empty);
 }
 
 void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target)
