@@ -58,6 +58,8 @@ struct SkillTypeData
 	WeaponTypeClass* EffectWeapon = nullptr;
 	std::string EffectAE{};
 	bool EffectAETargetSelf = true;
+	bool EffectWeaponIsOnTurret = false;
+	CoordStruct EffectWeaponFLH = CoordStruct::Empty;
 	bool Repeat = false;
 
 	std::vector<std::string> RequireAE{};

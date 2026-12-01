@@ -110,6 +110,8 @@ namespace
 		}
 		data.EffectAE = ReadString(reader, "EffectAE", "");
 		data.EffectAETargetSelf = uppercase(ReadString(reader, "EffectAETarget", "Self")) != "TARGET";
+		data.EffectWeaponIsOnTurret = reader->Get("EffectWeaponIsOnTurret", false);
+		data.EffectWeaponFLH = reader->Get("EffectWeaponFLH", CoordStruct::Empty);
 		const std::string repeat = uppercase(ReadString(reader, "Repeat", "No"));
 		data.Repeat = repeat == "YES" || repeat == "TRUE" || repeat == "1";
 
