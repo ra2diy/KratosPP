@@ -169,19 +169,23 @@ DEFINE_HOOK(0x706BD0, TechnoClass_DrawVoxelShadow_Springy, 0x5)
 	double scaleW = 1.0;
 	double scaleH = 1.0;
 	SpringyHelper::GetRenderScales(status->MySpringyData, scaleW, scaleH);
-	if (scaleW == 1.0)
+	if (scaleW == 1.0 && scaleH == 1.0)
 	{
 		return 0;
 	}
 
+	// 必须和本体用同一套「屏幕轴」倍率，否则两边对不上：
+	// 本体是二维位图，横向用 scaleW=(ScaleX+ScaleY)/2、纵向用 scaleH=ScaleZ；
+	// 影子也按屏幕轴缩放矩阵的**行**（row0 = 屏幕 X，row1 = 屏幕 Y），
+	// 这样两边的拉伸语义完全一致（按体素轴缩放得到的是真实投影，反而不匹配本体）。
 	if (float* m = reinterpret_cast<float*>(R->Stack<DWORD>(0x1C)))
 	{
 		m[0] = static_cast<float>(m[0] * scaleW);
 		m[1] = static_cast<float>(m[1] * scaleW);
 		m[2] = static_cast<float>(m[2] * scaleW);
-		m[4] = static_cast<float>(m[4] * scaleW);
-		m[5] = static_cast<float>(m[5] * scaleW);
-		m[6] = static_cast<float>(m[6] * scaleW);
+		m[4] = static_cast<float>(m[4] * scaleH);
+		m[5] = static_cast<float>(m[5] * scaleH);
+		m[6] = static_cast<float>(m[6] * scaleH);
 	}
 
 	R->Stack<DWORD>(0xC, 0xFFFFFFFF);
