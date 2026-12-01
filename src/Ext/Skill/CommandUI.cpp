@@ -91,10 +91,10 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	std::string probe;
 	INILinkedBuffer* linked = reader->GetLinkedBuffer();
 	if (!linked
-		|| (!linked->GetUnparsed("Buttons", probe)
-			&& !linked->GetUnparsed("Slot1", probe)
-			&& !linked->GetUnparsed("Layout", probe)
-			&& !linked->GetUnparsed("Scope", probe)))
+		|| (!linked->GetUnparsed("UI.Buttons", probe)
+			&& !linked->GetUnparsed("UI.Slot1", probe)
+			&& !linked->GetUnparsed("UI.Layout", probe)
+			&& !linked->GetUnparsed("UI.Scope", probe)))
 	{
 		Debug::Log("[CommandSet] [%s] section not found, skipped\n", id.c_str());
 		return nullptr;
@@ -122,7 +122,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	const std::string combine = uppercase(ReadString(reader, "Combine", "No"));
 	data.Combine = combine == "YES" || combine == "TRUE" || combine == "1";
 	data.CasterSelection = ReadString(reader, "CasterSelection", "NearestReady");
-	data.Buttons = reader->GetList<std::string>("Buttons", {});
+	data.Buttons = reader->GetList<std::string>("UI.Buttons", {});
 	for (int slot = 1; slot <= 32; ++slot)
 	{
 		const std::string key = "Slot" + std::to_string(slot);
@@ -132,8 +132,8 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 			data.SlotButtons[slot] = id;
 		}
 	}
-	data.RequireAE = reader->GetList<std::string>("RequireAE", {});
-	data.RequireMark = reader->GetList<std::string>("RequireMark", {});
+	data.RequireAE = reader->GetList<std::string>("UI.RequireAE", {});
+	data.RequireMark = reader->GetList<std::string>("UI.RequireMark", {});
 	data.RequireMode = uppercase(ReadString(reader, "RequireMode", "All")) == "ANY"
 		? SkillRequireMode::Any : SkillRequireMode::All;
 
@@ -176,12 +176,12 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	}
 
 	std::string probe;
-	if (!reader->TryGet<std::string>("Action", probe)
-		&& !reader->TryGet<std::string>("Skill", probe)
-		&& !reader->TryGet<std::string>("Icon", probe)
-		&& !reader->TryGet<std::string>("IconPCX", probe)
-		&& !reader->TryGet<std::string>("UIName", probe)
-		&& !reader->TryGet<std::string>("Text", probe))
+	if (!reader->TryGet<std::string>("UI.Action", probe)
+		&& !reader->TryGet<std::string>("UI.Skill", probe)
+		&& !reader->TryGet<std::string>("UI.Icon", probe)
+		&& !reader->TryGet<std::string>("UI.IconPCX", probe)
+		&& !reader->TryGet<std::string>("UI.UIName", probe)
+		&& !reader->TryGet<std::string>("UI.Text", probe))
 	{
 		Debug::Log("[CommandButton] [%s] section not found, skipped\n", id.c_str());
 		return nullptr;
@@ -200,8 +200,8 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	data.Text = ReadString(reader, "Text", "");
 	data.Description = ReadString(reader, "Description", "");
 	data.Hotkey = ReadString(reader, "Hotkey", "");
-	data.RequireAE = reader->GetList<std::string>("RequireAE", {});
-	data.RequireMark = reader->GetList<std::string>("RequireMark", {});
+	data.RequireAE = reader->GetList<std::string>("UI.RequireAE", {});
+	data.RequireMark = reader->GetList<std::string>("UI.RequireMark", {});
 	data.RequireMode = uppercase(ReadString(reader, "RequireMode", "All")) == "ANY"
 		? SkillRequireMode::Any : SkillRequireMode::All;
 	data.OnFail = uppercase(ReadString(reader, "OnFail", "Hide")) == "DISABLE"

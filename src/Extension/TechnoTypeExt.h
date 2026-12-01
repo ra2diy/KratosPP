@@ -89,7 +89,7 @@ public:
 			CurleyShuffle = reader->Get("CurleyShuffle", rules->CurleyShuffle);
 
 			Skills = reader->GetList<std::string>("Skills", std::vector<std::string>{});
-			CommandSets = reader->GetList<std::string>("CommandSets", std::vector<std::string>{});
+			CommandSets = reader->GetList<std::string>("UI.CommandSets", std::vector<std::string>{});
 		}
 	};
 
