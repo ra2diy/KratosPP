@@ -224,7 +224,7 @@ bool SkillButton::Draw(bool forced)
 		name = name.substr(0, 8);
 	}
 
-	RectangleStruct bounds = rect;
+	RectangleStruct bounds = surface->GetRect();
 	Point2D pos{ this->X + 2, this->Y + 2 };
 	const bool disabled = this->Disabled || (cast && status && status->IsDisabled(skillId));
 	const COLORREF textColor = disabled
