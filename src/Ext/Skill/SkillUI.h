@@ -56,6 +56,7 @@ public:
 	void OnButtonClick(int slot);
 	void OpenSet(const std::string& id);
 	void Back();
+	void Cancel();
 	bool IsMouseOver() const;
 
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);
@@ -67,6 +68,8 @@ public:
 	TechnoClass* Subject = nullptr;
 	CommandSetData* CurrentSet = nullptr;
 	std::vector<CommandSetData*> SetStack{};
+	int SubMenuX = 0;
+	int SubMenuY = 0;
 
 	int OffsetX = 8;
 	int OffsetY = 8;

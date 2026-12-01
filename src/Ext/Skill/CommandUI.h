@@ -15,7 +15,8 @@ enum class CommandAction : int
 	OpenSet = 1,
 	Back = 2,
 	ChannelTogglePause = 3,
-	ChannelCancel = 4
+	ChannelCancel = 4,
+	Cancel = 5
 };
 
 enum class CommandScope : int
