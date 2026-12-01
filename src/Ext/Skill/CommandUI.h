@@ -69,6 +69,7 @@ struct CommandButtonData
 
 	std::string Text{};
 	std::string Description{};
+	std::wstring TooltipText{};
 	std::string Hotkey{};
 
 	std::vector<std::string> RequireAE{};

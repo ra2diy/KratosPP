@@ -65,3 +65,22 @@ DEFINE_HOOK(0x4E1A84, GadgetClass_DTOR_ClearCurrentOverGadget_SkillUI, 0x6)
 	}
 	return 0;
 }
+DEFINE_HOOK(0x4AE51E, DisplayClass_GetToolTip_SkillUI, 0x6)
+{
+	enum { ApplyToolTip = 0x4AE69D };
+
+	SkillButton* button = SkillUIManager::Instance.CurrentButton;
+	if (button && button->Button)
+	{
+		R->EAX(reinterpret_cast<unsigned int>(button->GetTooltipText()));
+		return ApplyToolTip;
+	}
+
+	if (SkillUIManager::Instance.IsMouseOver())
+	{
+		R->EAX(0);
+		return ApplyToolTip;
+	}
+
+	return 0;
+}

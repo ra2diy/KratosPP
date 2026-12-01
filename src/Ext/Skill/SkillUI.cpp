@@ -14,6 +14,7 @@
 #include <MouseClass.h>
 #include <Surface.h>
 #include <StringTable.h>
+#include <CCToolTip.h>
 #include <FileSystem.h>
 #include <FileFormats/SHP.h>
 
@@ -213,15 +214,77 @@ bool SkillButton::Draw(bool forced)
 
 	return true;
 }
+const wchar_t* SkillButton::GetTooltipText()
+{
+	if (!this->Button)
+	{
+		return L"";
+	}
+
+	if (!this->Button->UIName.empty())
+	{
+		if (!this->Button->UITextLoaded)
+		{
+			this->Button->UITextLoaded = true;
+			const wchar_t* csf = StringTable::LoadString(this->Button->UIName.c_str());
+			if (csf && *csf && std::wcsncmp(csf, L"MISSING:", 8) != 0)
+			{
+				this->Button->UIText = csf;
+			}
+		}
+		if (this->Button->UIText)
+		{
+			return this->Button->UIText;
+		}
+	}
+
+	if (this->Button->TooltipText.empty())
+	{
+		std::string label = this->Button->Text;
+		if (label.empty())
+		{
+			if (this->Button->Action == CommandAction::CastSkill && this->Button->SkillId != 0)
+			{
+				SkillTypeData* skill = SkillTypeRegistry::Get(this->Button->SkillId);
+				if (skill)
+				{
+					label = skill->Name.empty() ? skill->ID : skill->Name;
+				}
+			}
+			if (label.empty())
+			{
+				label = this->Button->ID;
+			}
+		}
+		this->Button->TooltipText = String2WString(label);
+	}
+
+	return this->Button->TooltipText.c_str();
+}
+
 void SkillButton::OnMouseEnter()
 {
 	this->IsHovering = true;
+	SkillUIManager::Instance.CurrentButton = this;
+	if (CCToolTip* toolTip = CCToolTip::Instance)
+	{
+		toolTip->SaveTimerDelay();
+		toolTip->SetTimerDelay(0);
+	}
 	MouseClass::Instance->UpdateCursor(MouseCursorType::Default, false);
 }
 
 void SkillButton::OnMouseLeave()
 {
 	this->IsHovering = false;
+	if (SkillUIManager::Instance.CurrentButton == this)
+	{
+		SkillUIManager::Instance.CurrentButton = nullptr;
+	}
+	if (CCToolTip* toolTip = CCToolTip::Instance)
+	{
+		toolTip->RestoreTimeDelay();
+	}
 	MouseClass::Instance->UpdateCursor(MouseCursorType::Default, false);
 }
 
@@ -280,6 +343,8 @@ void SkillBar::OnMouseLeave()
 
 void SkillUIManager::InitClear()
 {
+	this->CurrentButton = nullptr;
+
 	for (SkillButton* button : this->Buttons)
 	{
 		if (button)
@@ -351,6 +416,7 @@ void SkillUIManager::Hide()
 {
 	this->Visible = false;
 	this->Subject = nullptr;
+	this->CurrentButton = nullptr;
 	this->CurrentSet = nullptr;
 	this->SetStack.clear();
 	if (this->Bar)
