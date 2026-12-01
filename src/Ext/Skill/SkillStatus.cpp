@@ -2,7 +2,7 @@
 #include "SkillStatus.h"
 
 #include <algorithm>
-#include <cstring>
+#include <cstring>`r`n#include <cmath>
 
 #include <HouseClass.h>
 
@@ -613,13 +613,17 @@ bool SkillStatus::IsInRange(const CellStruct& targetCell, int range)
 		return false;
 	}
 
-	const CellStruct myCell = CellClass::Coord2Cell(this->pTechno->GetCoords());
-	const int dx = targetCell.X - myCell.X;
-	const int dy = targetCell.Y - myCell.Y;
-	const int ax = dx < 0 ? -dx : dx;
-	const int ay = dy < 0 ? -dy : dy;
-	const int distance = ax > ay ? ax : ay;
-	return range <= 0 || distance <= range;
+	if (range <= 0)
+	{
+		return true;
+	}
+
+	const CoordStruct myPos = this->pTechno->GetCoords();
+	const CoordStruct targetPos = CellClass::Cell2Coord(targetCell);
+	const double dx = static_cast<double>(targetPos.X - myPos.X);
+	const double dy = static_cast<double>(targetPos.Y - myPos.Y);
+	const double distance = std::sqrt(dx * dx + dy * dy);
+	return distance <= static_cast<double>(range) * 256.0;
 }
 
 void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)

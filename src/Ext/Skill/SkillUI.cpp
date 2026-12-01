@@ -4,7 +4,7 @@
 #include <algorithm>`r`n#include <cstdlib>
 #include <exception>
 #include <string>
-#include <cwchar>
+#include <cwchar>`r`n#include <cmath>
 #include <Windows.h>
 #include <utility>
 
@@ -1286,7 +1286,181 @@ void SkillUIManager::EndTargeting()
 		mouse->UpdateCursor(MouseCursorType::Default, false);
 	}
 }
-bool SkillUIManager::IsTargeting() const
+void SkillUIManager::DrawRangeCircles()
+{
+	if (!this->Visible)
+	{
+		return;
+	}
+
+	const SkillTypeData* skill = nullptr;
+	std::vector<TechnoClass*> units{};
+	if (this->Targeting)
+	{
+		skill = SkillTypeRegistry::Get(this->TargetingSkill);
+		units = this->TargetingUnits;
+	}
+	else if (this->CurrentButton && this->CurrentButton->IsHovering
+		&& this->CurrentButton->Button
+		&& this->CurrentButton->Button->Action == CommandAction::CastSkill)
+	{
+		skill = SkillTypeRegistry::Get(this->CurrentButton->Button->SkillId);
+		units = this->ActiveUnits;
+	}
+
+	if (!skill || skill->TargetType == SkillTargetType::Self || skill->GlobalRange)
+	{
+		return;
+	}
+
+	TacticalClass* tactical = TacticalClass::Instance;
+	DSurface* surface = DSurface::Composite;
+	if (!tactical || !surface)
+	{
+		return;
+	}
+
+	const int fullSegments = 96;
+	auto drawArc = [&](const CoordStruct& center, int radius, double from, double to, COLORREF color)
+	{
+		const double span = to - from;
+		if (radius <= 0 || span <= 0.0)
+		{
+			return;
+		}
+
+		const int segments = std::max(2, static_cast<int>(std::ceil(fullSegments * span / (2.0 * 3.14159265358979323846))));
+		Point2D previous{};
+		bool hasPrevious = false;
+		for (int i = 0; i <= segments; ++i)
+		{
+			const double angle = from + span * static_cast<double>(i) / segments;
+			CoordStruct point = center;
+			point.X += static_cast<int>(std::cos(angle) * radius);
+			point.Y += static_cast<int>(std::sin(angle) * radius);
+
+			Point2D screen{};
+			if (tactical->CoordsToClient(point, &screen))
+			{
+				if (hasPrevious)
+				{
+					surface->DrawLine(&previous, &screen, color);
+				}
+				previous = screen;
+				hasPrevious = true;
+			}
+			else
+			{
+				hasPrevious = false;
+			}
+		}
+	};
+
+	auto drawCircle = [&](const CoordStruct& center, int radius, COLORREF color)
+	{
+		drawArc(center, radius, 0.0, 2.0 * 3.14159265358979323846, color);
+	};
+
+	const double twoPi = 2.0 * 3.14159265358979323846;
+	if (skill->RangeCircle && skill->Range > 0 && !units.empty())
+	{
+		const int radius = skill->Range * 256;
+		const double diameter = static_cast<double>(radius) * 2.0;
+		const COLORREF color = Drawing::RGB_To_Int(255, 0, 0);
+
+		if (units.size() == 1)
+		{
+			drawCircle(units.front()->GetCoords(), radius, color);
+		}
+		else
+		{
+			for (size_t i = 0; i < units.size(); ++i)
+			{
+				if (!units[i])
+				{
+					continue;
+				}
+
+				const CoordStruct center = units[i]->GetCoords();
+				std::vector<std::pair<double, double>> covered{};
+				for (size_t j = 0; j < units.size(); ++j)
+				{
+					if (i == j || !units[j])
+					{
+						continue;
+					}
+
+					const double dx = static_cast<double>(units[j]->GetCoords().X - center.X);
+					const double dy = static_cast<double>(units[j]->GetCoords().Y - center.Y);
+					const double distance = std::sqrt(dx * dx + dy * dy);
+					if (distance <= 0.0 || distance >= diameter)
+					{
+						continue;
+					}
+
+					const double theta = std::atan2(dy, dx);
+					const double alpha = std::acos(distance / diameter);
+					double start = theta - alpha;
+					double end = theta + alpha;
+					while (start < 0.0) { start += twoPi; end += twoPi; }
+					while (start >= twoPi) { start -= twoPi; end -= twoPi; }
+					if (end <= twoPi)
+					{
+						covered.emplace_back(start, end);
+					}
+					else
+					{
+						covered.emplace_back(start, twoPi);
+						covered.emplace_back(0.0, end - twoPi);
+					}
+				}
+
+				std::sort(covered.begin(), covered.end());
+				std::vector<std::pair<double, double>> merged{};
+				for (const auto& interval : covered)
+				{
+					if (merged.empty() || interval.first > merged.back().second)
+					{
+						merged.push_back(interval);
+					}
+					else if (interval.second > merged.back().second)
+					{
+						merged.back().second = interval.second;
+					}
+				}
+
+				double cursor = 0.0;
+				for (const auto& interval : merged)
+				{
+					if (interval.first > cursor)
+					{
+						drawArc(center, radius, cursor, interval.first, color);
+					}
+					cursor = std::max(cursor, interval.second);
+				}
+				if (cursor < twoPi)
+				{
+					drawArc(center, radius, cursor, twoPi, color);
+				}
+			}
+		}
+	}
+
+	if (this->Targeting && skill->PreviewRange > 0)
+	{
+		if (WWMouseClass* mouse = WWMouseClass::Instance)
+		{
+			Point2D point{};
+			if (mouse->GetCoords(&point))
+			{
+				const CoordStruct world = tactical->ClientToCoords(point);
+				const CellStruct cell = CellClass::Coord2Cell(world);
+				const CoordStruct center = CellClass::Cell2Coord(cell);
+				drawCircle(center, skill->PreviewRange * 256, Drawing::RGB_To_Int(255, 255, 0));
+			}
+		}
+	}
+}bool SkillUIManager::IsTargeting() const
 {
 	return this->Targeting;
 }
@@ -1447,6 +1621,13 @@ void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 {
 	if (args == EventArgsLate)
 	{
+		try
+		{
+			SkillUIManager::Instance.DrawRangeCircles();
+		}
+		catch (...)
+		{
+		}
 		return;
 	}
 
