@@ -23,6 +23,7 @@ public:
 	virtual void OnMouseEnter() override;
 	virtual void OnMouseLeave() override;
 	virtual bool Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier) override;
+	const wchar_t* GetTooltipText();
 
 	int Slot = -1;
 	CommandButtonData* Button = nullptr;
@@ -62,6 +63,7 @@ public:
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);
 
 	std::vector<SkillButton*> Buttons{};
+	SkillButton* CurrentButton = nullptr;
 	SkillBar* Bar = nullptr;
 
 	bool Visible = false;
