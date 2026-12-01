@@ -1,0 +1,72 @@
+#pragma once
+
+#include <map>
+
+#include <TargetClass.h>
+
+#include <Common/Components/ScriptComponent.h>
+
+#include <Ext/Skill/SkillRuntime.h>
+#include <Ext/Skill/SkillTypeData.h>
+
+class AttachEffect;
+
+/// <summary>
+/// 每个 Techno 身上的技能运行时组件。技能归属由 TechnoType 的 Skills= 决定。
+/// </summary>
+class SkillStatus : public TechnoScript
+{
+public:
+	TECHNO_SCRIPT(SkillStatus);
+
+	virtual void Awake() override;
+	virtual void OnUpdate() override;
+	virtual void Clean() override;
+
+	bool HasSkill(uint64_t skillId) const;
+	SkillRuntime* GetRuntime(uint64_t skillId);
+
+	/// <summary>UI/执行共用的可用性判定（冷却、充能、前置条件、当前可付代价）。</summary>
+	bool CanCast(uint64_t skillId);
+
+	/// <summary>前置条件失败时按 OnFail 决定按钮是否还显示。</summary>
+	bool IsVisible(uint64_t skillId);
+
+	/// <summary>按钮是否应标灰。</summary>
+	bool IsDisabled(uint64_t skillId);
+
+	/// <summary>同步事件收端/发端共用的执行入口。v1 只支持 TargetType=Self。</summary>
+	void ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target);
+
+	std::map<uint64_t, SkillRuntime> Runtimes{};
+
+#pragma region save/load
+	template <typename T>
+	bool Serialize(T& stream)
+	{
+		return stream
+			.Process(this->Runtimes)
+			.Success();
+	}
+
+	virtual bool Load(ExStreamReader& stream, bool registerForChange) override
+	{
+		Component::Load(stream, registerForChange);
+		return this->Serialize(stream);
+	}
+
+	virtual bool Save(ExStreamWriter& stream) const override
+	{
+		Component::Save(stream);
+		return const_cast<SkillStatus*>(this)->Serialize(stream);
+	}
+#pragma endregion
+
+private:
+	void RebuildRuntimes();
+	bool CheckPreconditions(const SkillTypeData* data);
+	bool CanPay(const SkillTypeData* data);
+	bool Pay(const SkillTypeData* data);
+	void ApplyEffects(const SkillTypeData* data, TargetClass target, CellStruct cell);
+	AttachEffect* GetAE();
+};

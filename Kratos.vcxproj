@@ -217,6 +217,12 @@
     <ClCompile Include="src\Utilities\Stream.cpp" />
     <ClCompile Include="src\Utilities\Swizzle.cpp" />
     <ClCompile Include="src\Utilities\SyncLogging.cpp" />
+    <ClCompile Include="src\Ext\Skill\CommandUI.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillCastEvent.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillStatus.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillTypeData.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillUI.cpp" />
+    <ClCompile Include="src\Hooks\SkillUIHook.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\Common\INI\INI.h" />
@@ -471,6 +477,12 @@
     <ClInclude Include="src\Utilities\Template.h" />
     <ClInclude Include="src\Utilities\TemplateDef.h" />
     <ClInclude Include="src\Version.h" />
+    <ClInclude Include="src\Ext\Skill\CommandUI.h" />
+    <ClInclude Include="src\Ext\Skill\SkillCastEvent.h" />
+    <ClInclude Include="src\Ext\Skill\SkillRuntime.h" />
+    <ClInclude Include="src\Ext\Skill\SkillStatus.h" />
+    <ClInclude Include="src\Ext\Skill\SkillTypeData.h" />
+    <ClInclude Include="src\Ext\Skill\SkillUI.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="src\version.rc" />

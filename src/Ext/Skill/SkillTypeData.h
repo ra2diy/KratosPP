@@ -1,0 +1,88 @@
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+#include <WeaponTypeClass.h>
+
+
+enum class SkillTargetType : int
+{
+	Self = 0,
+	Ground = 1,
+	Object = 2
+};
+
+enum class SkillRequireMode : int
+{
+	All = 0,
+	Any = 1
+};
+
+enum class SkillOnFail : int
+{
+	Hide = 0,
+	Disable = 1
+};
+
+/// <summary>
+/// 一个 [SkillXxx] 段的静态定义。没有全局注册表顺序，Id 由段名确定性派生。
+/// </summary>
+struct SkillTypeData
+{
+	uint64_t Id = 0; // 段名 canonical 后的 64-bit FNV-1a，跨端/存档稳定
+	std::string ID{};
+	std::string Name{};
+	std::string Description{};
+
+	SkillTargetType TargetType = SkillTargetType::Self;
+	int Range = 0;
+	bool GlobalRange = false;
+
+	int InitialCooldown = 0;
+	int Cooldown = 0;
+	int InitialCharges = 0;
+	int MaxCharges = 0;
+	int ChargeTime = 0;
+
+	int CostMoney = 0;
+	std::string CostCounter{};
+	int CostCounterAmount = 1;
+
+	int Windup = 0;
+	int Channel = 0;
+	int ChannelTick = 0;
+
+	WeaponTypeClass* EffectWeapon = nullptr;
+	std::string EffectAE{};
+	bool EffectAETargetSelf = true;
+
+	std::vector<std::string> RequireAE{};
+	std::vector<std::string> RequireMark{};
+	SkillRequireMode RequireMode = SkillRequireMode::All;
+	SkillOnFail OnFail = SkillOnFail::Hide;
+};
+
+/// <summary>
+/// 自动注册表：任何地方第一次引用段名时，读 [段名] 并登记。
+/// 没有 [SkillTypes]，不依赖引用顺序；Id = uppercase(trim(段名)) 的 64-bit FNV-1a。
+/// </summary>
+class SkillTypeRegistry
+{
+public:
+	/// <summary>引用即注册；段不存在/撞 hash 返回 nullptr。</summary>
+	static SkillTypeData* GetOrRegister(const std::string& id);
+
+	static SkillTypeData* Get(uint64_t id);
+	static uint64_t GetId(const std::string& id);
+	static const std::map<uint64_t, SkillTypeData>& GetAll();
+	static void Clear();
+
+private:
+	static uint64_t Hash(const std::string& canonicalId);
+
+	inline static std::map<uint64_t, SkillTypeData> _skills{};
+	inline static std::map<std::string, uint64_t> _ids{};
+};
