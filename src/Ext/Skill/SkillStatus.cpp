@@ -15,6 +15,8 @@
 #include <Ext/Helper/Weapon.h>
 #include <Ext/ObjectType/AttachEffect.h>
 #include <Ext/ObjectType/AttachFire.h>
+#include <Ext/BulletType/BulletStatus.h>
+#include <Extension/BulletExt.h>
 
 #include <Utilities/Debug.h>
 
@@ -42,6 +44,39 @@ namespace
 			}
 		}
 		return false;
+	}
+
+	void SetupSkillFakeTarget(int index, int burst, BulletClass*& pBullet, AbstractClass*& pTarget)
+	{
+		(void)index;
+		(void)burst;
+		if (ObjectClass* pObj = abstract_cast<ObjectClass*>(pTarget))
+		{
+			if (BulletStatus* status = GetStatus<BulletExt, BulletStatus>(pBullet))
+			{
+				status->SetFakeTarget(pObj);
+			}
+		}
+	}
+
+	ObjectClass* MakeSkillFakeTarget(CoordStruct location, HouseClass* pOwner)
+	{
+		OverlayTypeClass* pOverlayType = OverlayTypeClass::Array.get()->GetItem(0);
+		if (!pOverlayType)
+		{
+			return nullptr;
+		}
+
+		ObjectClass* pFakeTarget = pOverlayType->CreateObject(pOwner);
+		if (!pFakeTarget)
+		{
+			return nullptr;
+		}
+
+		pFakeTarget->SetLocation(location);
+		pFakeTarget->InLimbo = false;
+		pFakeTarget->IsVisible = false;
+		return pFakeTarget;
 	}
 }
 
@@ -403,18 +438,33 @@ void SkillStatus::ApplyEffects(const SkillTypeData* data, TargetClass target, Ce
 		return;
 	}
 
+	AbstractClass* pFireTarget = pTarget;
+	FireBulletToTarget callback = nullptr;
+	if (data->EffectWeaponFireToTarget)
+	{
+		pFireTarget = this->pTechno->Target;
+		if (!pFireTarget)
+		{
+			Debug::Log("[Skill] [%s] FireToTarget but caster has no target\n", data->ID.c_str());
+			return;
+		}
+	}
+	else if (CoordStruct targetFLH = data->EffectWeaponTargetFLH; !targetFLH.IsEmpty())
+	{
+		const CoordStruct base = pTarget->GetCoords();
+		const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), base);
+		const CoordStruct targetPos = GetFLHAbsoluteCoords(base, targetFLH, dir);
+		pFireTarget = MakeSkillFakeTarget(targetPos, this->pTechno->Owner);
+		if (!pFireTarget)
+		{
+			return;
+		}
+		callback = SetupSkillFakeTarget;
+	}
+
 	if (data->EffectWeaponIsOnTurret && this->pTechno->HasTurret())
 	{
-		CoordStruct targetPos = pTarget->GetCoords();
-		if (data->TargetType == SkillTargetType::Ground)
-		{
-			if (CellClass* targetCell = MapClass::Instance->GetCellAt(cell))
-			{
-				targetPos = targetCell->GetCoords();
-			}
-		}
-
-		const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), targetPos);
+		const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), pFireTarget->GetCoords());
 		FacingClass buffer{};
 		if (FacingClass* turret = this->pTechno->TurretFacing(&buffer))
 		{
@@ -424,11 +474,10 @@ void SkillStatus::ApplyEffects(const SkillTypeData* data, TargetClass target, Ce
 	}
 
 	WeaponTypeExt::TypeData weaponData = *GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(data->EffectWeapon);
-	fire->FireCustomWeapon(this->pTechno, pTarget, this->pTechno->Owner,
+	fire->FireCustomWeapon(this->pTechno, pFireTarget, this->pTechno->Owner,
 		data->EffectWeapon, weaponData, data->EffectWeaponFLH,
-		!data->EffectWeaponIsOnTurret, false);
+		!data->EffectWeaponIsOnTurret, false, callback);
 }
-
 void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target)
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);

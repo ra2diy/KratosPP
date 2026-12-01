@@ -11,12 +11,14 @@ namespace
 {
 	std::string ReadString(INIBufferReader* reader, const char* key, const char* def = "")
 	{
-		return reader->Get<std::string>(key, def);
+		const std::string full = std::string("Skill.") + key;
+		return reader->Get<std::string>(full.c_str(), def);
 	}
 
 	int ReadInt(INIBufferReader* reader, const char* key, int def)
 	{
-		return reader->Get<int>(key, def);
+		const std::string full = std::string("Skill.") + key;
+		return reader->Get<int>(full.c_str(), def);
 	}
 
 	std::string Canonical(const std::string& id)
@@ -45,10 +47,10 @@ namespace
 		// Section existence probe: some INI include layers expose a section through
 		// GetSection but not through HasSection. Any real skill has at least one key.
 		std::string probe;
-		if (!reader->TryGet<std::string>("Name", probe)
-			&& !reader->TryGet<std::string>("EffectAE", probe)
-			&& !reader->TryGet<std::string>("EffectWeapon", probe)
-			&& !reader->TryGet<std::string>("TargetType", probe))
+		if (!reader->TryGet<std::string>("Skill.Name", probe)
+			&& !reader->TryGet<std::string>("Skill.EffectAE", probe)
+			&& !reader->TryGet<std::string>("Skill.EffectWeapon", probe)
+			&& !reader->TryGet<std::string>("Skill.TargetType", probe))
 		{
 			Debug::Log("[Skill] [%s] section not found, skipped\n", id.c_str());
 			return false;
@@ -110,13 +112,15 @@ namespace
 		}
 		data.EffectAE = ReadString(reader, "EffectAE", "");
 		data.EffectAETargetSelf = uppercase(ReadString(reader, "EffectAETarget", "Self")) != "TARGET";
-		data.EffectWeaponIsOnTurret = reader->Get("EffectWeaponIsOnTurret", false);
-		data.EffectWeaponFLH = reader->Get("EffectWeaponFLH", CoordStruct::Empty);
+		data.EffectWeaponIsOnTurret = reader->Get("Skill.EffectWeapon.IsOnTurret", false);
+		data.EffectWeaponFLH = reader->Get("Skill.EffectWeapon.FireFLH", CoordStruct::Empty);
+		data.EffectWeaponTargetFLH = reader->Get("Skill.EffectWeapon.TargetFLH", CoordStruct::Empty);
+		data.EffectWeaponFireToTarget = reader->Get("Skill.EffectWeapon.FireToTarget", false);
 		const std::string repeat = uppercase(ReadString(reader, "Repeat", "No"));
 		data.Repeat = repeat == "YES" || repeat == "TRUE" || repeat == "1";
 
-		data.RequireAE = reader->GetList<std::string>("RequireAE", {});
-		data.RequireMark = reader->GetList<std::string>("RequireMark", {});
+		data.RequireAE = reader->GetList<std::string>("Skill.RequireAE", {});
+		data.RequireMark = reader->GetList<std::string>("Skill.RequireMark", {});
 		data.RequireMode = uppercase(ReadString(reader, "RequireMode", "All")) == "ANY"
 			? SkillRequireMode::Any : SkillRequireMode::All;
 		data.OnFail = uppercase(ReadString(reader, "OnFail", "Hide")) == "DISABLE"

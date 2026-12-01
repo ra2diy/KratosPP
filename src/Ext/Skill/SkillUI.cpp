@@ -413,10 +413,10 @@ void SkillUIManager::InitIO()
 	INIBufferReader* reader = INI::GetSection(INI::Rules, "SkillUI");
 	if (reader)
 	{
-		this->ButtonWidth = reader->Get("ButtonWidth", this->ButtonWidth);
-		this->ButtonHeight = reader->Get("ButtonHeight", this->ButtonHeight);
-		this->Spacing = reader->Get("Spacing", this->Spacing);
-		this->GroupSwitchKey = reader->Get("GroupSwitchKey", this->GroupSwitchKey);
+		this->ButtonWidth = reader->Get("UI.ButtonWidth", this->ButtonWidth);
+		this->ButtonHeight = reader->Get("UI.ButtonHeight", this->ButtonHeight);
+		this->Spacing = reader->Get("UI.Spacing", this->Spacing);
+		this->GroupSwitchKey = reader->Get("UI.GroupSwitchKey", this->GroupSwitchKey);
 	}
 
 	this->ButtonWidth = ClampInt(this->ButtonWidth, 16, 128);
