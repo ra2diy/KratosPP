@@ -5,6 +5,8 @@
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Skill/SkillTypeData.h>
 #include <Ext/Skill/SkillUI.h>
+#include <Ext/Skill/SkillStatus.h>
+#include <Extension/TechnoExt.h>
 #include <Utilities/Macro.h>
 
 namespace
@@ -100,5 +102,19 @@ DEFINE_HOOK(0x692419, DisplayClass_ProcessClickCoords_SkillTargeting, 0x7)
 		return DoNothing;
 	}
 
+	return 0;
+}
+DEFINE_HOOK(0x6FFBE0, TechnoClass_ClickedMission_CancelSkill, 0x6)
+{
+	TechnoClass* techno = R->ECX<TechnoClass*>();
+	if (techno)
+	{
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(techno);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			status->OnNewOrder();
+		}
+	}
 	return 0;
 }

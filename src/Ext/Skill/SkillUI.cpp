@@ -398,11 +398,13 @@ void SkillUIManager::InitIO()
 		this->ButtonWidth = reader->Get("ButtonWidth", this->ButtonWidth);
 		this->ButtonHeight = reader->Get("ButtonHeight", this->ButtonHeight);
 		this->Spacing = reader->Get("Spacing", this->Spacing);
+		this->GroupSwitchKey = reader->Get("GroupSwitchKey", this->GroupSwitchKey);
 	}
 
 	this->ButtonWidth = ClampInt(this->ButtonWidth, 16, 128);
 	this->ButtonHeight = ClampInt(this->ButtonHeight, 16, 128);
 	this->Spacing = ClampInt(this->Spacing, 0, 32);
+	this->GroupSwitchKey = ClampInt(this->GroupSwitchKey, 1, 255);
 
 	this->Bar = GameCreate<SkillBar>(0, 0, 10, 10);
 	if (this->Bar)
@@ -510,16 +512,16 @@ void SkillUIManager::Update()
 		}
 	}
 
-	static bool tabWasDown = false;
-	const bool tabDown = (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
-	if (tabDown && !tabWasDown && groups.size() > 1)
+	static bool switchWasDown = false;
+	const bool switchDown = (GetAsyncKeyState(this->GroupSwitchKey) & 0x8000) != 0;
+	if (switchDown && !switchWasDown && groups.size() > 1)
 	{
 		activeGroup = (activeGroup + 1) % static_cast<int>(groups.size());
 		this->ActiveGroupType = groups[activeGroup].Type;
 		this->SetStack.clear();
 		this->CurrentSet = nullptr;
 	}
-	tabWasDown = tabDown;
+	switchWasDown = switchDown;
 
 	if (this->ActiveGroupType != groups[activeGroup].Type)
 	{
@@ -1035,6 +1037,19 @@ void SkillUIManager::CancelTargeting()
 	}
 }
 
+void SkillUIManager::EndTargeting()
+{
+	this->Targeting = false;
+	this->TargetingSkill = 0;
+	this->TargetingKind = 0;
+	this->TargetingUnits.clear();
+	this->TargetingWaitRelease = true;
+	this->TargetClickCellValid = false;
+	if (MouseClass* mouse = MouseClass::Instance)
+	{
+		mouse->UpdateCursor(MouseCursorType::Default, false);
+	}
+}
 bool SkillUIManager::IsTargeting() const
 {
 	return this->Targeting;
@@ -1136,7 +1151,7 @@ void SkillUIManager::ProcessTargetingInput()
 		const SkillTypeData* data = SkillTypeRegistry::Get(this->TargetingSkill);
 		if (!data || !data->Repeat)
 		{
-			this->CancelTargeting();
+			this->EndTargeting();
 		}
 		else
 		{
