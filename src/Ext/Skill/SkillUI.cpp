@@ -746,7 +746,19 @@ void SkillUIManager::Update()
 
 	int columns = 1;
 	int rows = slotCount;
-	if (set->Layout == CommandLayout::Horizontal)
+	if (set->Columns > 0 && set->Rows > 0)
+	{
+		// Fixed panel: X*Y physical slots, row-major from the top-left.
+		columns = set->Columns;
+		rows = set->Rows;
+		slotCount = columns * rows;
+		if (slotCount > this->MaxButtons)
+		{
+			this->Hide();
+			return;
+		}
+	}
+	else if (set->Layout == CommandLayout::Horizontal)
 	{
 		columns = slotCount;
 		rows = 1;
