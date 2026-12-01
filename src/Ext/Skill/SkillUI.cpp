@@ -200,54 +200,7 @@ bool SkillButton::Draw(bool forced)
 			? Drawing::RGB_To_Int(240, 220, 120)
 			: Drawing::RGB_To_Int(180, 180, 180)));
 
-	std::wstring name{};
-	if (!this->Button->UIName.empty())
-	{
-		if (!this->Button->UITextLoaded)
-		{
-			this->Button->UITextLoaded = true;
-			const wchar_t* csf = StringTable::LoadString(this->Button->UIName.c_str());
-			if (csf && *csf && std::wcsncmp(csf, L"MISSING:", 8) != 0)
-			{
-				this->Button->UIText = csf;
-			}
-		}
-		if (this->Button->UIText)
-		{
-			name = this->Button->UIText;
-		}
-	}
-
-	if (name.empty())
-	{
-		std::string label = this->Button->Text;
-		if (label.empty())
-		{
-			if (skill)
-			{
-				label = skill->Name.empty() ? skill->ID : skill->Name;
-			}
-			else
-			{
-				label = this->Button->ID;
-			}
-		}
-		name = String2WString(label);
-	}
-
-	if (name.size() > 8)
-	{
-		name = name.substr(0, 8);
-	}
-
 	RectangleStruct bounds = surface->GetRect();
-	Point2D pos{ this->X + 2, this->Y + 2 };
-	const bool disabled = this->Disabled || (cast && status && status->IsDisabled(skillId));
-	const COLORREF textColor = disabled
-		? Drawing::RGB_To_Int(120, 120, 120)
-		: Drawing::RGB_To_Int(240, 240, 240);
-	surface->DrawText(name.c_str(), &bounds, &pos, textColor, 0,
-		TextPrintType::Point8 | TextPrintType::FullShadow);
 
 	if (cast && runtime->Cooldown > 0)
 	{
