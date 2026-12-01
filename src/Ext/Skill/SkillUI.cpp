@@ -162,8 +162,26 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
-	if (cast && !noCharges && skill->MaxCharges > 0 && skill->ChargeTime > 0
+	int chargeRemain = -1;
+	int chargeDuration = 0;
+	if (cast && skill->MaxCharges > 0 && skill->ChargeTime > 0
 		&& runtime->ChargeCount < skill->MaxCharges)
+	{
+		chargeRemain = std::max(0, runtime->RechargeTimer);
+		chargeDuration = skill->ChargeTime;
+	}
+
+	int cooldownRemain = -1;
+	int cooldownDuration = 0;
+	if (cast && skill->Cooldown > 0 && runtime->Cooldown > 0)
+	{
+		cooldownRemain = runtime->Cooldown;
+		cooldownDuration = std::max(skill->Cooldown, runtime->Cooldown);
+	}
+
+	const int indicatorRemain = std::max(chargeRemain, cooldownRemain);
+	const int indicatorDuration = chargeRemain >= cooldownRemain ? chargeDuration : cooldownDuration;
+	if (indicatorRemain >= 0 && indicatorDuration > 0)
 	{
 		static SHPStruct* clockSHP = nullptr;
 		static bool clockChecked = false;
@@ -173,14 +191,14 @@ bool SkillButton::Draw(bool forced)
 			clockSHP = FileSystem::LoadSHPFile("gclock2.shp");
 			if (!clockSHP)
 			{
-				Debug::Log("[CommandButton] gclock2.shp not found, charge clock disabled\n");
+				Debug::Log("[CommandButton] gclock2.shp not found, charge/cooldown clock disabled\n");
 			}
 		}
 
 		if (clockSHP && clockSHP->Frames > 1)
 		{
-			const int remain = std::clamp(runtime->RechargeTimer, 0, skill->ChargeTime);
-			const float progress = 1.0f - static_cast<float>(remain) / static_cast<float>(skill->ChargeTime);
+			const int remain = std::clamp(indicatorRemain, 0, indicatorDuration);
+			const float progress = 1.0f - static_cast<float>(remain) / static_cast<float>(indicatorDuration);
 			const int lastFrame = std::max(1, static_cast<int>(clockSHP->Frames) - 1);
 			const int frame = std::clamp(
 				1 + static_cast<int>(progress * static_cast<float>(lastFrame - 1)),
@@ -899,6 +917,11 @@ void SkillUIManager::OnButtonClick(int slot)
 		return;
 	}
 
+	if (this->Targeting)
+	{
+		this->CancelTargeting();
+	}
+
 	SkillButton* button = this->Buttons[slot];
 	if (!button || !button->Button || !button->Subject)
 	{
@@ -1071,6 +1094,12 @@ void SkillUIManager::ProcessTargetingInput()
 
 	static bool leftWasDown = false;
 	static bool rightWasDown = false;
+
+	if (this->IsMouseOver())
+	{
+		leftWasDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+		return;
+	}
 
 	if (GetAsyncKeyState(VK_ESCAPE) & 0x8000)
 	{
