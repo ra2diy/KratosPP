@@ -92,6 +92,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	INILinkedBuffer* linked = reader->GetLinkedBuffer();
 	if (!linked
 		|| (!linked->GetUnparsed("Buttons", probe)
+			&& !linked->GetUnparsed("Slot1", probe)
 			&& !linked->GetUnparsed("Layout", probe)
 			&& !linked->GetUnparsed("Scope", probe)))
 	{
@@ -122,6 +123,15 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.Combine = combine == "YES" || combine == "TRUE" || combine == "1";
 	data.CasterSelection = ReadString(reader, "CasterSelection", "NearestReady");
 	data.Buttons = reader->GetList<std::string>("Buttons", {});
+	for (int slot = 1; slot <= 32; ++slot)
+	{
+		const std::string key = "Slot" + std::to_string(slot);
+		const std::string id = ReadString(reader, key.c_str(), "");
+		if (!id.empty())
+		{
+			data.SlotButtons[slot] = id;
+		}
+	}
 	data.RequireAE = reader->GetList<std::string>("RequireAE", {});
 	data.RequireMark = reader->GetList<std::string>("RequireMark", {});
 	data.RequireMode = uppercase(ReadString(reader, "RequireMode", "All")) == "ANY"
@@ -182,7 +192,6 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	data.Action = ParseAction(ReadString(reader, "Action", "CastSkill"));
 	data.Skill = ReadString(reader, "Skill", "");
 	data.CommandSet = ReadString(reader, "CommandSet", "");
-	data.Slot = ReadInt(reader, "Slot", 0);
 	data.Icon = ReadString(reader, "Icon", "");
 	data.IconFrame = ReadInt(reader, "IconFrame", 0);
 	data.Palette = ReadString(reader, "Palette", "");
