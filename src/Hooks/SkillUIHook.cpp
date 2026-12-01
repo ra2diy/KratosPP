@@ -85,6 +85,12 @@ DEFINE_HOOK(0x692419, DisplayClass_ProcessClickCoords_SkillTargeting, 0x7)
 {
 	enum { DoNothing = 0x6925FC };
 
+	if (SkillUIManager::Instance.IsTargeting()
+		&& SkillUIManager::Instance.IsMouseOver())
+	{
+		return DoNothing;
+	}
+
 	if (SkillUIManager::Instance.IsTargeting())
 	{
 		GET(CellStruct*, pCell, ESI);
