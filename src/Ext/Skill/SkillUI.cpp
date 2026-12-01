@@ -392,13 +392,11 @@ void SkillUIManager::InitIO()
 		this->ButtonWidth = reader->Get("ButtonWidth", this->ButtonWidth);
 		this->ButtonHeight = reader->Get("ButtonHeight", this->ButtonHeight);
 		this->Spacing = reader->Get("Spacing", this->Spacing);
-		this->MaxButtons = reader->Get("MaxButtons", this->MaxButtons);
 	}
 
 	this->ButtonWidth = ClampInt(this->ButtonWidth, 16, 128);
 	this->ButtonHeight = ClampInt(this->ButtonHeight, 16, 128);
 	this->Spacing = ClampInt(this->Spacing, 0, 32);
-	this->MaxButtons = ClampInt(this->MaxButtons, 1, 32);
 
 	this->Bar = GameCreate<SkillBar>(0, 0, 10, 10);
 	if (this->Bar)
@@ -408,7 +406,7 @@ void SkillUIManager::InitIO()
 		GScreenAddButton(GScreenClass::Instance.get(), this->Bar);
 	}
 
-	for (int i = 0; i < this->MaxButtons; ++i)
+	for (int i = 0; i < this->MaxSlots; ++i)
 	{
 		SkillButton* button = GameCreate<SkillButton>(i, 0, 0, this->ButtonWidth, this->ButtonHeight);
 		if (!button)
@@ -650,7 +648,7 @@ void SkillUIManager::Update()
 			}
 
 			const int slot = slotOf(button, i);
-			if (slot < 0 || slot >= this->MaxButtons || occupied[slot])
+			if (slot < 0 || slot >= this->MaxSlots || occupied[slot])
 			{
 				continue;
 			}
@@ -675,7 +673,7 @@ void SkillUIManager::Update()
 			}
 
 			const int slot = slotOf(button, i);
-			if (slot < 0 || slot >= this->MaxButtons || occupied[slot])
+			if (slot < 0 || slot >= this->MaxSlots || occupied[slot])
 			{
 				continue;
 			}
@@ -731,7 +729,7 @@ void SkillUIManager::Update()
 	}
 
 	int slotCount = 0;
-	for (int i = 0; i < this->MaxButtons; ++i)
+	for (int i = 0; i < this->MaxSlots; ++i)
 	{
 		if (occupied[i])
 		{
@@ -752,7 +750,7 @@ void SkillUIManager::Update()
 		columns = set->Columns;
 		rows = set->Rows;
 		slotCount = columns * rows;
-		if (slotCount > this->MaxButtons)
+		if (slotCount > this->MaxSlots)
 		{
 			this->Hide();
 			return;

@@ -81,7 +81,7 @@ public:
 	int ButtonWidth = 60;
 	int ButtonHeight = 48;
 	int Spacing = 4;
-	int MaxButtons = 8;
+	int MaxSlots = 32;
 
 	int BarX = 0;
 	int BarY = 0;
