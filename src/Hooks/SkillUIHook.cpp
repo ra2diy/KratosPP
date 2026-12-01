@@ -43,11 +43,6 @@ DEFINE_HOOK(0x6A5839, SidebarClass_InitIO_SkillUI, 0x5)
 	return 0;
 }
 
-DEFINE_HOOK(0x692419, DisplayClass_ProcessClickCoords_SkillUI, 0x7)
-{
-	enum { DoNothing = 0x6925FC };
-	return SkillUIManager::Instance.IsMouseOver() ? DoNothing : 0;
-}
 
 // 游戏缓存了“当前悬停 gadget”全局指针 0x8B3E94。动态删除按钮/面板时必须清掉，
 // 否则下一次 GadgetClass::Input 会访问已释放对象。
@@ -88,7 +83,18 @@ DEFINE_HOOK(0x692419, DisplayClass_ProcessClickCoords_SkillTargeting, 0x7)
 {
 	enum { DoNothing = 0x6925FC };
 
-	if (SkillUIManager::Instance.IsTargeting()
+	if (SkillUIManager::Instance.IsTargeting())
+	{
+		GET(CellStruct*, pCell, ESI);
+		if (pCell)
+		{
+			SkillUIManager::Instance.TargetClickCell = *pCell;
+			SkillUIManager::Instance.TargetClickCellValid = true;
+		}
+		return DoNothing;
+	}
+
+	if (SkillUIManager::Instance.IsMouseOver()
 		|| SkillUIManager::Instance.ConsumeSuppressClick())
 	{
 		return DoNothing;

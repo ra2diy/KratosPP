@@ -454,6 +454,10 @@ void SkillUIManager::Hide()
 void SkillUIManager::Update()
 {
 	ProcessTargetingInput();
+	if (this->Targeting && MouseClass::Instance)
+	{
+		MouseClass::Instance->UpdateCursor(MouseCursorType::Attack, false);
+	}
 
 	struct CasterGroup
 	{
@@ -1010,6 +1014,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind)
 	this->TargetingKind = targetKind;
 	this->TargetingWaitRelease = true;
 	this->SuppressNextClick = false;
+	this->TargetClickCellValid = false;
 	if (MouseClass* mouse = MouseClass::Instance)
 	{
 		mouse->UpdateCursor(MouseCursorType::Attack, false);
@@ -1023,6 +1028,7 @@ void SkillUIManager::CancelTargeting()
 	this->TargetingKind = 0;
 	this->TargetingUnits.clear();
 	this->TargetingWaitRelease = true;
+	this->TargetClickCellValid = false;
 	if (MouseClass* mouse = MouseClass::Instance)
 	{
 		mouse->UpdateCursor(MouseCursorType::Default, false);
@@ -1079,23 +1085,33 @@ void SkillUIManager::ProcessTargetingInput()
 
 	if (leftDown && !leftWasDown)
 	{
-		CellClass* pCell = nullptr;
-		if (WWMouseClass* mouse = WWMouseClass::Instance)
+		CellStruct cell{};
+		bool haveCell = false;
+		if (this->TargetClickCellValid)
 		{
-			pCell = MapClass::Instance->GetTargetCell(mouse->XY1);
+			cell = this->TargetClickCell;
+			this->TargetClickCellValid = false;
+			haveCell = true;
 		}
-		if (!pCell)
+		else if (WWMouseClass* mouse = WWMouseClass::Instance)
 		{
-			leftWasDown = leftDown;
+			if (CellClass* targetCell = MapClass::Instance->GetTargetCell(mouse->XY1))
+			{
+				cell = targetCell->MapCoords;
+				haveCell = true;
+			}
+		}
+		if (!haveCell)
+		{
 			return;
 		}
 
-		const CellStruct cell = pCell->MapCoords;
 		uint8_t kind = this->TargetingKind;
+		CellClass* pCell = MapClass::Instance->GetCellAt(cell);
 		TargetClass target{};
 		if (kind == 2)
 		{
-			ObjectClass* object = pCell->GetContent();
+			ObjectClass* object = pCell ? pCell->GetContent() : nullptr;
 			if (!object)
 			{
 				leftWasDown = leftDown;
