@@ -10,6 +10,7 @@
 #include <Common/EventSystems/EventSystem.h>
 
 class SkillStatus;
+class TechnoTypeClass;
 struct CommandButtonData;
 struct CommandSetData;
 
@@ -58,7 +59,6 @@ public:
 	void OpenSet(const std::string& id);
 	void Back();
 	void Cancel();
-	void CycleCommandSet();
 	bool IsMouseOver() const;
 
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);
@@ -69,6 +69,8 @@ public:
 
 	bool Visible = false;
 	TechnoClass* Subject = nullptr;
+	TechnoTypeClass* ActiveGroupType = nullptr;
+	std::vector<TechnoClass*> ActiveUnits{};
 	CommandSetData* CurrentSet = nullptr;
 	std::vector<CommandSetData*> SetStack{};
 	int SubMenuX = 0;
