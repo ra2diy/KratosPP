@@ -585,13 +585,20 @@ void SkillUIManager::Update()
 		return;
 	}
 
-	std::vector<CommandButtonData*> entries{};
-	for (const auto& buttonId : set->Buttons)
+	struct SlotEntry
 	{
-		CommandButtonData* button = CommandSetRegistry::GetButton(buttonId);
+		CommandButtonData* Data;
+		int Slot;
+	};
+
+	std::vector<SlotEntry> entries{};
+	bool occupied[32]{};
+
+	auto isVisibleButton = [&](CommandButtonData* button) -> bool
+	{
 		if (!button)
 		{
-			continue;
+			return false;
 		}
 
 		if (button->Action == CommandAction::CastSkill)
@@ -600,64 +607,155 @@ void SkillUIManager::Update()
 				|| !status->HasSkill(button->SkillId)
 				|| !status->IsVisible(button->SkillId))
 			{
-				continue;
+				return false;
 			}
 		}
 		else if (button->Action == CommandAction::OpenSet)
 		{
 			if (button->CommandSet.empty())
 			{
-				continue;
+				return false;
 			}
 		}
-		else if (button->Action == CommandAction::Back)
+		else if (button->Action == CommandAction::Back || button->Action == CommandAction::Cancel)
 		{
 			if (this->SetStack.empty())
 			{
-				continue;
-			}
-		}
-		else if (button->Action == CommandAction::Cancel)
-		{
-			if (this->SetStack.empty())
-			{
-				continue;
+				return false;
 			}
 		}
 		else
 		{
-			continue;
+			return false;
 		}
 
 		const bool requirementsOk = status->CheckRequirements(
 			button->RequireAE, button->RequireMark, button->RequireMode);
-		if (!requirementsOk && button->OnFail == SkillOnFail::Hide)
+		return requirementsOk || button->OnFail != SkillOnFail::Hide;
+	};
+
+	auto slotOf = [](CommandButtonData* button, int index) -> int
+	{
+		return button->Slot > 0 ? button->Slot - 1 : index;
+	};
+
+	auto fillBase = [&](CommandSetData* source)
+	{
+		for (int i = 0; i < static_cast<int>(source->Buttons.size()); ++i)
 		{
-			continue;
+			CommandButtonData* button = CommandSetRegistry::GetButton(source->Buttons[i]);
+			if (!button)
+			{
+				continue;
+			}
+
+			const int slot = slotOf(button, i);
+			if (slot < 0 || slot >= this->MaxButtons || occupied[slot])
+			{
+				continue;
+			}
+
+			// The base Set owns its slots even when this button is currently hidden.
+			occupied[slot] = true;
+			if (isVisibleButton(button))
+			{
+				entries.push_back(SlotEntry{ button, slot });
+			}
+		}
+	};
+
+	auto fillLower = [&](CommandSetData* source)
+	{
+		for (int i = 0; i < static_cast<int>(source->Buttons.size()); ++i)
+		{
+			CommandButtonData* button = CommandSetRegistry::GetButton(source->Buttons[i]);
+			if (!button || !isVisibleButton(button))
+			{
+				continue;
+			}
+
+			const int slot = slotOf(button, i);
+			if (slot < 0 || slot >= this->MaxButtons || occupied[slot])
+			{
+				continue;
+			}
+
+			occupied[slot] = true;
+			entries.push_back(SlotEntry{ button, slot });
+		}
+	};
+
+	fillBase(set);
+
+	if (set->Combine && this->SetStack.empty())
+	{
+		std::vector<CommandSetData*> lower{};
+		for (const auto& setId : typeData->CommandSets)
+		{
+			CommandSetData* candidate = CommandSetRegistry::GetOrRegister(setId);
+			if (!candidate || candidate == set || candidate->Scope != CommandScope::Unit)
+			{
+				continue;
+			}
+			if (candidate->Priority > set->Priority)
+			{
+				continue;
+			}
+			if (uppercase(candidate->VisibleSelection) == "SINGLE" && selectedCount != 1)
+			{
+				continue;
+			}
+			if (!status->CheckRequirements(candidate->RequireAE, candidate->RequireMark, candidate->RequireMode))
+			{
+				continue;
+			}
+			lower.push_back(candidate);
 		}
 
-		entries.push_back(button);
+		std::stable_sort(lower.begin(), lower.end(),
+			[](const CommandSetData* a, const CommandSetData* b)
+			{
+				return a->Priority > b->Priority;
+			});
+
+		for (CommandSetData* candidate : lower)
+		{
+			fillLower(candidate);
+		}
 	}
 
-	const int count = std::min(static_cast<int>(entries.size()), this->MaxButtons);
-	if (count <= 0)
+	if (entries.empty())
+	{
+		this->Hide();
+		return;
+	}
+
+	int slotCount = 0;
+	for (int i = 0; i < this->MaxButtons; ++i)
+	{
+		if (occupied[i])
+		{
+			slotCount = i + 1;
+		}
+	}
+	if (slotCount <= 0)
 	{
 		this->Hide();
 		return;
 	}
 
 	int columns = 1;
-	int rows = count;
+	int rows = slotCount;
 	if (set->Layout == CommandLayout::Horizontal)
 	{
-		columns = count;
+		columns = slotCount;
 		rows = 1;
 	}
 	else if (set->Layout == CommandLayout::Grid)
 	{
-		columns = set->Columns > 0 ? set->Columns : std::min(4, count);
-		columns = std::max(1, std::min(columns, count));
-		rows = (count + columns - 1) / columns;
+		columns = set->Columns > 0 ? set->Columns : std::min(4, slotCount);
+		columns = std::max(1, std::min(columns, slotCount));
+		rows = (slotCount + columns - 1) / columns;
 	}
 
 	const int buttonWidth = ClampInt(set->ButtonWidth, 16, 128);
@@ -720,11 +818,20 @@ void SkillUIManager::Update()
 			continue;
 		}
 
-		if (i < count)
+		CommandButtonData* data = nullptr;
+		for (const SlotEntry& entry : entries)
+		{
+			if (entry.Slot == i)
+			{
+				data = entry.Data;
+				break;
+			}
+		}
+
+		if (data)
 		{
 			const int row = i / columns;
 			const int column = i % columns;
-			CommandButtonData* data = entries[i];
 			const bool requirementsOk = status->CheckRequirements(
 				data->RequireAE, data->RequireMark, data->RequireMode);
 			button->Button = data;

@@ -118,6 +118,8 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.Background = ReadString(reader, "Background", "");
 	data.Palette = ReadString(reader, "Palette", "");
 	data.VisibleSelection = ReadString(reader, "VisibleSelection", "Single");
+	const std::string combine = uppercase(ReadString(reader, "Combine", "No"));
+	data.Combine = combine == "YES" || combine == "TRUE" || combine == "1";
 	data.CasterSelection = ReadString(reader, "CasterSelection", "NearestReady");
 	data.Buttons = reader->GetList<std::string>("Buttons", {});
 	data.RequireAE = reader->GetList<std::string>("RequireAE", {});
@@ -180,6 +182,7 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	data.Action = ParseAction(ReadString(reader, "Action", "CastSkill"));
 	data.Skill = ReadString(reader, "Skill", "");
 	data.CommandSet = ReadString(reader, "CommandSet", "");
+	data.Slot = ReadInt(reader, "Slot", 0);
 	data.Icon = ReadString(reader, "Icon", "");
 	data.IconFrame = ReadInt(reader, "IconFrame", 0);
 	data.Palette = ReadString(reader, "Palette", "");

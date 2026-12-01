@@ -52,6 +52,7 @@ struct CommandButtonData
 	std::string Skill{};
 	uint64_t SkillId = 0;
 	std::string CommandSet{};
+	int Slot = 0;
 
 	std::string Icon{};
 	int IconFrame = 0;
@@ -107,6 +108,7 @@ struct CommandSetData
 
 	std::string VisibleSelection{ "Single" };
 	std::string CasterSelection{ "NearestReady" };
+	bool Combine = false;
 
 	std::vector<std::string> Buttons{};
 	std::vector<std::string> RequireAE{};
