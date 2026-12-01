@@ -106,7 +106,7 @@ RequireMode=All
 | --- | --- |
 | `Scope` | `Unit`：选中单位；`Global`：当前玩家的 caster；`Inherit`：子 Set 继承父 Set。 |
 | `Priority` | 同层多个 Set 竞争时，只显示最高优先级；数值越大越优先。 |
-| `Anchor` | `Screen` 固定屏幕；`Unit` 跟随选中单位；`Parent` 子 Set 相对父级。 |
+| `Anchor` | `Screen` 固定屏幕；`Unit` 跟随选中单位；`Parent` 子 Set 复用父级按钮行原点（保持原位，不漂移）；`X/Y` 在 `Parent` 下忽略。 |
 | `ScreenAnchor` | `Anchor=Screen` 时的屏幕锚点。 |
 | `X/Y` | 锚点偏移；`Anchor=Unit` 时是相对单位的屏幕偏移。 |
 | `Layout` | `Vertical` 单列向下；`Horizontal` 单行向右；`Grid` 按 `Columns` 排。 |
@@ -124,7 +124,7 @@ RequireMode=All
 
 ```ini
 [BtnFireball]
-Action=CastSkill|OpenSet|Back|ChannelTogglePause|ChannelCancel
+Action=CastSkill|OpenSet|Back|Cancel|ChannelTogglePause|ChannelCancel
 Skill=Fireball
 CommandSet=SubSet
 
@@ -146,6 +146,7 @@ OnFail=Hide|Disable
 | `Action=CastSkill` | 技能按钮；按钮自己的 `Icon/Text` 决定外观，`Skill` 只决定行为。引导技能在任务进行中时，左键打开控制子 UI，而不是再次施法。 |
 | `Action=OpenSet` | 打开 `CommandSet` 指定的子 UI。 |
 | `Action=Back` | 返回父 Set；只在子 Set 里有意义。 |
+| `Action=Cancel` | 独立取消按钮：关闭当前子 Set 并回到顶层；必须单独占一个按钮，不能和 `OpenSet` 共用。 |
 | `Action=ChannelTogglePause` | 暂停/恢复 subject 上 `Skill` 指定的引导任务；没有活动任务时禁用/空操作。 |
 | `Action=ChannelCancel` | 取消 subject 上 `Skill` 指定的引导任务，按技能配置退款；没有活动任务时禁用/空操作。 |
 | `Skill` | `CastSkill` / `ChannelTogglePause` / `ChannelCancel` 引用的技能；第一次引用时自动注册（技能设计 §3.1），不需要额外注册表。 |

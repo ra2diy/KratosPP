@@ -436,6 +436,13 @@ void SkillUIManager::Update()
 				continue;
 			}
 		}
+		else if (button->Action == CommandAction::Cancel)
+		{
+			if (this->SetStack.empty())
+			{
+				continue;
+			}
+		}
 		else
 		{
 			continue;
@@ -479,28 +486,37 @@ void SkillUIManager::Update()
 	const int gridHeight = rows * buttonHeight + (rows - 1) * spacing;
 
 	const RectangleStruct& view = DSurface::ViewBounds.get();
-	const std::string anchor = uppercase(set->ScreenAnchor);
 	int x = view.X + set->X;
 	int y = view.Y + set->Y;
-	if (anchor == "BOTTOMRIGHT")
+
+	if (set->Anchor == CommandAnchor::Parent && !this->SetStack.empty())
 	{
-		x = view.X + view.Width + set->X - gridWidth;
-		y = view.Y + view.Height + set->Y - gridHeight;
+		x = this->SubMenuX;
+		y = this->SubMenuY;
 	}
-	else if (anchor == "BOTTOMLEFT")
+	else
 	{
-		y = view.Y + view.Height + set->Y - gridHeight;
-	}
-	else if (anchor == "TOPRIGHT")
-	{
-		x = view.X + view.Width + set->X - gridWidth;
-	}
-	else if (anchor != "TOPLEFT")
-	{
-		Debug::Log("[CommandSet] [%s] ScreenAnchor=%s is not implemented yet\n",
-			set->ID.c_str(), set->ScreenAnchor.c_str());
-		this->Hide();
-		return;
+		const std::string anchor = uppercase(set->ScreenAnchor);
+		if (anchor == "BOTTOMRIGHT")
+		{
+			x = view.X + view.Width + set->X - gridWidth;
+			y = view.Y + view.Height + set->Y - gridHeight;
+		}
+		else if (anchor == "BOTTOMLEFT")
+		{
+			y = view.Y + view.Height + set->Y - gridHeight;
+		}
+		else if (anchor == "TOPRIGHT")
+		{
+			x = view.X + view.Width + set->X - gridWidth;
+		}
+		else if (anchor != "TOPLEFT")
+		{
+			Debug::Log("[CommandSet] [%s] ScreenAnchor=%s is not implemented yet\n",
+				set->ID.c_str(), set->ScreenAnchor.c_str());
+			this->Hide();
+			return;
+		}
 	}
 
 	this->BarX = x - 4;
@@ -574,6 +590,10 @@ void SkillUIManager::OnButtonClick(int slot)
 		this->Back();
 		return;
 
+	case CommandAction::Cancel:
+		this->Cancel();
+		return;
+
 	case CommandAction::CastSkill:
 		break;
 
@@ -612,9 +632,19 @@ void SkillUIManager::OpenSet(const std::string& id)
 
 	if (this->CurrentSet)
 	{
+		this->SubMenuX = this->BarX + 4;
+		this->SubMenuY = this->BarY + 4;
 		this->SetStack.push_back(this->CurrentSet);
 	}
 	this->CurrentSet = next;
+}
+
+void SkillUIManager::Cancel()
+{
+	this->SetStack.clear();
+	this->CurrentSet = nullptr;
+	this->SubMenuX = 0;
+	this->SubMenuY = 0;
 }
 
 void SkillUIManager::Back()

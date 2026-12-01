@@ -32,6 +32,7 @@ namespace
 		if (action == "BACK") return CommandAction::Back;
 		if (action == "CHANNELTOGGLEPAUSE") return CommandAction::ChannelTogglePause;
 		if (action == "CHANNELCANCEL") return CommandAction::ChannelCancel;
+		if (action == "CANCEL") return CommandAction::Cancel;
 		return CommandAction::CastSkill;
 	}
 
