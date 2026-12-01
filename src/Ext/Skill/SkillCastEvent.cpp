@@ -61,7 +61,7 @@ namespace SkillCastEvent
 			return;
 		}
 
-		status->ExecuteCast(data->SkillId, data->Kind, data->Cell, data->Target);
+		status->RequestCast(data->SkillId, data->Kind, data->Cell, data->Target);
 	}
 }
 
