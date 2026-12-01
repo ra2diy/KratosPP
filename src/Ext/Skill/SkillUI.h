@@ -58,6 +58,7 @@ public:
 	void OpenSet(const std::string& id);
 	void Back();
 	void Cancel();
+	void CycleCommandSet();
 	bool IsMouseOver() const;
 
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);
