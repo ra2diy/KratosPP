@@ -5,6 +5,7 @@
 #include <exception>
 #include <string>
 #include <cwchar>
+#include <Windows.h>
 #include <utility>
 
 #include <PCX.h>
@@ -541,6 +542,16 @@ void SkillUIManager::Update()
 		return;
 	}
 
+	// keyboardmd.ini has no Tab binding in this install; keep an explicit edge
+	// trigger for now. A configurable CommandClass can replace it later.
+	static bool tabWasDown = false;
+	const bool tabDown = (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+	if (tabDown && !tabWasDown)
+	{
+		this->CycleCommandSet();
+	}
+	tabWasDown = tabDown;
+
 	CommandSetData* set = this->CurrentSet;
 	if (!set)
 	{
@@ -819,6 +830,100 @@ void SkillUIManager::Cancel()
 	this->CurrentSet = nullptr;
 	this->SubMenuX = 0;
 	this->SubMenuY = 0;
+}
+
+void SkillUIManager::CycleCommandSet()
+{
+	TechnoClass* subject = nullptr;
+	int selectedCount = 0;
+	for (int i = 0; i < ObjectClass::CurrentObjects->Count; ++i)
+	{
+		TechnoClass* techno = abstract_cast<TechnoClass*>(ObjectClass::CurrentObjects->GetItem(i));
+		if (techno && techno->IsAlive && !techno->InLimbo)
+		{
+			++selectedCount;
+			if (!subject)
+			{
+				subject = techno;
+			}
+		}
+	}
+
+	if (!subject)
+	{
+		return;
+	}
+
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(subject);
+	if (!ext)
+	{
+		return;
+	}
+
+	SkillStatus* status = ext->GetScript<SkillStatus>();
+	if (!status)
+	{
+		return;
+	}
+
+	TechnoTypeExt::TypeData* typeData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(subject->GetTechnoType());
+	if (!typeData || typeData->CommandSets.empty())
+	{
+		return;
+	}
+
+	std::vector<CommandSetData*> sets{};
+	for (const auto& setId : typeData->CommandSets)
+	{
+		CommandSetData* candidate = CommandSetRegistry::GetOrRegister(setId);
+		if (!candidate || candidate->Scope != CommandScope::Unit)
+		{
+			continue;
+		}
+		if (uppercase(candidate->VisibleSelection) == "SINGLE" && selectedCount != 1)
+		{
+			continue;
+		}
+		if (!status->CheckRequirements(candidate->RequireAE, candidate->RequireMark, candidate->RequireMode))
+		{
+			continue;
+		}
+		sets.push_back(candidate);
+	}
+
+	if (sets.empty())
+	{
+		return;
+	}
+
+	std::stable_sort(sets.begin(), sets.end(),
+		[](const CommandSetData* a, const CommandSetData* b)
+		{
+			return a->Priority > b->Priority;
+		});
+
+	if (sets.size() == 1)
+	{
+		if (!this->SetStack.empty() || this->CurrentSet != sets[0])
+		{
+			this->SetStack.clear();
+			this->CurrentSet = sets[0];
+		}
+		return;
+	}
+
+	int current = -1;
+	for (int i = 0; i < static_cast<int>(sets.size()); ++i)
+	{
+		if (sets[i] == this->CurrentSet)
+		{
+			current = i;
+			break;
+		}
+	}
+
+	this->SetStack.clear();
+	this->CurrentSet = sets[(current + 1) % sets.size()];
 }
 
 void SkillUIManager::Back()
