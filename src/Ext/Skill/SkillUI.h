@@ -62,6 +62,7 @@ public:
 	void BeginTargeting(uint64_t skillId, uint8_t targetKind);
 	void CancelTargeting();
 	void EndTargeting();
+	void DrawRangeCircles();
 	void ProcessTargetingInput();
 	bool IsTargeting() const;
 	bool ConsumeSuppressClick();

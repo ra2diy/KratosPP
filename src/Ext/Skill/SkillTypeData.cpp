@@ -129,6 +129,8 @@ namespace
 		data.Repeat = repeat == "YES" || repeat == "TRUE" || repeat == "1";
 		data.CursorInRange = ReadString(reader, "Cursor.InRange", "Attack");
 		data.CursorOutOfRange = ReadString(reader, "Cursor.OutOfRange", "AttackOutOfRange");
+		data.PreviewRange = ReadInt(reader, "PreviewRange", 0);
+		data.RangeCircle = reader->Get("Skill.RangeCircle", false);
 
 		data.RequireAE = reader->GetList<std::string>("Skill.RequireAE", {});
 		data.RequireMark = reader->GetList<std::string>("Skill.RequireMark", {});

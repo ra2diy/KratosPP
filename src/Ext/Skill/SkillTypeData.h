@@ -72,6 +72,8 @@ struct SkillTypeData
 	SkillEffectTargetType AttachEffectTargetType = SkillEffectTargetType::Auto;
 	std::string CursorInRange = "Attack";
 	std::string CursorOutOfRange = "AttackOutOfRange";
+	int PreviewRange = 0;
+	bool RangeCircle = false;
 	bool Repeat = false;
 
 	std::vector<std::string> RequireAE{};
