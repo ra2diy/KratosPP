@@ -1,7 +1,7 @@
 #include <GameClasses.h>
 #include "SkillUI.h"
 
-#include <algorithm>
+#include <algorithm>`r`n#include <cstdlib>
 #include <exception>
 #include <string>
 #include <cwchar>
@@ -44,6 +44,174 @@ namespace
 	using GScreenButtonFn = bool(__thiscall*)(GScreenClass*, GadgetClass*);
 	static const GScreenButtonFn GScreenAddButton = reinterpret_cast<GScreenButtonFn>(0x4F4410);
 	static const GScreenButtonFn GScreenRemoveButton = reinterpret_cast<GScreenButtonFn>(0x4F4450);
+	MouseCursorType BuiltinCursor(const std::string& name)
+	{
+		static const std::map<std::string, MouseCursorType> names{
+			{ "DEFAULT", MouseCursorType::Default },
+			{ "MOVE", MouseCursorType::Move },
+			{ "NOMOVE", MouseCursorType::NoMove },
+			{ "SELECT", MouseCursorType::Select },
+			{ "ATTACK", MouseCursorType::Attack },
+			{ "ATTACKOUTOFRANGE", MouseCursorType::AttackOutOfRange },
+			{ "ATTACKOUTOFRANGE2", MouseCursorType::AttackOutOfRange2 },
+			{ "ENTER", MouseCursorType::Enter },
+			{ "NOENTER", MouseCursorType::NoEnter },
+			{ "DEPLOY", MouseCursorType::Deploy },
+			{ "NODEPLOY", MouseCursorType::NoDeploy },
+			{ "SELL", MouseCursorType::Sell },
+			{ "SELLUNIT", MouseCursorType::SellUnit },
+			{ "NOSELL", MouseCursorType::NoSell },
+			{ "REPAIR", MouseCursorType::Repair },
+			{ "ENGINEERREPAIR", MouseCursorType::EngineerRepair },
+			{ "NOREPAIR", MouseCursorType::NoRepair },
+			{ "DISGUISE", MouseCursorType::Disguise },
+			{ "IVANBOMB", MouseCursorType::IvanBomb },
+			{ "MINDCONTROL", MouseCursorType::MindControl },
+			{ "CRUSH", MouseCursorType::Crush },
+			{ "SPYTECH", MouseCursorType::SpyTech },
+			{ "SPYPOWER", MouseCursorType::SpyPower },
+			{ "PARADROP", MouseCursorType::ParaDrop },
+			{ "LIGHTNINGSTORM", MouseCursorType::LightningStorm },
+			{ "DETONATE", MouseCursorType::Detonate },
+			{ "DEMOLISH", MouseCursorType::Demolish },
+			{ "NUKE", MouseCursorType::Nuke },
+			{ "IRONCURTAIN", MouseCursorType::IronCurtain },
+			{ "CHRONOSPHERE", MouseCursorType::Chronosphere },
+			{ "DISARM", MouseCursorType::Disarm },
+			{ "FORCESHIELD", MouseCursorType::ForceShield },
+			{ "NOFORCESHIELD", MouseCursorType::NoForceShield },
+			{ "GENETICMUTATOR", MouseCursorType::GeneticMutator },
+			{ "AIRSTRIKE", MouseCursorType::AirStrike },
+			{ "PSYCHICDOMINATOR", MouseCursorType::PsychicDominator },
+		};
+		auto it = names.find(uppercase(name));
+		return it != names.end() ? it->second : MouseCursorType::Default;
+	}
+
+	bool ParseCursorInt(const std::string& text, int& value)
+	{
+		if (text.empty())
+		{
+			return false;
+		}
+		char* end = nullptr;
+		const long parsed = std::strtol(text.c_str(), &end, 10);
+		if (end == text.c_str())
+		{
+			return false;
+		}
+		value = static_cast<int>(parsed);
+		return true;
+	}
+
+	MouseCursor ParseCursorDef(const std::string& value)
+	{
+		MouseCursor cursor{};
+		std::vector<std::string> parts{};
+		std::string current{};
+		for (char ch : value)
+		{
+			if (ch == ',')
+			{
+				parts.push_back(current);
+				current.clear();
+			}
+			else
+			{
+				current.push_back(ch);
+			}
+		}
+		parts.push_back(current);
+
+		int frame = 0;
+		int count = 1;
+		int interval = 0;
+		int miniFrame = -1;
+		int miniCount = -1;
+		if (parts.size() > 0) ParseCursorInt(parts[0], frame);
+		if (parts.size() > 1) ParseCursorInt(parts[1], count);
+		if (parts.size() > 2) ParseCursorInt(parts[2], interval);
+		if (parts.size() > 3) ParseCursorInt(parts[3], miniFrame);
+		if (parts.size() > 4) ParseCursorInt(parts[4], miniCount);
+
+		cursor.Frame = frame;
+		cursor.Count = count;
+		cursor.Interval = interval;
+		cursor.MiniFrame = miniFrame;
+		cursor.MiniCount = miniCount;
+		cursor.HotX = MouseHotSpotX::Center;
+		cursor.HotY = MouseHotSpotY::Middle;
+
+		if (parts.size() > 5)
+		{
+			if (_stricmp(parts[5].c_str(), "LEFT") == 0) cursor.HotX = MouseHotSpotX::Left;
+			else if (_stricmp(parts[5].c_str(), "RIGHT") == 0) cursor.HotX = MouseHotSpotX::Right;
+		}
+		if (parts.size() > 6)
+		{
+			if (_stricmp(parts[6].c_str(), "TOP") == 0) cursor.HotY = MouseHotSpotY::Top;
+			else if (_stricmp(parts[6].c_str(), "BOTTOM") == 0) cursor.HotY = MouseHotSpotY::Bottom;
+		}
+		return cursor;
+	}
+
+	const std::map<std::string, MouseCursor>& CustomCursors()
+	{
+		static std::map<std::string, MouseCursor> cursors{};
+		static bool loaded = false;
+		if (!loaded)
+		{
+			loaded = true;
+			if (INIBufferReader* reader = INI::GetSection(INI::Rules, "MouseCursors"))
+			{
+				if (INILinkedBuffer* linked = reader->GetLinkedBuffer())
+				{
+					for (const auto& [key, value] : linked->GetAllUnparsed())
+					{
+						if (!key.empty() && !value.empty())
+						{
+							cursors[uppercase(key)] = ParseCursorDef(value);
+						}
+					}
+				}
+			}
+		}
+		return cursors;
+	}
+
+	MouseCursorType ResolveCursor(const std::string& name, MouseCursorType fallback)
+	{
+		if (name.empty())
+		{
+			return fallback;
+		}
+
+		const std::string key = uppercase(name);
+		if (key == "ATTACK") return MouseCursorType::Attack;
+		if (key == "ATTACKOUTOFRANGE") return MouseCursorType::AttackOutOfRange;
+		if (key == "DEFAULT") return MouseCursorType::Default;
+		if (key == "MOVE") return MouseCursorType::Move;
+		if (key == "NOMOVE") return MouseCursorType::NoMove;
+		if (key == "SELECT") return MouseCursorType::Select;
+		if (key == "ENTER") return MouseCursorType::Enter;
+		if (key == "NOENTER") return MouseCursorType::NoEnter;
+
+		int numeric = 0;
+		if (ParseCursorInt(name, numeric))
+		{
+			return static_cast<MouseCursorType>(numeric);
+		}
+
+		const auto& custom = CustomCursors();
+		auto it = custom.find(key);
+		if (it != custom.end())
+		{
+			MouseCursor* pCursor = const_cast<MouseCursor*>(&it->second);
+			return reinterpret_cast<MouseCursorType&>(pCursor);
+		}
+
+		return BuiltinCursor(name) == MouseCursorType::Default ? fallback : BuiltinCursor(name);
+	}
 
 
 }
@@ -476,9 +644,54 @@ void SkillUIManager::Update()
 	ProcessTargetingInput();
 	if (this->Targeting && MouseClass::Instance)
 	{
-		MouseClass::Instance->UpdateCursor(MouseCursorType::Attack, false);
-	}
+		const SkillTypeData* skill = SkillTypeRegistry::Get(this->TargetingSkill);
+		MouseCursorType cursor = ResolveCursor(skill ? skill->CursorInRange : "Attack", MouseCursorType::Attack);
+		if (skill && !skill->GlobalRange && skill->Range > 0
+			&& skill->TargetType != SkillTargetType::Self)
+		{
+			CellStruct targetCell{};
+			bool haveCell = false;
+			if (WWMouseClass* mouse = WWMouseClass::Instance)
+			{
+				Point2D point{};
+				if (mouse->GetCoords(&point))
+				{
+					if (TacticalClass* tactical = TacticalClass::Instance)
+					{
+						const CoordStruct world = tactical->ClientToCoords(point);
+						targetCell = CellClass::Coord2Cell(world);
+						haveCell = true;
+						if (this->TargetingKind == 2)
+						{
+							if (CellClass* pCell = MapClass::Instance->GetCellAt(targetCell))
+							{
+								if (ObjectClass* object = pCell->GetContent())
+								{
+									targetCell = CellClass::Coord2Cell(object->GetCoords());
+								}
+							}
+						}
+					}
+				}
+			}
 
+			if (haveCell && !this->TargetingUnits.empty())
+			{
+				TechnoClass* caster = this->Subject ? this->Subject : this->TargetingUnits.front();
+				if (TechnoExt::ExtData* ext = caster ? TechnoExt::ExtMap.Find(caster) : nullptr)
+				{
+					if (SkillStatus* status = ext->GetScript<SkillStatus>())
+					{
+						if (!status->IsInRange(targetCell, skill->Range))
+						{
+							cursor = ResolveCursor(skill->CursorOutOfRange, MouseCursorType::AttackOutOfRange);
+						}
+					}
+				}
+			}
+		}
+		MouseClass::Instance->UpdateCursor(cursor, false);
+	}
 	struct CasterGroup
 	{
 		TechnoTypeClass* Type;

@@ -17,12 +17,14 @@ namespace
 
 	std::string ReadString(INIBufferReader* reader, const char* key, const char* def = "")
 	{
-		return reader->Get<std::string>(key, def);
+		const std::string full = std::string("UI.") + key;
+		return reader->Get<std::string>(full.c_str(), def);
 	}
 
 	int ReadInt(INIBufferReader* reader, const char* key, int def)
 	{
-		return reader->Get<int>(key, def);
+		const std::string full = std::string("UI.") + key;
+		return reader->Get<int>(full.c_str(), def);
 	}
 
 	CommandAction ParseAction(const std::string& value)
