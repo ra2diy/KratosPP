@@ -1,0 +1,199 @@
+#include "SkillTypeData.h"
+
+#include <cstdlib>
+#include <utility>
+
+#include <Common/INI/INI.h>
+#include <Ext/Helper/StringEx.h>
+#include <Utilities/Debug.h>
+
+namespace
+{
+	std::string ReadString(INIBufferReader* reader, const char* key, const char* def = "")
+	{
+		return reader->Get<std::string>(key, def);
+	}
+
+	int ReadInt(INIBufferReader* reader, const char* key, int def)
+	{
+		return reader->Get<int>(key, def);
+	}
+
+	std::string Canonical(const std::string& id)
+	{
+		std::string value = id;
+		trim(value);
+		return uppercase(value);
+	}
+
+	bool ReadSkill(const std::string& id, uint64_t skillId, SkillTypeData& data)
+	{
+		std::string section = id;
+		trim(section);
+		if (section.empty())
+		{
+			return false;
+		}
+
+		INIBufferReader* reader = INI::GetSection(INI::Rules, section.c_str());
+		if (!reader)
+		{
+			Debug::Log("[Skill] [%s] section reader is null, skipped\n", id.c_str());
+			return false;
+		}
+
+		// Section existence probe: some INI include layers expose a section through
+		// GetSection but not through HasSection. Any real skill has at least one key.
+		std::string probe;
+		if (!reader->TryGet<std::string>("Name", probe)
+			&& !reader->TryGet<std::string>("EffectAE", probe)
+			&& !reader->TryGet<std::string>("EffectWeapon", probe)
+			&& !reader->TryGet<std::string>("TargetType", probe))
+		{
+			Debug::Log("[Skill] [%s] section not found, skipped\n", id.c_str());
+			return false;
+		}
+
+		data = {};
+		data.Id = skillId;
+		data.ID = section;
+		data.Name = ReadString(reader, "Name", section.c_str());
+		data.Description = ReadString(reader, "Description", "");
+
+		const std::string target = uppercase(ReadString(reader, "TargetType", "Self"));
+		if (target == "GROUND")
+		{
+			data.TargetType = SkillTargetType::Ground;
+		}
+		else if (target == "OBJECT")
+		{
+			data.TargetType = SkillTargetType::Object;
+		}
+		else
+		{
+			data.TargetType = SkillTargetType::Self;
+		}
+
+		const std::string range = ReadString(reader, "Range", "");
+		if (uppercase(range) == "GLOBAL")
+		{
+			data.GlobalRange = true;
+			data.Range = 0;
+		}
+		else
+		{
+			data.Range = range.empty() ? 0 : std::atoi(range.c_str());
+		}
+
+		data.InitialCooldown = ReadInt(reader, "InitialCooldown", 0);
+		data.Cooldown = ReadInt(reader, "Cooldown", 0);
+		data.MaxCharges = ReadInt(reader, "MaxCharges", 0);
+		data.InitialCharges = ReadInt(reader, "InitialCharges", data.MaxCharges);
+		data.ChargeTime = ReadInt(reader, "ChargeTime", 0);
+
+		data.CostMoney = ReadInt(reader, "CostMoney", 0);
+		data.CostCounter = ReadString(reader, "CostCounter", "");
+		data.CostCounterAmount = ReadInt(reader, "CostCounterAmount", 1);
+
+		data.Windup = ReadInt(reader, "Windup", 0);
+		data.Channel = ReadInt(reader, "Channel", 0);
+		data.ChannelTick = ReadInt(reader, "ChannelTick", 0);
+
+		const std::string weaponId = ReadString(reader, "EffectWeapon", "");
+		if (!weaponId.empty())
+		{
+			data.EffectWeapon = WeaponTypeClass::Find(weaponId.c_str());
+			if (!data.EffectWeapon)
+			{
+				Debug::Log("[Skill] [%s] effect weapon [%s] not found\n", section.c_str(), weaponId.c_str());
+			}
+		}
+		data.EffectAE = ReadString(reader, "EffectAE", "");
+		data.EffectAETargetSelf = uppercase(ReadString(reader, "EffectAETarget", "Self")) != "TARGET";
+
+		data.RequireAE = reader->GetList<std::string>("RequireAE", {});
+		data.RequireMark = reader->GetList<std::string>("RequireMark", {});
+		data.RequireMode = uppercase(ReadString(reader, "RequireMode", "All")) == "ANY"
+			? SkillRequireMode::Any : SkillRequireMode::All;
+		data.OnFail = uppercase(ReadString(reader, "OnFail", "Hide")) == "DISABLE"
+			? SkillOnFail::Disable : SkillOnFail::Hide;
+
+		return true;
+	}
+}
+
+uint64_t SkillTypeRegistry::Hash(const std::string& canonicalId)
+{
+	// FNV-1a 64-bit: same section name => same id on every client/save.
+	uint64_t hash = 14695981039346656037ULL;
+	for (unsigned char c : canonicalId)
+	{
+		hash ^= c;
+		hash *= 1099511628211ULL;
+	}
+	return hash == 0 ? 1 : hash;
+}
+
+SkillTypeData* SkillTypeRegistry::GetOrRegister(const std::string& id)
+{
+	const std::string canonical = Canonical(id);
+	if (canonical.empty())
+	{
+		return nullptr;
+	}
+
+	auto existing = _ids.find(canonical);
+	if (existing != _ids.end())
+	{
+		return Get(existing->second);
+	}
+
+	const uint64_t skillId = Hash(canonical);
+	auto collision = _skills.find(skillId);
+	if (collision != _skills.end())
+	{
+		Debug::Log("[Skill] hash collision: [%s] and [%s] -> %016llX, skipped\n",
+			collision->second.ID.c_str(), id.c_str(), static_cast<unsigned long long>(skillId));
+		return nullptr;
+	}
+
+	SkillTypeData data{};
+	if (!ReadSkill(id, skillId, data))
+	{
+		return nullptr;
+	}
+
+	auto [inserted, ok] = _skills.emplace(skillId, std::move(data));
+	if (!ok)
+	{
+		return nullptr;
+	}
+
+	_ids[canonical] = skillId;
+	Debug::Log("[Skill] auto-registered [%s] id=%016llX\n",
+		inserted->second.ID.c_str(), static_cast<unsigned long long>(skillId));
+	return &inserted->second;
+}
+
+SkillTypeData* SkillTypeRegistry::Get(uint64_t id)
+{
+	auto it = _skills.find(id);
+	return it == _skills.end() ? nullptr : &it->second;
+}
+
+uint64_t SkillTypeRegistry::GetId(const std::string& id)
+{
+	SkillTypeData* data = GetOrRegister(id);
+	return data ? data->Id : 0;
+}
+
+const std::map<uint64_t, SkillTypeData>& SkillTypeRegistry::GetAll()
+{
+	return _skills;
+}
+
+void SkillTypeRegistry::Clear()
+{
+	_skills.clear();
+	_ids.clear();
+}

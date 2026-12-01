@@ -1,4 +1,7 @@
-﻿#pragma once
+#pragma once
+
+#include <string>
+#include <vector>
 
 #include <TechnoTypeClass.h>
 
@@ -41,6 +44,10 @@ public:
 		bool DisableNoFighterFireTwice = false; // 禁用NoFighter飞机开火两次
 		bool CurleyShuffle = true; // NoFighter飞机开火后换位置
 
+		// Kratos Skill / UI
+		std::vector<std::string> Skills{};
+		std::vector<std::string> CommandSets{};
+
 		virtual void Read(INIBufferReader* reader) override
 		{
 			// 读取全局设置
@@ -80,6 +87,9 @@ public:
 			DisableNoFighterFireTwice = cdReader->Get("DisableNoFighterFireTwice", DisableNoFighterFireTwice);
 			DisableNoFighterFireTwice = reader->Get("DisableNoFighterFireTwice", DisableNoFighterFireTwice);
 			CurleyShuffle = reader->Get("CurleyShuffle", rules->CurleyShuffle);
+
+			Skills = reader->GetList<std::string>("Skills", std::vector<std::string>{});
+			CommandSets = reader->GetList<std::string>("CommandSets", std::vector<std::string>{});
 		}
 	};
 
