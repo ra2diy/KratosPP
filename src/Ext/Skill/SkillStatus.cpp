@@ -144,14 +144,9 @@ AttachEffect* SkillStatus::GetAE()
 	return GetAEManager<TechnoExt>(this->pTechno);
 }
 
-bool SkillStatus::CheckPreconditions(const SkillTypeData* data)
+bool SkillStatus::CheckRequirements(const std::vector<std::string>& requireAE, const std::vector<std::string>& requireMark, SkillRequireMode mode)
 {
-	if (!data)
-	{
-		return false;
-	}
-
-	if (data->RequireAE.empty() && data->RequireMark.empty())
+	if (requireAE.empty() && requireMark.empty())
 	{
 		return true;
 	}
@@ -162,20 +157,20 @@ bool SkillStatus::CheckPreconditions(const SkillTypeData* data)
 		return false;
 	}
 
-	if (data->RequireMode == SkillRequireMode::Any)
+	if (mode == SkillRequireMode::Any)
 	{
 		std::vector<std::string> names{};
 		std::vector<std::string> marks{};
 		ae->GetAENames(names);
 		ae->GetMarks(marks);
-		return HasAny(data->RequireAE, names) || HasAny(data->RequireMark, marks);
+		return HasAny(requireAE, names) || HasAny(requireMark, marks);
 	}
 
-	if (!data->RequireAE.empty())
+	if (!requireAE.empty())
 	{
 		std::vector<std::string> names{};
 		ae->GetAENames(names);
-		for (const auto& required : data->RequireAE)
+		for (const auto& required : requireAE)
 		{
 			if (!ContainsName(names, required))
 			{
@@ -184,11 +179,11 @@ bool SkillStatus::CheckPreconditions(const SkillTypeData* data)
 		}
 	}
 
-	if (!data->RequireMark.empty())
+	if (!requireMark.empty())
 	{
 		std::vector<std::string> marks{};
 		ae->GetMarks(marks);
-		for (const auto& required : data->RequireMark)
+		for (const auto& required : requireMark)
 		{
 			if (!ContainsName(marks, required))
 			{
@@ -198,6 +193,16 @@ bool SkillStatus::CheckPreconditions(const SkillTypeData* data)
 	}
 
 	return true;
+}
+
+bool SkillStatus::CheckPreconditions(const SkillTypeData* data)
+{
+	if (!data)
+	{
+		return false;
+	}
+
+	return this->CheckRequirements(data->RequireAE, data->RequireMark, data->RequireMode);
 }
 
 bool SkillStatus::CanPay(const SkillTypeData* data)
