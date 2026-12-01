@@ -8,6 +8,7 @@
 #include <Ext/Skill/SkillTypeData.h>
 
 class BSurface;
+struct SHPStruct;
 
 enum class CommandAction : int
 {
@@ -53,8 +54,18 @@ struct CommandButtonData
 	std::string CommandSet{};
 
 	std::string Icon{};
+	int IconFrame = 0;
+	std::string Palette{};
+	SHPStruct* IconSHP = nullptr;
+	bool IconSHPLoaded = false;
+
+	std::string IconPCX{};
 	BSurface* IconSurface = nullptr;
 	bool IconLoaded = false;
+
+	std::string UIName{};
+	const wchar_t* UIText = nullptr;
+	bool UITextLoaded = false;
 
 	std::string Text{};
 	std::string Description{};

@@ -143,7 +143,7 @@ OnFail=Hide|Disable
 
 | 字段 | 说明 |
 | --- | --- |
-| `Action=CastSkill` | 技能按钮；按钮自己的 `Icon/Text` 决定外观，`Skill` 只决定行为。引导技能在任务进行中时，左键打开控制子 UI，而不是再次施法。 |
+| `Action=CastSkill` | 技能按钮；按钮自己的 `Icon/UIName` 决定外观，`Skill` 只决定行为。引导技能在任务进行中时，左键打开控制子 UI，而不是再次施法。 |
 | `Action=OpenSet` | 打开 `CommandSet` 指定的子 UI。 |
 | `Action=Back` | 返回父 Set；只在子 Set 里有意义。 |
 | `Action=Cancel` | 独立取消按钮：关闭当前子 Set 并回到顶层；必须单独占一个按钮，不能和 `OpenSet` 共用。 |
@@ -151,8 +151,10 @@ OnFail=Hide|Disable
 | `Action=ChannelCancel` | 取消 subject 上 `Skill` 指定的引导任务，按技能配置退款；没有活动任务时禁用/空操作。 |
 | `Skill` | `CastSkill` / `ChannelTogglePause` / `ChannelCancel` 引用的技能；第一次引用时自动注册（技能设计 §3.1），不需要额外注册表。 |
 | `CommandSet` | `OpenSet` 引用的子 Set。 |
-| `Icon/IconFrame/Palette` | 按钮自己的 PCX 图标（60x48，洋红透明）；`CastSkill` 必须显式配置，技能不持有图标。PCX 忽略 `IconFrame/Palette`。 |
-| `Text/Description` | 按钮文字/说明；可省略，回退到技能 `Name/Description`。 |
+| `Icon` | 原版 SHP 图标文件名；`IconFrame` 选帧，`Palette` 预留给自定义调色板（当前默认 `CAMEO_PAL`）。 |
+| `IconPCX` | PCX 图标文件名（60x48，洋红透明）；`Icon` 不存在时才使用。 |
+| `UIName` | CSF 标签，走 `StringTable::LoadString`，与原版 `UIName=` 一致；按钮文字优先用它。 |
+| `Text/Description` | `Text` 是字面文字，作为 CSF 缺失/调试时的回退；`Description` 说明文字。 |
 | `Hotkey` | 可选快捷键。 |
 | `RequireAE/Mark/Mode` | 按钮级前置条件；`CastSkill` 时是额外 UI 门槛，执行侧仍只校验技能级条件。 |
 | `OnFail` | 前置条件不满足时 `Hide` 或 `Disable`；默认 `Hide`。 |

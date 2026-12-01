@@ -167,6 +167,8 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	if (!reader->TryGet<std::string>("Action", probe)
 		&& !reader->TryGet<std::string>("Skill", probe)
 		&& !reader->TryGet<std::string>("Icon", probe)
+		&& !reader->TryGet<std::string>("IconPCX", probe)
+		&& !reader->TryGet<std::string>("UIName", probe)
 		&& !reader->TryGet<std::string>("Text", probe))
 	{
 		Debug::Log("[CommandButton] [%s] section not found, skipped\n", id.c_str());
@@ -179,6 +181,10 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	data.Skill = ReadString(reader, "Skill", "");
 	data.CommandSet = ReadString(reader, "CommandSet", "");
 	data.Icon = ReadString(reader, "Icon", "");
+	data.IconFrame = ReadInt(reader, "IconFrame", 0);
+	data.Palette = ReadString(reader, "Palette", "");
+	data.IconPCX = ReadString(reader, "IconPCX", "");
+	data.UIName = ReadString(reader, "UIName", "");
 	data.Text = ReadString(reader, "Text", "");
 	data.Description = ReadString(reader, "Description", "");
 	data.Hotkey = ReadString(reader, "Hotkey", "");
