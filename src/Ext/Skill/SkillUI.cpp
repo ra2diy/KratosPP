@@ -10,6 +10,8 @@
 
 #include <PCX.h>
 #include <ObjectClass.h>
+#include <BuildingTypeClass.h>
+#include <DisplayClass.h>
 #include <WWMouseClass.h>
 #include <Drawing.h>
 #include <MouseClass.h>
@@ -283,6 +285,9 @@ bool SkillButton::Draw(bool forced)
 	}
 
 	const bool noCharges = cast && skill && skill->MaxCharges > 0 && runtime->ChargeCount <= 0;
+	const bool isProduction = cast && skill && skill->Type == SkillType::Production;
+	const SkillProductionState prodState = isProduction
+		? status->GetProductionState(skillId) : SkillProductionState::Idle;
 
 	DSurface* surface = DSurface::Composite;
 	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
@@ -351,6 +356,18 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
+	int productionRemain = -1;
+	int productionDuration = 0;
+	if (isProduction
+		&& (prodState == SkillProductionState::Producing
+			|| prodState == SkillProductionState::OnHoldManual
+			|| prodState == SkillProductionState::OnHoldNoFunds))
+	{
+		productionDuration = std::max(1, skill->ProductionDuration);
+		productionRemain = std::clamp(productionDuration - status->GetProductionProgress(skillId),
+			0, productionDuration);
+	}
+
 	int chargeRemain = -1;
 	int chargeDuration = 0;
 	if (cast && skill->MaxCharges > 0 && skill->ChargeTime > 0
@@ -368,8 +385,13 @@ bool SkillButton::Draw(bool forced)
 		cooldownDuration = std::max(skill->Cooldown, runtime->Cooldown);
 	}
 
-	const int indicatorRemain = std::max(chargeRemain, cooldownRemain);
-	const int indicatorDuration = chargeRemain >= cooldownRemain ? chargeDuration : cooldownDuration;
+	int indicatorRemain = std::max(chargeRemain, cooldownRemain);
+	int indicatorDuration = chargeRemain >= cooldownRemain ? chargeDuration : cooldownDuration;
+	if (productionRemain >= 0)
+	{
+		indicatorRemain = productionRemain;
+		indicatorDuration = productionDuration;
+	}
 	if (indicatorRemain >= 0 && indicatorDuration > 0)
 	{
 		static SHPStruct* clockSHP = nullptr;
@@ -401,6 +423,35 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
+	if (isProduction)
+	{
+		const wchar_t* label = nullptr;
+		COLORREF color = Drawing::RGB_To_Int(220, 220, 220);
+		switch (prodState)
+		{
+		case SkillProductionState::Ready:
+			label = L"READY";
+			color = Drawing::RGB_To_Int(80, 255, 80);
+			break;
+		case SkillProductionState::OnHoldManual:
+			label = L"HOLD";
+			color = Drawing::RGB_To_Int(255, 220, 80);
+			break;
+		case SkillProductionState::OnHoldNoFunds:
+			label = L"NO FUNDS";
+			color = Drawing::RGB_To_Int(255, 80, 80);
+			break;
+		default:
+			break;
+		}
+		if (label)
+		{
+			RectangleStruct fullBounds = surface->GetRect();
+			Point2D labelPos{ this->X + 2, this->Y + this->Height - 14 };
+			surface->DrawText(label, &fullBounds, &labelPos, color, 0,
+				TextPrintType::Point8 | TextPrintType::FullShadow);
+		}
+	}
 	surface->DrawRect(&rect, (noCharges || castBlocked)
 		? Drawing::RGB_To_Int(90, 90, 90)
 		: (this->IsHovering
@@ -676,12 +727,19 @@ void SkillUIManager::Hide()
 void SkillUIManager::Update()
 {
 	ProcessTargetingInput();
-	if (this->Targeting && MouseClass::Instance)
+	if (this->PlacementMode)
+	{
+		if (MouseClass* mouse = MouseClass::Instance)
+		{
+			mouse->UpdateCursor(MouseCursorType::Attack, false);
+		}
+	}
+	else if (this->Targeting && MouseClass::Instance)
 	{
 		const SkillTypeData* skill = SkillTypeRegistry::Get(this->TargetingSkill);
 		MouseCursorType cursor = ResolveCursor(skill ? skill->CursorInRange : "Attack", MouseCursorType::Attack);
 		if (skill && !skill->GlobalRange && skill->Range > 0
-			&& skill->TargetType != SkillTargetType::Self)
+			&& skill->Type != SkillType::Self)
 		{
 			CellStruct targetCell{};
 			bool haveCell = false;
@@ -1308,7 +1366,46 @@ void SkillUIManager::OnButtonClick(int slot)
 	}
 
 	const SkillTypeData* skill = SkillTypeRegistry::Get(button->Button->SkillId);
-	if (skill && skill->TargetType != SkillTargetType::Self)
+	if (skill && skill->Type == SkillType::Production)
+	{
+		const std::vector<TechnoClass*>& prodUnits =
+			this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+		for (TechnoClass* unit : prodUnits)
+		{
+			if (!unit)
+			{
+				continue;
+			}
+			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (!status || !status->HasSkill(button->Button->SkillId))
+			{
+				continue;
+			}
+			switch (status->GetProductionState(button->Button->SkillId))
+			{
+			case SkillProductionState::Idle:
+				status->StartProduction(button->Button->SkillId);
+				break;
+			case SkillProductionState::OnHoldManual:
+			case SkillProductionState::OnHoldNoFunds:
+				status->ResumeProduction(button->Button->SkillId);
+				break;
+			case SkillProductionState::Ready:
+				if (status->GetProductionState(button->Button->SkillId) == SkillProductionState::Ready)
+				{
+					this->BeginPlacement(button->Button->SkillId);
+					return;
+				}
+				break;
+			default:
+				break;
+			}
+		}
+		return;
+	}
+
+	if (skill && skill->Type != SkillType::Self)
 	{
 		this->BeginTargeting(button->Button->SkillId,
 			skill->AllowGround ? 3 : 2);
@@ -1356,6 +1453,83 @@ void SkillUIManager::OnButtonRightClick(int slot)
 	}
 
 	const SkillTypeData* skill = SkillTypeRegistry::Get(button->Button->SkillId);
+	if (skill && skill->Type == SkillType::Production)
+	{
+		std::vector<SkillStatus*> statuses{};
+		bool anyAuto = false;
+		auto collect = [&](TechnoClass* unit)
+		{
+			if (!unit)
+			{
+				return;
+			}
+			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (status && status->HasSkill(button->Button->SkillId))
+			{
+				statuses.push_back(status);
+				anyAuto = anyAuto || status->IsAutoCastEnabled(button->Button->SkillId);
+			}
+		};
+
+		const std::vector<TechnoClass*>& units =
+			this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+		if (units.empty())
+		{
+			collect(this->Subject);
+		}
+		else
+		{
+			for (TechnoClass* unit : units)
+			{
+				collect(unit);
+			}
+		}
+
+		if (statuses.empty())
+		{
+			return;
+		}
+
+		if (anyAuto)
+		{
+			for (SkillStatus* status : statuses)
+			{
+				status->SetAutoCastEnabled(button->Button->SkillId, false);
+			}
+			return;
+		}
+
+		for (SkillStatus* status : statuses)
+		{
+			const SkillProductionState state = status->GetProductionState(button->Button->SkillId);
+			switch (state)
+			{
+			case SkillProductionState::Producing:
+				status->SuspendProduction(button->Button->SkillId, true);
+				break;
+			case SkillProductionState::OnHoldManual:
+				status->CancelProduction(button->Button->SkillId);
+				break;
+			case SkillProductionState::OnHoldNoFunds:
+				status->SuspendProduction(button->Button->SkillId, true);
+				break;
+			case SkillProductionState::Ready:
+				status->CancelProduction(button->Button->SkillId);
+				break;
+			case SkillProductionState::Idle:
+				if (skill->AutoCast)
+				{
+					status->SetAutoCastEnabled(button->Button->SkillId, true);
+				}
+				break;
+			default:
+				break;
+			}
+		}
+		return;
+	}
+
 	if (!skill || !skill->AutoCast)
 	{
 		return;
@@ -1439,7 +1613,7 @@ void SkillUIManager::Cancel()
 void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind)
 {
 	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	if (!data || data->TargetType == SkillTargetType::Self)
+	if (!data || data->Type == SkillType::Self)
 	{
 		return;
 	}
@@ -1485,8 +1659,73 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind)
 	}
 }
 
+void SkillUIManager::BeginPlacement(uint64_t skillId)
+{
+	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data || data->Type != SkillType::Production
+		|| data->ProductionMode != SkillProductionMode::Building)
+	{
+		return;
+	}
+	this->TargetingUnits.clear();
+	const std::vector<TechnoClass*>& candidates =
+		this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+	for (TechnoClass* unit : candidates)
+	{
+		if (!unit)
+		{
+			continue;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (unitStatus && unitStatus->HasSkill(skillId)
+			&& unitStatus->GetProductionState(skillId) == SkillProductionState::Ready)
+		{
+			this->TargetingUnits.push_back(unit);
+		}
+	}
+	if (this->TargetingUnits.empty() && this->Subject)
+	{
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status && status->HasSkill(skillId)
+			&& status->GetProductionState(skillId) == SkillProductionState::Ready)
+		{
+			this->TargetingUnits.push_back(this->Subject);
+		}
+	}
+	if (this->TargetingUnits.empty())
+	{
+		return;
+	}
+
+	this->Targeting = false;
+	this->TargetingSkill = skillId;
+	this->TargetingKind = 3;
+	this->TargetingWaitRelease = true;
+	this->SuppressNextClick = false;
+	this->TargetClickCellValid = false;
+	this->Visible = true;
+	Debug::Log("[SkillUI] BeginPlacement skill=%llu units=%d\n",
+		static_cast<unsigned long long>(skillId), static_cast<int>(this->TargetingUnits.size()));
+	this->PlacementMode = true;
+	this->PlacementSkill = skillId;
+	if (MouseClass* mouse = MouseClass::Instance)
+	{
+		mouse->UpdateCursor(MouseCursorType::Attack, false);
+	}
+}
+
+void SkillUIManager::EndPlacement()
+{
+	this->PlacementMode = false;
+	this->PlacementSkill = 0;
+	this->EndTargeting();
+}
 void SkillUIManager::CancelTargeting()
 {
+	this->PlacementMode = false;
+	this->PlacementSkill = 0;
 	this->Targeting = false;
 	this->TargetingSkill = 0;
 	this->TargetingKind = 0;
@@ -1511,6 +1750,82 @@ void SkillUIManager::EndTargeting()
 	{
 		mouse->UpdateCursor(MouseCursorType::Default, false);
 	}
+}
+void SkillUIManager::DrawPlacementPreview()
+{
+	if (!this->PlacementMode)
+	{
+		return;
+	}
+
+	const SkillTypeData* data = SkillTypeRegistry::Get(this->PlacementSkill);
+	if (!data || data->ProductionBuildingType.empty())
+	{
+		return;
+	}
+
+	BuildingTypeClass* type = BuildingTypeClass::Find(data->ProductionBuildingType.c_str());
+	if (!type)
+	{
+		return;
+	}
+
+	WWMouseClass* mouse = WWMouseClass::Instance;
+	TacticalClass* tactical = TacticalClass::Instance;
+	HouseClass* owner = HouseClass::CurrentPlayer;
+	if (!mouse || !tactical || !owner)
+	{
+		return;
+	}
+
+	Point2D mousePoint{};
+	if (!mouse->GetCoords(&mousePoint))
+	{
+		return;
+	}
+
+	const CoordStruct world = tactical->ClientToCoords(mousePoint);
+	const CellStruct cell = CellClass::Coord2Cell(world);
+	CellClass* pCell = MapClass::Instance->GetCellAt(cell);
+	if (!pCell)
+	{
+		return;
+	}
+
+	SHPStruct* image = type->LoadBuildup();
+	int frame = 0;
+	if (image)
+	{
+		frame = std::max(0, static_cast<int>(image->Frames / 2) - 1);
+	}
+	else
+	{
+		image = type->GetImage();
+	}
+	if (!image)
+	{
+		return;
+	}
+
+	const BlitterFlags flags = BlitterFlags::TransLucent75
+		| BlitterFlags::Centered | BlitterFlags::Nonzero | BlitterFlags::MultiPass;
+	RectangleStruct rect = DSurface::Temp->GetRect();
+	rect.Height -= 32;
+	Point2D point = tactical->CoordsToClient(
+		CellClass::Cell2Coord(cell, 1 + pCell->GetFloorHeight(Point2D::Empty)));
+	point.Y -= 15;
+
+	const int colorIndex = owner->ColorSchemeIndex;
+	DynamicVectorClass<ColorScheme*>* palettes = type->Palette;
+	ColorScheme* scheme = palettes
+		? palettes->Items[colorIndex] : ColorScheme::Array->Items[colorIndex];
+	ConvertClass* palette = scheme ? scheme->LightConvert : nullptr;
+	if (!palette)
+	{
+		return;
+	}
+	DSurface::Temp->DrawSHP(palette, image, frame, &point, &rect, flags,
+		0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
 }
 void SkillUIManager::DrawRangeCircles()
 {
@@ -1544,7 +1859,7 @@ void SkillUIManager::DrawRangeCircles()
 		}
 	}
 
-	if (!skill || skill->TargetType == SkillTargetType::Self || skill->GlobalRange)
+	if (!skill || skill->Type == SkillType::Self || skill->GlobalRange)
 	{
 		return;
 	}
@@ -1843,7 +2158,7 @@ void SkillUIManager::DrawRangeCircles()
 }
 bool SkillUIManager::IsTargeting() const
 {
-	return this->Targeting;
+	return this->Targeting || this->PlacementMode;
 }
 
 bool SkillUIManager::ConsumeSuppressClick()
@@ -1855,13 +2170,78 @@ bool SkillUIManager::ConsumeSuppressClick()
 
 void SkillUIManager::ProcessTargetingInput()
 {
-	if (!this->Targeting)
+	if (!this->Targeting && !this->PlacementMode)
 	{
 		return;
 	}
 
 	static bool leftWasDown = false;
 	static bool rightWasDown = false;
+
+	if (this->PlacementMode)
+	{
+		const bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+		const bool rmbDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+		if (escDown || (rmbDown && !rightWasDown))
+		{
+			rightWasDown = rmbDown;
+			this->EndPlacement();
+			return;
+		}
+		rightWasDown = rmbDown;
+
+		const bool lmbDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+		if (this->TargetingWaitRelease)
+		{
+			if (!lmbDown)
+			{
+				this->TargetingWaitRelease = false;
+			}
+			leftWasDown = lmbDown;
+			return;
+		}
+
+		if (lmbDown && !leftWasDown)
+		{
+			CellStruct cell{};
+			bool haveCell = false;
+			if (this->TargetClickCellValid)
+			{
+				cell = this->TargetClickCell;
+				this->TargetClickCellValid = false;
+				haveCell = true;
+			}
+			else if (WWMouseClass* mouse = WWMouseClass::Instance)
+			{
+				if (CellClass* targetCell = MapClass::Instance->GetTargetCell(mouse->XY1))
+				{
+					cell = targetCell->MapCoords;
+					haveCell = true;
+				}
+			}
+			if (haveCell)
+			{
+				for (TechnoClass* unit : this->TargetingUnits)
+				{
+					if (!unit)
+					{
+						continue;
+					}
+					TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+					SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+					if (status)
+					{
+						status->PlaceProductionAt(this->PlacementSkill, cell);
+					}
+				}
+			}
+			this->SuppressNextClick = true;
+			this->EndPlacement();
+		}
+		leftWasDown = lmbDown;
+		return;
+	}
+
 
 	if (this->IsMouseOver())
 	{
@@ -2034,6 +2414,7 @@ void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 		try
 		{
 			SkillUIManager::Instance.DrawRangeCircles();
+			SkillUIManager::Instance.DrawPlacementPreview();
 		}
 		catch (...)
 		{
@@ -2047,11 +2428,12 @@ void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 	}
 	catch (const std::exception& ex)
 	{
-		(void)ex;
+		Debug::Log("[SkillUI] Update exception: %s\n", ex.what());
 		SkillUIManager::Instance.Hide();
 	}
 	catch (...)
 	{
+		Debug::Log("[SkillUI] Update unknown exception\n");
 		SkillUIManager::Instance.Hide();
 	}
 }
