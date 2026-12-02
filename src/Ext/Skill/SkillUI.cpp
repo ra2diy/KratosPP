@@ -729,9 +729,49 @@ void SkillUIManager::Update()
 	ProcessTargetingInput();
 	if (this->PlacementMode)
 	{
+		const SkillTypeData* skill = SkillTypeRegistry::Get(this->PlacementSkill);
+		MouseCursorType cursor = ResolveCursor(
+			skill ? skill->CursorInRange : "Attack", MouseCursorType::Attack);
+		bool haveCell = false;
+		CellStruct cell{};
+		if (WWMouseClass* mouse = WWMouseClass::Instance)
+		{
+			Point2D point{};
+			if (mouse->GetCoords(&point))
+			{
+				if (TacticalClass* tactical = TacticalClass::Instance)
+				{
+					cell = CellClass::Coord2Cell(tactical->ClientToCoords(point));
+					haveCell = true;
+				}
+			}
+		}
+		SkillStatus* status = nullptr;
+		if (TechnoExt::ExtData* ext = this->Subject ? TechnoExt::ExtMap.Find(this->Subject) : nullptr)
+		{
+			status = ext->GetScript<SkillStatus>();
+		}
+		if (!status && !this->TargetingUnits.empty())
+		{
+			if (TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->TargetingUnits.front()))
+			{
+				status = ext->GetScript<SkillStatus>();
+			}
+		}
+		if (!haveCell)
+		{
+			cursor = ResolveCursor(skill ? skill->CursorNoCast : "NoMove",
+				MouseCursorType::NoMove);
+		}
+		else if (status && skill
+			&& !status->IsInRange(cell, skill->Range, skill->MinRange))
+		{
+			cursor = ResolveCursor(skill->CursorOutOfRange,
+				MouseCursorType::AttackOutOfRange);
+		}
 		if (MouseClass* mouse = MouseClass::Instance)
 		{
-			mouse->UpdateCursor(MouseCursorType::Attack, false);
+			mouse->UpdateCursor(cursor, false);
 		}
 	}
 	else if (this->Targeting && MouseClass::Instance)
@@ -2231,7 +2271,7 @@ void SkillUIManager::ProcessTargetingInput()
 					SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 					if (status)
 					{
-						status->PlaceProductionAt(this->PlacementSkill, cell);
+						status->RequestPlaceProduction(this->PlacementSkill, cell);
 					}
 				}
 			}

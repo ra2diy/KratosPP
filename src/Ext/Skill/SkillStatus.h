@@ -10,6 +10,7 @@
 #include <Ext/Skill/SkillTypeData.h>
 
 class AttachEffect;
+class BuildingClass;
 
 /// <summary>
 /// 每个 Techno 身上的技能运行时组件。技能归属由 TechnoType 的 Skills= 决定。
@@ -58,6 +59,8 @@ public:
 	void ResumeProduction(uint64_t skillId);
 	void CancelProduction(uint64_t skillId);
 	bool PlaceProductionAt(uint64_t skillId, const CellStruct& cell);
+	bool RequestPlaceProduction(uint64_t skillId, const CellStruct& cell);
+	static bool IsProductionConstruction(const BuildingClass* building);
 	SkillProductionState GetProductionState(uint64_t skillId) const;
 	int GetProductionProgress(uint64_t skillId) const;
 	int GetSHPBodyFrame(TechnoClass* unit) const;
@@ -74,6 +77,9 @@ public:
 		int Paid = 0;
 		int Balance = 0;
 		bool NonMoneyPaid = false;
+		BuildingClass* PlacedBuilding = nullptr;
+		CellStruct PendingPlaceCell{};
+		bool PendingPlace = false;
 	};
 
 	struct PendingCastData

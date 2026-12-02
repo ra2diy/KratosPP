@@ -23,6 +23,7 @@
 #include <Ext/Helper/Weapon.h>
 
 #include <Ext/Common/CommonStatus.h>
+#include <Ext/Skill/SkillStatus.h>
 #include <Ext/Common/ExpandAnimsManager.h>
 #include <Ext/EffectType/Effect/StandEffect.h>
 #include <Ext/ObjectType/AttachEffect.h>
