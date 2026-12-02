@@ -37,6 +37,14 @@ enum class SkillOnFail : int
 /// <summary>
 /// 一个 [SkillXxx] 段的静态定义。没有全局注册表顺序，Id 由段名确定性派生。
 /// </summary>
+struct SkillActionAnimData
+{
+	std::string Sequence{};
+	int StartFrame = 0;
+	int FramesPerFacing = 0;
+	int FrameRate = 0;
+};
+
 struct SkillTypeData
 {
 	uint64_t Id = 0; // 段名 canonical 后的 64-bit FNV-1a，跨端/存档稳定
@@ -72,6 +80,9 @@ struct SkillTypeData
 	int Windup = 0;
 	int Channel = 0;
 	int ChannelTick = 0;
+	SkillActionAnimData WindupAnim{};
+	SkillActionAnimData ChannelAnim{};
+	SkillActionAnimData CastAnim{};
 
 	WeaponTypeClass* EffectWeapon = nullptr;
 	std::vector<std::string> AttachEffects{};
