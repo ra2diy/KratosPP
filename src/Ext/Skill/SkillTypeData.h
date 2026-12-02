@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <WeaponTypeClass.h>
+#include <Ext/ObjectType/FilterData.h>
 
 
 enum class SkillTargetType : int
@@ -74,6 +75,13 @@ struct SkillTypeData
 	std::string CursorOutOfRange = "AttackOutOfRange";
 	int PreviewRange = 0;
 	bool RangeCircle = false;
+	bool RangeCircleCombine = false;
+	bool AutoCast = false;
+	bool AutoCastStart = true;
+	int AutoCastRange = 0;
+	int AutoCastInterval = 15;
+	FilterData AutoCastTargetFilter{};
+	FilterData TargetFilter{};
 	bool Repeat = false;
 
 	std::vector<std::string> RequireAE{};

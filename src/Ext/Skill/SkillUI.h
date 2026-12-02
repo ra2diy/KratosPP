@@ -56,11 +56,13 @@ public:
 	void Update();
 
 	void OnButtonClick(int slot);
+	void OnButtonRightClick(int slot);
 	void OpenSet(const std::string& id);
 	void Back();
 	void Cancel();
 	void BeginTargeting(uint64_t skillId, uint8_t targetKind);
 	void CancelTargeting();
+	void CancelTargetingAndPending();
 	void EndTargeting();
 	void DrawRangeCircles();
 	void ProcessTargetingInput();

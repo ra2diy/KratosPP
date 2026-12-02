@@ -2,7 +2,10 @@
 #include "SkillStatus.h"
 
 #include <algorithm>
-#include <cstring>`r`n#include <cmath>
+#include <cstring>
+#include <cmath>`r`n#include <climits>
+
+#include <Helpers/Enumerators.h>
 
 #include <HouseClass.h>
 
@@ -115,8 +118,156 @@ void SkillStatus::OnUpdate()
 	}
 
 	ProcessPendingCast();
+	ProcessAutoCast();
 }
 
+void SkillStatus::ProcessAutoCast()
+{
+	if (!this->pTechno || this->Pending.Active)
+	{
+		return;
+	}
+
+	bool hasAutoCast = false;
+	int interval = 15;
+	for (const auto& [skillId, runtime] : this->Runtimes)
+	{
+		const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+		if (!data || !data->AutoCast || !runtime.AutoCastEnabled)
+		{
+			continue;
+		}
+
+		hasAutoCast = true;
+		interval = std::min(interval, std::max(1, data->AutoCastInterval));
+	}
+
+	if (!hasAutoCast)
+	{
+		return;
+	}
+
+	if (this->AutoCastTimer > 0)
+	{
+		--this->AutoCastTimer;
+		return;
+	}
+	this->AutoCastTimer = interval;
+
+	const CellStruct myCell = CellClass::Coord2Cell(this->pTechno->GetCoords());
+	const CoordStruct myPos = this->pTechno->GetCoords();
+
+	for (const auto& [skillId, runtime] : this->Runtimes)
+	{
+		SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+		if (!data || !runtime.AutoCastEnabled || !this->CanCast(skillId))
+		{
+			continue;
+		}
+
+		if (data->TargetType == SkillTargetType::Self)
+		{
+			this->RequestCast(skillId, 0, myCell, TargetClass());
+			return;
+		}
+
+		if (data->GlobalRange)
+		{
+			continue;
+		}
+
+		const int range = data->AutoCastRange > 0 ? data->AutoCastRange : data->Range;
+		if (range <= 0)
+		{
+			continue;
+		}
+
+		TechnoClass* bestTarget = nullptr;
+		double bestDistance = 0.0;
+		for (CellSpreadEnumerator it(static_cast<size_t>(range)); it; ++it)
+		{
+			CellStruct cell = myCell;
+			cell.X = static_cast<short>(myCell.X + (*it).X);
+			cell.Y = static_cast<short>(myCell.Y + (*it).Y);
+			CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+			if (!pCell)
+			{
+				continue;
+			}
+
+			for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
+			{
+				TechnoClass* target = abstract_cast<TechnoClass*>(object);
+				if (!target || target == this->pTechno || !target->IsAlive || target->InLimbo)
+				{
+					continue;
+				}
+
+				if (!data->AutoCastTargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
+					|| !data->AutoCastTargetFilter.CanAffectType(target))
+				{
+					continue;
+				}
+
+				if (data->AutoCastTargetFilter.HasMarks())
+				{
+					std::vector<std::string> marks{};
+					if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
+					{
+						targetAE->GetMarks(marks);
+					}
+					if (!data->AutoCastTargetFilter.OnMark(marks))
+					{
+						continue;
+					}
+				}
+
+				if (!data->TargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
+					|| !data->TargetFilter.CanAffectType(target))
+				{
+					continue;
+				}
+
+				if (data->TargetFilter.HasMarks())
+				{
+					std::vector<std::string> marks{};
+					if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
+					{
+						targetAE->GetMarks(marks);
+					}
+					if (!data->TargetFilter.OnMark(marks))
+					{
+						continue;
+					}
+				}
+
+				const CoordStruct targetPos = target->GetCoords();
+				const double dx = static_cast<double>(targetPos.X - myPos.X);
+				const double dy = static_cast<double>(targetPos.Y - myPos.Y);
+				const double distance = dx * dx + dy * dy;
+				if (distance > static_cast<double>(range) * 256.0 * static_cast<double>(range) * 256.0)
+				{
+					continue;
+				}
+
+				if (!bestTarget || distance < bestDistance)
+				{
+					bestTarget = target;
+					bestDistance = distance;
+				}
+			}
+		}
+
+		if (bestTarget)
+		{
+			const CellStruct targetCell = CellClass::Coord2Cell(bestTarget->GetCoords());
+			const uint8_t kind = data->TargetType == SkillTargetType::Ground ? 1 : 2;
+			TargetClass target = kind == 2 ? TargetClass(bestTarget) : TargetClass(targetCell);
+			this->RequestCast(skillId, kind, targetCell, target);
+			return;
+		}
+	}
+}
 void SkillStatus::Clean()
 {
 	TechnoScript::Clean();
@@ -158,6 +309,7 @@ void SkillStatus::RebuildRuntimes()
 		runtime.SkillId = data->Id;
 		runtime.Order = order++;
 		runtime.Cooldown = std::max(0, data->InitialCooldown);
+		runtime.AutoCastEnabled = data->AutoCast && data->AutoCastStart;
 		if (data->MaxCharges > 0)
 		{
 			runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
@@ -536,6 +688,12 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
+	if (data->TargetType == SkillTargetType::Object && !this->IsValidTarget(skillId, target.As_Object()))
+	{
+		Debug::Log("[Skill] [%s] cast ignored: target is not valid\n", data->ID.c_str());
+		return;
+	}
+
 	if (!this->CanCast(skillId))
 	{
 		return;
@@ -568,6 +726,12 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
+	if (data->TargetType == SkillTargetType::Object && !this->IsValidTarget(skillId, target.As_Object()))
+	{
+		Debug::Log("[Skill] [%s] cast request ignored: target is not valid\n", data->ID.c_str());
+		return;
+	}
+
 	if (data->TargetType == SkillTargetType::Self)
 	{
 		this->ExecuteCast(skillId, targetKind, cell, target);
@@ -588,6 +752,71 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	this->ExecuteCast(skillId, targetKind, cell, target);
 }
 
+void SkillStatus::SetAutoCastEnabled(uint64_t skillId, bool enabled)
+{
+	SkillRuntime* runtime = this->GetRuntime(skillId);
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!runtime || !data || !data->AutoCast)
+	{
+		return;
+	}
+
+	runtime->AutoCastEnabled = enabled;
+	this->AutoCastTimer = 0;
+}
+bool SkillStatus::IsValidTarget(uint64_t skillId, AbstractClass* target)
+{
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	TechnoClass* techno = abstract_cast<TechnoClass*>(target);
+	if (!data || data->TargetType != SkillTargetType::Object || !techno)
+	{
+		return false;
+	}
+
+	if (!techno->IsAlive || techno->InLimbo)
+	{
+		return false;
+	}
+
+	if (!data->TargetFilter.CanAffectHouse(this->pTechno->Owner, techno->Owner)
+		|| !data->TargetFilter.CanAffectType(techno))
+	{
+		return false;
+	}
+
+	if (data->TargetFilter.HasMarks())
+	{
+		std::vector<std::string> marks{};
+		if (AttachEffect* targetAE = GetAEManager<TechnoExt>(techno))
+		{
+			targetAE->GetMarks(marks);
+		}
+		if (!data->TargetFilter.OnMark(marks))
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+bool SkillStatus::IsAutoCastEnabled(uint64_t skillId)
+{
+	SkillRuntime* runtime = this->GetRuntime(skillId);
+	return runtime && runtime->AutoCastEnabled;
+}
+
+void SkillStatus::ToggleAutoCast(uint64_t skillId)
+{
+	SkillRuntime* runtime = this->GetRuntime(skillId);
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!runtime || !data || !data->AutoCast)
+	{
+		return;
+	}
+
+	runtime->AutoCastEnabled = !runtime->AutoCastEnabled;
+	this->AutoCastTimer = 0;
+}
 bool SkillStatus::HasPendingCast() const
 {
 	return this->Pending.Active;
