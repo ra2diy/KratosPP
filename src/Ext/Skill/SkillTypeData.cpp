@@ -21,21 +21,99 @@ namespace
 		return reader->Get<int>(full.c_str(), def);
 	}
 
+	void ParseSeqAnim(const std::string& text, SkillActionAnimData& data)
+	{
+		if (text.empty())
+		{
+			return;
+		}
+		std::string line = text;
+		std::vector<std::string> parts{};
+		split(line, ",", &parts);
+		if (parts.size() >= 1)
+		{
+			data.SeqStartFrame = std::atoi(parts[0].c_str());
+		}
+		if (parts.size() >= 2)
+		{
+			data.SeqCountFrames = std::atoi(parts[1].c_str());
+		}
+		if (parts.size() >= 3)
+		{
+			data.SeqFacingMultiplier = std::atoi(parts[2].c_str());
+		}
+		if (parts.size() >= 4)
+		{
+			data.SeqFacing = parts[3];
+		}
+	}
 	SkillActionAnimData ReadActionAnim(INIBufferReader* reader, const char* name)
 	{
-		const std::string prefix = std::string("Action.") + name + ".";
+		const std::string prefix = std::string(name) + ".";
 		SkillActionAnimData data{};
 		data.Sequence = ReadString(reader, (prefix + "Sequence").c_str(), "");
+		data.Seq = ReadString(reader, (prefix + "Seq").c_str(), "");
+		ParseSeqAnim(data.Seq, data);
 		data.StartFrame = ReadInt(reader, (prefix + "StartFrame").c_str(), 0);
 		data.FramesPerFacing = ReadInt(reader, (prefix + "FramesPerFacing").c_str(), 0);
-		data.CountFrames = ReadInt(reader, (prefix + "CountFrames").c_str(), 0);
-		data.FacingMultiplier = ReadInt(reader, (prefix + "FacingMultiplier").c_str(), 0);
+		data.Facings = ReadInt(reader, (prefix + "Facings").c_str(), 0);
 		data.FrameRate = ReadInt(reader, (prefix + "FrameRate").c_str(), 1);
 		data.Loop = reader->Get(("Skill." + prefix + "Loop").c_str(), data.Loop);
 		data.LoopInterval = ReadInt(reader, (prefix + "LoopInterval").c_str(), 0);
 		return data;
 	}
 
+	void ReadStageEffects(INIBufferReader* reader, const std::string& stage,
+		int defaultInterval,
+		std::vector<SkillChannelWeaponData>& weapons,
+		std::vector<SkillChannelAttachData>& attachEffects,
+		SkillStageHooks& hooks)
+	{
+		const std::string prefix = "Skill." + stage + ".";
+		const auto startWeaponIds = reader->GetList<std::string>(prefix + "StartWeapons", {});
+		for (const std::string& id : startWeaponIds)
+		{
+			if (WeaponTypeClass* weapon = WeaponTypeClass::Find(id.c_str()))
+			{
+				hooks.StartWeapons.push_back(weapon);
+			}
+		}
+		hooks.StartAttachEffects = reader->GetList<std::string>(prefix + "StartAttachEffects", {});
+		const auto endWeaponIds = reader->GetList<std::string>(prefix + "EndWeapons", {});
+		for (const std::string& id : endWeaponIds)
+		{
+			if (WeaponTypeClass* weapon = WeaponTypeClass::Find(id.c_str()))
+			{
+				hooks.EndWeapons.push_back(weapon);
+			}
+		}
+		hooks.EndAttachEffects = reader->GetList<std::string>(prefix + "EndAttachEffects", {});
+
+		const auto weaponIds = reader->GetList<std::string>(prefix + "Weapons", {});
+		const auto weaponIntervals = reader->GetList<int>(prefix + "WeaponIntervals", {});
+		for (size_t i = 0; i < weaponIds.size(); ++i)
+		{
+			if (WeaponTypeClass* weapon = WeaponTypeClass::Find(weaponIds[i].c_str()))
+			{
+				const int interval = i < weaponIntervals.size()
+					? weaponIntervals[i] : defaultInterval;
+				weapons.push_back({ weapon, std::max(0, interval) });
+			}
+			else
+			{
+				Debug::Log("[Skill] stage weapon [%s] not found\n", weaponIds[i].c_str());
+			}
+		}
+
+		const auto aeIds = reader->GetList<std::string>(prefix + "AttachEffects", {});
+		const auto aeIntervals = reader->GetList<int>(prefix + "AttachEffectIntervals", {});
+		for (size_t i = 0; i < aeIds.size(); ++i)
+		{
+			const int interval = i < aeIntervals.size()
+				? aeIntervals[i] : defaultInterval;
+			attachEffects.push_back({ aeIds[i], std::max(0, interval) });
+		}
+	}
 	SkillEffectTargetType ParseEffectTarget(const std::string& value)
 	{
 		const std::string key = uppercase(value);
@@ -71,8 +149,8 @@ namespace
 		// GetSection but not through HasSection. Any real skill has at least one key.
 		std::string probe;
 		if (!reader->TryGet<std::string>("Skill.Name", probe)
-			&& !reader->TryGet<std::string>("Skill.AttachEffects", probe)
-			&& !reader->TryGet<std::string>("Skill.EffectWeapon", probe)
+			&& !reader->TryGet<std::string>("Skill.Cast.AttachEffects", probe)
+			&& !reader->TryGet<std::string>("Skill.Cast.Weapon", probe)
 			&& !reader->TryGet<std::string>("Skill.TargetType", probe))
 		{
 			Debug::Log("[Skill] [%s] section not found, skipped\n", id.c_str());
@@ -119,14 +197,14 @@ namespace
 		data.InitialCharges = ReadInt(reader, "InitialCharges", data.MaxCharges);
 		data.ChargeTime = ReadInt(reader, "ChargeTime", 0);
 
-		data.CostMoney = ReadInt(reader, "CostMoney", 0);
-		data.CostHealth = ReadInt(reader, "CostHealth", 0);
-		data.CostAmmo = ReadInt(reader, "CostAmmo", 0);
-		data.CostCounter = ReadString(reader, "CostCounter", "");
-		data.CostCounterMarks = reader->GetList<std::string>("Skill.CostCounterMark", {});
-		data.CostCounterOr = uppercase(ReadString(reader, "CostCounterGate", "AND")) == "OR";
+		data.CostMoney = ReadInt(reader, "Cost.Money", 0);
+		data.CostHealth = ReadInt(reader, "Cost.Health", 0);
+		data.CostAmmo = ReadInt(reader, "Cost.Ammo", 0);
+		data.CostCounter = ReadString(reader, "Cost.Counter", "");
+		data.CostCounterMarks = reader->GetList<std::string>("Skill.Cost.CounterMark", {});
+		data.CostCounterOr = uppercase(ReadString(reader, "Cost.CounterGate", "AND")) == "OR";
 
-		std::string amountText = ReadString(reader, "CostCounterAmount", "1");
+		std::string amountText = ReadString(reader, "Cost.CounterAmount", "1");
 		std::vector<std::string> amountParts{};
 		split(amountText, ",", &amountParts);
 		data.CostCounterAmounts.clear();
@@ -140,81 +218,24 @@ namespace
 		}
 		data.CostCounterAmount = data.CostCounterAmounts.front();
 
-		data.Windup = ReadInt(reader, "Windup", 0);
-		data.Channel = ReadInt(reader, "Channel", 0);
-		data.ChannelTick = ReadInt(reader, "ChannelTick", 0);
-		const auto windupWeapons = reader->GetList<std::string>("Skill.WindupWeapons", {});
-		const auto windupWeaponIntervals = reader->GetList<int>("Skill.WindupWeaponIntervals", {});
-		for (size_t i = 0; i < windupWeapons.size(); ++i)
-		{
-			const std::string& id = windupWeapons[i];
-			if (WeaponTypeClass* weapon = WeaponTypeClass::Find(id.c_str()))
-			{
-				const int interval = i < windupWeaponIntervals.size()
-					? windupWeaponIntervals[i] : 0;
-				data.WindupWeapons.push_back({ weapon, std::max(0, interval) });
-			}
-			else
-			{
-				Debug::Log("[Skill] [%s] windup weapon [%s] not found\n", data.ID.c_str(), id.c_str());
-			}
-		}
+		data.Windup = ReadInt(reader, "Windup.Duration", 0);
+		data.Channel = ReadInt(reader, "Channel.Duration", 0);
+		data.Cast = ReadInt(reader, "Cast.Duration", 0);
 
-		const auto windupAEs = reader->GetList<std::string>("Skill.WindupAttachEffects", {});
-		const auto windupAEIntervals = reader->GetList<int>("Skill.WindupAttachEffectIntervals", {});
-		for (size_t i = 0; i < windupAEs.size(); ++i)
-		{
-			const int interval = i < windupAEIntervals.size()
-				? windupAEIntervals[i] : 0;
-			data.WindupAttachEffects.push_back({ windupAEs[i], std::max(0, interval) });
-		}
-		const auto channelWeapons = reader->GetList<std::string>("Skill.ChannelWeapons", {});
-		const auto channelWeaponIntervals = reader->GetList<int>("Skill.ChannelWeaponIntervals", {});
-		for (size_t i = 0; i < channelWeapons.size(); ++i)
-		{
-			const std::string& id = channelWeapons[i];
-			if (WeaponTypeClass* weapon = WeaponTypeClass::Find(id.c_str()))
-			{
-				const int interval = i < channelWeaponIntervals.size()
-					? channelWeaponIntervals[i] : data.ChannelTick;
-				data.ChannelWeapons.push_back({ weapon, std::max(0, interval) });
-			}
-			else
-			{
-				Debug::Log("[Skill] [%s] channel weapon [%s] not found\n", data.ID.c_str(), id.c_str());
-			}
-		}
-
-		const auto channelAEs = reader->GetList<std::string>("Skill.ChannelAttachEffects", {});
-		const auto channelAEIntervals = reader->GetList<int>("Skill.ChannelAttachEffectIntervals", {});
-		for (size_t i = 0; i < channelAEs.size(); ++i)
-		{
-			const int interval = i < channelAEIntervals.size()
-				? channelAEIntervals[i] : data.ChannelTick;
-			data.ChannelAttachEffects.push_back({ channelAEs[i], std::max(0, interval) });
-		}
+		ReadStageEffects(reader, "Windup", 0, data.WindupWeapons, data.WindupAttachEffects, data.WindupHooks);
+		ReadStageEffects(reader, "Channel", 0, data.ChannelWeapons, data.ChannelAttachEffects, data.ChannelHooks);
+		ReadStageEffects(reader, "Cast", 0, data.CastWeapons, data.CastAttachEffects, data.CastHooks);
 		data.WindupAnim = ReadActionAnim(reader, "Windup");
 		data.ChannelAnim = ReadActionAnim(reader, "Channel");
 		data.CastAnim = ReadActionAnim(reader, "Cast");
 
-		const std::string weaponId = ReadString(reader, "EffectWeapon", "");
-		if (!weaponId.empty())
-		{
-			data.EffectWeapon = WeaponTypeClass::Find(weaponId.c_str());
-			if (!data.EffectWeapon)
-			{
-				Debug::Log("[Skill] [%s] effect weapon [%s] not found\n", section.c_str(), weaponId.c_str());
-			}
-		}
-		data.AttachEffects = reader->GetList<std::string>("Skill.AttachEffects", {});
-		data.WeaponTargetType = ParseEffectTarget(ReadString(reader, "WeaponTargetType", "Auto"));
-		data.AttachEffectTargetType = ParseEffectTarget(ReadString(reader, "AttachEffectTargetType", "Auto"));
-		data.EffectWeaponIsOnTurret = reader->Get("Skill.EffectWeapon.IsOnTurret", false);
-		data.OmniFire = reader->Get("Skill.OmniFire", false);
-		data.EffectWeaponFLH = reader->Get("Skill.EffectWeapon.FireFLH", CoordStruct::Empty);
-		data.EffectWeaponTargetFLH = reader->Get("Skill.EffectWeapon.TargetFLH", CoordStruct::Empty);
-		data.EffectWeaponFireToTarget = reader->Get("Skill.EffectWeapon.FireToTarget", false);
-		const std::string repeat = uppercase(ReadString(reader, "Repeat", "No"));
+		data.WeaponTargetType = ParseEffectTarget(ReadString(reader, "Cast.WeaponTargetType", "Auto"));
+		data.AttachEffectTargetType = ParseEffectTarget(ReadString(reader, "Cast.AttachEffectTargetType", "Auto"));
+		data.EffectWeaponIsOnTurret = reader->Get("Skill.Cast.Weapon.IsOnTurret", false);
+		data.OmniFire = reader->Get("Skill.Cast.Weapon.OmniFire", false);
+		data.EffectWeaponFLH = reader->Get("Skill.Cast.Weapon.FireFLH", CoordStruct::Empty);
+		data.EffectWeaponTargetFLH = reader->Get("Skill.Cast.Weapon.TargetFLH", CoordStruct::Empty);
+		data.EffectWeaponFireToTarget = reader->Get("Skill.Cast.Weapon.FireToTarget", false);		const std::string repeat = uppercase(ReadString(reader, "Repeat", "No"));
 		data.Repeat = repeat == "YES" || repeat == "TRUE" || repeat == "1";
 		data.CursorInRange = ReadString(reader, "Cursor.InRange", "Attack");
 		data.CursorOutOfRange = ReadString(reader, "Cursor.OutOfRange", "AttackOutOfRange");

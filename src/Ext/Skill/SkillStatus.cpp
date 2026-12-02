@@ -140,6 +140,11 @@ void SkillStatus::OnUpdate()
 		++this->ActionElapsed;
 	}
 
+	if (this->Pending.Active && this->Pending.ChannelTimer > 0)
+	{
+		this->LockChannel();
+	}
+
 	if (this->ActionOneShot)
 	{
 		if (--this->ActionOneShotTimer <= 0)
@@ -844,21 +849,26 @@ void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector
 	}
 }
 
-void SkillStatus::ApplyEffects(const SkillTypeData* data, TargetClass target, CellStruct cell, bool weapon, bool attach)
+void SkillStatus::ApplyStageHooks(const SkillTypeData* data, const SkillStageHooks& hooks,
+	bool start, TargetClass target, CellStruct cell)
 {
 	if (!data || !this->pTechno)
 	{
 		return;
 	}
 
-	if (weapon && data->EffectWeapon)
+	const std::vector<WeaponTypeClass*>& weapons =
+		start ? hooks.StartWeapons : hooks.EndWeapons;
+	for (WeaponTypeClass* weapon : weapons)
 	{
-		this->ApplyWeaponEffect(data, data->EffectWeapon, target, cell);
+		this->ApplyWeaponEffect(data, weapon, target, cell);
 	}
 
-	if (attach && !data->AttachEffects.empty())
+	const std::vector<std::string>& effects =
+		start ? hooks.StartAttachEffects : hooks.EndAttachEffects;
+	if (!effects.empty())
 	{
-		this->ApplyAttachEffect(data, data->AttachEffects, target, cell);
+		this->ApplyAttachEffect(data, effects, target, cell);
 	}
 }
 void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast)
@@ -922,6 +932,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		this->Pending.Target = target;
 		this->Pending.AutoCast = autoCast;
 		this->Pending.WindupTimer = std::max(1, data->Windup);
+		this->ApplyStageHooks(data, data->WindupHooks, true, target, cell);
 		this->Pending.WindupWeaponTimers.resize(data->WindupWeapons.size());
 		for (size_t i = 0; i < data->WindupWeapons.size(); ++i)
 		{
@@ -1130,10 +1141,45 @@ void SkillStatus::CancelPendingCast()
 
 void SkillStatus::OnNewOrder()
 {
-	if (this->Pending.Active && !this->Pending.IssuingCommand)
+	if (!this->Pending.Active || this->Pending.IssuingCommand)
 	{
-		this->CancelPendingCast();
+		return;
 	}
+
+	// Channel is uninterruptible: ignore player orders until it ends.
+	if (this->Pending.ChannelTimer > 0)
+	{
+		this->LockChannel();
+		return;
+	}
+
+	this->CancelPendingCast();
+}
+
+void SkillStatus::LockChannel()
+{
+	if (!this->pTechno || this->Pending.ChannelTimer <= 0)
+	{
+		return;
+	}
+
+	if (FootClass* foot = abstract_cast<FootClass*>(this->pTechno))
+	{
+		foot->StopMoving();
+	}
+
+	this->Pending.IssuingCommand = true;
+	this->pTechno->Guard();
+	this->Pending.IssuingCommand = false;
+	this->pTechno->SetTarget(nullptr);
+
+	CoordStruct targetPos = CellClass::Cell2Coord(this->Pending.Cell);
+	if (ObjectClass* obj = this->Pending.Target.As_Object())
+	{
+		targetPos = obj->GetCoords();
+	}
+	const DirStruct desired = Point2Dir(this->pTechno->GetCoords(), targetPos);
+	this->pTechno->PrimaryFacing.SetCurrent(desired);
 }
 
 bool SkillStatus::IsInRange(const CellStruct& targetCell, int range, int minRange)
@@ -1279,18 +1325,22 @@ void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnl
 		}
 		this->ActionSHP = true;
 		this->ActionActive = true;
-		this->ActionLoop = false;
+		this->ActionLoop = action.Loop;
 		this->ActionElapsed = 0;
 		this->ActionStartFrame = action.StartFrame;
 		this->ActionFramesPerFacing = action.FramesPerFacing;
+		this->ActionFacings = action.Facings;
 		this->ActionFrameRate = std::max(1, action.FrameRate);
 	}
 	else
 	{
 		if (InfantryClass* infantry = abstract_cast<InfantryClass*>(this->pTechno))
 		{
-			int countFrames = action.CountFrames;
-			int facingMultiplier = action.FacingMultiplier;
+			int startFrame = action.SeqStartFrame;
+			int countFrames = action.SeqCountFrames;
+			int facingMultiplier = action.SeqFacingMultiplier;
+
+			// Legacy fallback only; new infantry actions use Action.*.Seq.
 			if (countFrames <= 0 && !action.Sequence.empty())
 			{
 				const Sequence sequence = ParseSequenceName(action.Sequence);
@@ -1300,6 +1350,7 @@ void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnl
 					return;
 				}
 				const SubSequenceStruct& seq = infantry->Type->Sequence->GetSequence(sequence);
+				startFrame = seq.StartFrame;
 				countFrames = seq.CountFrames;
 				facingMultiplier = seq.FacingMultiplier;
 				this->ActionSequence = sequence;
@@ -1313,7 +1364,7 @@ void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnl
 			this->ActionActive = true;
 			this->ActionOneShot = false;
 			this->ActionLoop = action.Loop;
-			this->ActionStartFrame = action.StartFrame;
+			this->ActionStartFrame = startFrame;
 			this->ActionCountFrames = countFrames;
 			this->ActionFacingMultiplier = facingMultiplier;
 			this->ActionElapsed = 0;
@@ -1326,6 +1377,73 @@ void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnl
 	}
 }
 
+void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
+	CellStruct cell, TargetClass target, bool autoCast)
+{
+	if (!data || !this->pTechno)
+	{
+		return;
+	}
+
+	const bool shpOnly = this->pTechno->WhatAmI() == AbstractType::Unit;
+
+	// Instant cast: apply every configured cast effect once.
+	if (data->Cast <= 0)
+	{
+		this->ApplyStageHooks(data, data->CastHooks, true, target, cell);
+		for (const SkillChannelWeaponData& weapon : data->CastWeapons)
+		{
+			this->ApplyWeaponEffect(data, weapon.Weapon, target, cell);
+		}
+		for (const SkillChannelAttachData& effect : data->CastAttachEffects)
+		{
+			this->ApplyAttachEffect(data, { effect.Effect }, target, cell);
+		}
+		this->ApplyStageHooks(data, data->CastHooks, false, target, cell);
+		return;
+	}
+
+	this->ApplyStageHooks(data, data->CastHooks, true, target, cell);
+	this->Pending = {};
+	this->Pending.Active = true;
+	this->Pending.SkillId = data->Id;
+	this->Pending.Kind = targetKind;
+	this->Pending.Cell = cell;
+	this->Pending.Target = target;
+	this->Pending.AutoCast = autoCast;
+	this->Pending.CastTimer = std::max(1, data->Cast);
+
+	this->Pending.CastWeaponTimers.resize(data->CastWeapons.size());
+	for (size_t i = 0; i < data->CastWeapons.size(); ++i)
+	{
+		const SkillChannelWeaponData& weapon = data->CastWeapons[i];
+		this->Pending.CastWeaponTimers[i] = weapon.Interval;
+		if (weapon.Interval <= 0)
+		{
+			this->ApplyWeaponEffect(data, weapon.Weapon, target, cell);
+		}
+	}
+
+	this->Pending.CastAttachTimers.resize(data->CastAttachEffects.size());
+	for (size_t i = 0; i < data->CastAttachEffects.size(); ++i)
+	{
+		const SkillChannelAttachData& effect = data->CastAttachEffects[i];
+		this->Pending.CastAttachTimers[i] = effect.Interval;
+		if (effect.Interval <= 0)
+		{
+			this->ApplyAttachEffect(data, { effect.Effect }, target, cell);
+		}
+	}
+
+	const bool hasCastAnim = !data->CastAnim.Sequence.empty()
+		|| !data->CastAnim.Seq.empty()
+		|| data->CastAnim.StartFrame > 0;
+	if (hasCastAnim)
+	{
+		this->StartActionAnim(data->CastAnim,
+			shpOnly && data->CastAnim.StartFrame > 0);
+	}
+}
 void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 	CellStruct cell, TargetClass target, bool autoCast)
 {
@@ -1334,32 +1452,16 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 		return;
 	}
 
-	// Initial cast: one weapon shot / one AE application.
-	this->ApplyEffects(data, target, cell);
-
 	const bool shpOnly = this->pTechno->WhatAmI() == AbstractType::Unit;
 
 	if (data->Channel <= 0)
 	{
-		const bool hasCastAnim = !data->CastAnim.Sequence.empty()
-			|| data->CastAnim.StartFrame > 0;
-		if (hasCastAnim)
-		{
-			this->StartActionAnim(data->CastAnim,
-				shpOnly && data->CastAnim.StartFrame > 0);
-			this->ActionOneShot = true;
-			if (InfantryClass* infantry = abstract_cast<InfantryClass*>(this->pTechno))
-			{
-				const int count = infantry->Type->Sequence->GetSequence(this->ActionSequence).CountFrames;
-				this->ActionOneShotTimer = count * std::max(1, infantry->Animation.Rate);
-			}
-			else
-			{
-				this->ActionOneShotTimer = std::max(1, data->Channel);
-			}
-		}
+		this->ApplyStageHooks(data, data->ChannelHooks, true, target, cell);
+		this->ApplyStageHooks(data, data->ChannelHooks, false, target, cell);
+		this->StartCast(data, targetKind, cell, target, autoCast);
 		return;
 	}
+	this->ApplyStageHooks(data, data->ChannelHooks, true, target, cell);
 
 	this->Pending = {};
 	this->Pending.Active = true;
@@ -1393,6 +1495,7 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 	}
 
 	const bool hasChannelAnim = !data->ChannelAnim.Sequence.empty()
+		|| !data->ChannelAnim.Seq.empty()
 		|| data->ChannelAnim.StartFrame > 0;
 	if (hasChannelAnim)
 	{
@@ -1418,15 +1521,27 @@ int SkillStatus::GetSHPBodyFrame(TechnoClass* unit) const
 	}
 
 	UnitTypeClass* type = dynamic_cast<UnitTypeClass*>(unit->GetTechnoType());
-	const int facings = type && type->Facings > 0 ? type->Facings : 8;
-	int facing = Dir2FrameIndex(unit->PrimaryFacing.Current(), facings);
-	facing = std::clamp(facing, 0, facings - 1);
+	const int facings = this->ActionFacings > 0
+		? this->ActionFacings
+		: (type && type->Facings > 0 ? type->Facings : 8);
 
-	const int frameOffset = this->ActionFrameRate > 0
+	// Vehicle SHP facing: north = 0, clockwise. No infantry DirTable offset.
+	const int facing = std::clamp(
+		static_cast<int>(unit->PrimaryFacing.Current().Raw) * facings / 65536,
+		0, facings - 1);
+
+	int frameOffset = this->ActionFrameRate > 0
 		? this->ActionElapsed / this->ActionFrameRate
 		: 0;
-	const int localFrame = std::clamp(frameOffset, 0, this->ActionFramesPerFacing - 1);
-	return this->ActionStartFrame + facing * this->ActionFramesPerFacing + localFrame;
+	if (this->ActionLoop)
+	{
+		frameOffset %= this->ActionFramesPerFacing;
+	}
+	else
+	{
+		frameOffset = std::clamp(frameOffset, 0, this->ActionFramesPerFacing - 1);
+	}
+	return this->ActionStartFrame + facing * this->ActionFramesPerFacing + frameOffset;
 }
 int SkillStatus::GetInfantryActionFrame(InfantryClass* infantry) const
 {
@@ -1454,8 +1569,8 @@ int SkillStatus::GetInfantryActionFrame(InfantryClass* infantry) const
 
 	// Exactly the vanilla Sequence frame formula:
 	// StartFrame + DirTable[dir] * FacingMultiplier + (Animation % CountFrames)
-	int dir = Dir2FrameIndex(infantry->PrimaryFacing.Current(), 32);
-	dir = std::clamp(dir, 0, 31);
+	const DirStruct facing = infantry->PrimaryFacing.Current();
+	int dir = (((facing.Raw >> 10) + 1) >> 1) & 0x1F;
 	static const int* directionTable = reinterpret_cast<const int*>(0x7EAEFC);
 	const int directionValue = directionTable[dir];
 	return this->ActionStartFrame + directionValue * this->ActionFacingMultiplier + frameOffset;
@@ -1596,6 +1711,51 @@ void SkillStatus::ProcessPendingCast()
 		this->Pending.Cell = CellClass::Coord2Cell(target->GetCoords());
 	}
 
+	if (this->Pending.CastTimer > 0)
+	{
+		--this->Pending.CastTimer;
+
+		for (size_t i = 0; i < data->CastWeapons.size()
+			&& i < this->Pending.CastWeaponTimers.size(); ++i)
+		{
+			int& timer = this->Pending.CastWeaponTimers[i];
+			const int interval = data->CastWeapons[i].Interval;
+			if (interval <= 0)
+			{
+				continue;
+			}
+			if (--timer <= 0)
+			{
+				this->ApplyWeaponEffect(data, data->CastWeapons[i].Weapon,
+					this->Pending.Target, this->Pending.Cell);
+				timer = interval;
+			}
+		}
+
+		for (size_t i = 0; i < data->CastAttachEffects.size()
+			&& i < this->Pending.CastAttachTimers.size(); ++i)
+		{
+			int& timer = this->Pending.CastAttachTimers[i];
+			const int interval = data->CastAttachEffects[i].Interval;
+			if (interval <= 0)
+			{
+				continue;
+			}
+			if (--timer <= 0)
+			{
+				this->ApplyAttachEffect(data, { data->CastAttachEffects[i].Effect },
+					this->Pending.Target, this->Pending.Cell);
+				timer = interval;
+			}
+		}
+
+		if (this->Pending.CastTimer <= 0)
+		{
+			this->ApplyStageHooks(data, data->CastHooks, false, this->Pending.Target, this->Pending.Cell);
+			this->CancelPendingCast();
+		}
+		return;
+	}
 	if (this->Pending.ChannelTimer > 0)
 	{
 		--this->Pending.ChannelTimer;
@@ -1635,7 +1795,10 @@ void SkillStatus::ProcessPendingCast()
 		}
 		if (this->Pending.ChannelTimer <= 0)
 		{
+			const PendingCastData pending = this->Pending;
+			this->ApplyStageHooks(data, data->ChannelHooks, false, pending.Target, pending.Cell);
 			this->CancelPendingCast();
+			this->StartCast(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
 		}
 		return;
 	}
@@ -1681,6 +1844,7 @@ void SkillStatus::ProcessPendingCast()
 		}
 
 		const PendingCastData pending = this->Pending;
+		this->ApplyStageHooks(data, data->WindupHooks, false, pending.Target, pending.Cell);
 		this->CancelPendingCast();
 		if (!this->CanCast(pending.SkillId) || !this->Pay(data))
 		{

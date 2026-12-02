@@ -51,6 +51,7 @@ public:
 	void SetAutoCastEnabled(uint64_t skillId, bool enabled);
 	void CancelPendingCast();
 	void OnNewOrder();
+	void LockChannel();
 	int GetSHPBodyFrame(TechnoClass* unit) const;
 	int GetInfantryActionFrame(InfantryClass* infantry) const;
 
@@ -71,6 +72,9 @@ public:
 		int WindupTimer = 0;
 		std::vector<int> WindupWeaponTimers{};
 		std::vector<int> WindupAttachTimers{};
+		int CastTimer = 0;
+		std::vector<int> CastWeaponTimers{};
+		std::vector<int> CastAttachTimers{};
 		int ChannelTimer = 0;
 		std::vector<int> ChannelWeaponTimers{};
 		std::vector<int> ChannelAttachTimers{};
@@ -79,6 +83,7 @@ public:
 	int ActionElapsed = 0;
 	int ActionStartFrame = 0;
 	int ActionFramesPerFacing = 0;
+	int ActionFacings = 0;
 	int ActionCountFrames = 0;
 	int ActionFacingMultiplier = 0;
 	int ActionFrameRate = 1;
@@ -127,16 +132,17 @@ private:
 	bool CheckPreconditions(const SkillTypeData* data);
 	bool CanPay(const SkillTypeData* data);
 	bool Pay(const SkillTypeData* data);
-	void ApplyEffects(const SkillTypeData* data, TargetClass target, CellStruct cell, bool weapon = true, bool attach = true);
 	AbstractClass* ResolveEffectTarget(const SkillTypeData* data, TargetClass target, CellStruct cell);
 	void ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* weapon, TargetClass target, CellStruct cell);
 	void ApplyAttachEffect(const SkillTypeData* data, const std::vector<std::string>& effects, TargetClass target, CellStruct cell);
+	void ApplyStageHooks(const SkillTypeData* data, const SkillStageHooks& hooks, bool start, TargetClass target, CellStruct cell);
 	void ProcessPendingCast();
 	void ProcessAutoCast();
 	void MoveToRange(const CellStruct& targetCell, int range);
 	void MoveAwayFromTarget(const CellStruct& targetCell, int minRange);
 	bool StartEngineApproach(AbstractClass* target);
 	void StartActionAnim(const SkillActionAnimData& action, bool shpOnly);
+	void StartCast(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast);
 	void StartChannel(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast);
 	void StopActionAnim();
 	bool IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
