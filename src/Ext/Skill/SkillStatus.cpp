@@ -14,6 +14,7 @@
 
 #include <Ext/EffectType/Effect/CounterData.h>
 #include <Ext/EffectType/Effect/CounterEffect.h>
+#include <Ext/Helper/FLH.h>
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/Weapon.h>
 #include <Ext/ObjectType/AttachEffect.h>
@@ -25,6 +26,27 @@
 
 namespace
 {
+	static Sequence ParseSequenceName(const std::string& value)
+	{
+		static const char* names[] = {
+			"Ready", "Guard", "Prone", "Walk", "FireUp", "Down", "Crawl", "Up",
+			"FireProne", "Idle1", "Idle2", "Die1", "Die2", "Die3", "Die4", "Die5",
+			"Tread", "Swim", "WetIdle1", "WetIdle2", "WetDie1", "WetDie2", "WetAttack",
+			"Hover", "Fly", "Tumble", "FireFly", "Deploy", "Deployed", "DeployedFire",
+			"DeployedIdle", "Undeploy", "Cheer", "Paradrop", "AirDeathStart",
+			"AirDeathFalling", "AirDeathFinish", "Panic", "Shovel", "Carry",
+			"SecondaryFire", "SecondaryProne"
+		};
+
+		for (int i = 0; i < static_cast<int>(sizeof(names) / sizeof(names[0])); ++i)
+		{
+			if (_stricmp(value.c_str(), names[i]) == 0)
+			{
+				return static_cast<Sequence>(i);
+			}
+		}
+		return Sequence::Guard;
+	}
 	bool IsFacingAligned(const DirStruct& current, const DirStruct& desired, int tolerance = 0x100)
 	{
 		int diff = static_cast<short>(current.Raw - desired.Raw);
@@ -103,6 +125,11 @@ void SkillStatus::Awake()
 
 void SkillStatus::OnUpdate()
 {
+	if (this->ActionActive && this->ActionSHP)
+	{
+		++this->ActionElapsed;
+	}
+
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
 		SkillTypeData* data = SkillTypeRegistry::Get(skillId);
@@ -838,6 +865,30 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
+	if (data->Windup > 0)
+	{
+		this->Pending = {};
+		this->Pending.Active = true;
+		this->Pending.SkillId = skillId;
+		this->Pending.Kind = targetKind;
+		this->Pending.Cell = cell;
+		this->Pending.Target = target;
+		this->Pending.AutoCast = autoCast;
+		this->Pending.WindupTimer = std::max(1, data->Windup);
+		if (FootClass* foot = abstract_cast<FootClass*>(this->pTechno))
+		{
+			foot->StopMoving();
+		}
+		if (!autoCast)
+		{
+			this->pTechno->Guard();
+		}
+		const bool shpOnly = this->pTechno->WhatAmI() == AbstractType::Unit
+			&& data->WindupAnim.StartFrame > 0;
+		this->StartActionAnim(data->WindupAnim, shpOnly);
+		return;
+	}
+
 	if (!this->Pay(data))
 	{
 		return;
@@ -998,6 +1049,7 @@ bool SkillStatus::HasPendingCast() const
 
 void SkillStatus::CancelPendingCast()
 {
+	this->StopActionAnim();
 	this->Pending = {};
 }
 
@@ -1137,6 +1189,77 @@ void SkillStatus::UpdateAim(const SkillTypeData* data, uint8_t targetKind, const
 		this->pTechno->PrimaryFacing.SetDesired(desired);
 	}
 }
+void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnly)
+{
+	if (!this->pTechno)
+	{
+		return;
+	}
+
+	if (shpOnly)
+	{
+		if (action.StartFrame <= 0 || action.FramesPerFacing <= 0)
+		{
+			return;
+		}
+		this->ActionSHP = true;
+		this->ActionActive = true;
+		this->ActionElapsed = 0;
+		this->ActionStartFrame = action.StartFrame;
+		this->ActionFramesPerFacing = action.FramesPerFacing;
+		this->ActionFrameRate = std::max(1, action.FrameRate);
+	}
+	else if (!action.Sequence.empty())
+	{
+		if (InfantryClass* infantry = abstract_cast<InfantryClass*>(this->pTechno))
+		{
+			const Sequence previous = infantry->SequenceAnim;
+			if (previous >= Sequence::Ready && previous <= Sequence::SecondaryProne)
+			{
+				this->PreviousSequence = previous;
+				this->HasPreviousSequence = true;
+			}
+			infantry->PlayAnim(ParseSequenceName(action.Sequence), true, false);
+		}
+	}
+}
+
+void SkillStatus::StopActionAnim()
+{
+	if (this->ActionSHP)
+	{
+		this->ActionActive = false;
+		this->ActionSHP = false;
+	}
+	if (this->HasPreviousSequence && this->pTechno
+		&& this->pTechno->IsAlive && !this->pTechno->InLimbo)
+	{
+		if (InfantryClass* infantry = abstract_cast<InfantryClass*>(this->pTechno))
+		{
+			infantry->PlayAnim(this->PreviousSequence, true, false);
+		}
+	}
+	this->HasPreviousSequence = false;
+}
+
+int SkillStatus::GetSHPBodyFrame(TechnoClass* unit) const
+{
+	if (!this->ActionActive || !this->ActionSHP || !unit)
+	{
+		return -1;
+	}
+
+	UnitTypeClass* type = dynamic_cast<UnitTypeClass*>(unit->GetTechnoType());
+	const int facings = type && type->Facings > 0 ? type->Facings : 8;
+	int facing = Dir2FrameIndex(unit->PrimaryFacing.Current(), facings);
+	facing = std::clamp(facing, 0, facings - 1);
+
+	const int frameOffset = this->ActionFrameRate > 0
+		? this->ActionElapsed / this->ActionFrameRate
+		: 0;
+	const int localFrame = std::clamp(frameOffset, 0, this->ActionFramesPerFacing - 1);
+	return this->ActionStartFrame + facing * this->ActionFramesPerFacing + localFrame;
+}
 bool SkillStatus::StartEngineApproach(AbstractClass* target)
 {
 	if (!this->pTechno || !target)
@@ -1271,6 +1394,24 @@ void SkillStatus::ProcessPendingCast()
 			return;
 		}
 		this->Pending.Cell = CellClass::Coord2Cell(target->GetCoords());
+	}
+
+	if (this->Pending.WindupTimer > 0)
+	{
+		if (--this->Pending.WindupTimer > 0)
+		{
+			return;
+		}
+
+		const PendingCastData pending = this->Pending;
+		this->CancelPendingCast();
+		if (!this->CanCast(pending.SkillId) || !this->Pay(data))
+		{
+			return;
+		}
+		this->ApplyEffects(data, pending.Target, pending.Cell);
+		Debug::Log("[Skill] [%s] windup finished\n", data->ID.c_str());
+		return;
 	}
 
 	if (this->Pending.RangeApproach)

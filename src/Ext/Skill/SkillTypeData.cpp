@@ -21,6 +21,17 @@ namespace
 		return reader->Get<int>(full.c_str(), def);
 	}
 
+	SkillActionAnimData ReadActionAnim(INIBufferReader* reader, const char* name)
+	{
+		const std::string prefix = std::string("Action.") + name + ".";
+		SkillActionAnimData data{};
+		data.Sequence = ReadString(reader, (prefix + "Sequence").c_str(), "");
+		data.StartFrame = ReadInt(reader, (prefix + "StartFrame").c_str(), 0);
+		data.FramesPerFacing = ReadInt(reader, (prefix + "FramesPerFacing").c_str(), 0);
+		data.FrameRate = ReadInt(reader, (prefix + "FrameRate").c_str(), 1);
+		return data;
+	}
+
 	SkillEffectTargetType ParseEffectTarget(const std::string& value)
 	{
 		const std::string key = uppercase(value);
@@ -128,6 +139,9 @@ namespace
 		data.Windup = ReadInt(reader, "Windup", 0);
 		data.Channel = ReadInt(reader, "Channel", 0);
 		data.ChannelTick = ReadInt(reader, "ChannelTick", 0);
+		data.WindupAnim = ReadActionAnim(reader, "Windup");
+		data.ChannelAnim = ReadActionAnim(reader, "Channel");
+		data.CastAnim = ReadActionAnim(reader, "Cast");
 
 		const std::string weaponId = ReadString(reader, "EffectWeapon", "");
 		if (!weaponId.empty())

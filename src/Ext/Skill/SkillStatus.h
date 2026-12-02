@@ -51,6 +51,7 @@ public:
 	void SetAutoCastEnabled(uint64_t skillId, bool enabled);
 	void CancelPendingCast();
 	void OnNewOrder();
+	int GetSHPBodyFrame(TechnoClass* unit) const;
 
 	struct PendingCastData
 	{
@@ -66,7 +67,17 @@ public:
 		bool Retreating = false;
 		bool EngineApproach = false;
 		bool RangeApproach = false;
+		int WindupTimer = 0;
 	};
+
+	int ActionElapsed = 0;
+	int ActionStartFrame = 0;
+	int ActionFramesPerFacing = 0;
+	int ActionFrameRate = 1;
+	bool ActionActive = false;
+	bool ActionSHP = false;
+	Sequence PreviousSequence = Sequence::Guard;
+	bool HasPreviousSequence = false;
 
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	PendingCastData Pending{};
@@ -108,6 +119,8 @@ private:
 	void MoveToRange(const CellStruct& targetCell, int range);
 	void MoveAwayFromTarget(const CellStruct& targetCell, int minRange);
 	bool StartEngineApproach(AbstractClass* target);
+	void StartActionAnim(const SkillActionAnimData& action, bool shpOnly);
+	void StopActionAnim();
 	bool IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
 	void UpdateAim(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
 	AttachEffect* GetAE();
