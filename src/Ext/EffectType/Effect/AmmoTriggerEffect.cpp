@@ -1,4 +1,4 @@
-#include "AmmoTriggerEffect.h"
+#include "AmmoTriggerEffect.h"`r`n#include <algorithm>
 
 #include <Ext/Helper/Finder.h>
 #include <Ext/Helper/FLH.h>
@@ -74,31 +74,59 @@ void AmmoTriggerEffect::Watch()
 					}
 				}
 
-				// 直接修改 pTechno->Ammo
+				// 修改弹药时必须走引擎的 DecreaseAmmo/StartReloading，
+				// 直接写 Ammo 会被下一次重装更新覆盖。
 				int intNum = static_cast<int>(num);
 				int maxAmmo = pTechno->GetTechnoType()->Ammo;
 				if (maxAmmo > 0)
 				{
+					int current = pTechno->Ammo;
+					if (current < 0)
+					{
+						int initial = pTechno->GetTechnoType()->InitialAmmo;
+						if (initial < 0)
+						{
+							initial = maxAmmo;
+						}
+						current = std::clamp(initial, 0, maxAmmo);
+						pTechno->Ammo = current;
+					}
+
+					auto applyAmmo = [&](int target)
+					{
+						target = std::clamp(target, 0, maxAmmo);
+						if (target < current)
+						{
+							for (int i = current; i > target; --i)
+							{
+								pTechno->DecreaseAmmo();
+							}
+							pTechno->StartReloading();
+						}
+						else if (target > current)
+						{
+							pTechno->Ammo = target;
+						}
+						current = target;
+					};
+
 					AmmoAction action = entity.Action;
 					if (entity.ResetNum) action = AmmoAction::INIT;
 					switch (action)
 					{
 					case AmmoAction::INIT:
-						pTechno->Ammo = intNum;
+						applyAmmo(intNum);
 						break;
 					case AmmoAction::ADD:
-						pTechno->Ammo += intNum;
+						applyAmmo(current + intNum);
 						break;
 					case AmmoAction::SUB:
-						pTechno->Ammo -= intNum;
+						applyAmmo(current - intNum);
 						break;
 					case AmmoAction::MUL:
-						pTechno->Ammo = static_cast<int>(pTechno->Ammo * num);
+						applyAmmo(static_cast<int>(current * num));
 						break;
 					}
-					// 钳位
-					if (pTechno->Ammo < 0) pTechno->Ammo = 0;
-					if (pTechno->Ammo > maxAmmo) pTechno->Ammo = maxAmmo;
 				}
 			}
 
