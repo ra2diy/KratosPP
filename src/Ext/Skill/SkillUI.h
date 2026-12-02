@@ -80,6 +80,7 @@ public:
 	TechnoClass* Subject = nullptr;
 	TechnoTypeClass* ActiveGroupType = nullptr;
 	std::vector<TechnoClass*> ActiveUnits{};
+	std::vector<TechnoClass*> SelectedUnits{};
 	bool Targeting = false;
 	uint64_t TargetingSkill = 0;
 	uint8_t TargetingKind = 0;

@@ -25,6 +25,19 @@
 
 namespace
 {
+	bool IsFacingAligned(const DirStruct& current, const DirStruct& desired, int tolerance = 0x100)
+	{
+		int diff = static_cast<short>(current.Raw - desired.Raw);
+		if (diff < 0)
+		{
+			diff = -diff;
+		}
+		if (diff > 0x8000)
+		{
+			diff = 0x10000 - diff;
+		}
+		return diff <= tolerance;
+	}
 	bool ContainsName(const std::vector<std::string>& names, const std::string& value)
 	{
 		for (const auto& name : names)
@@ -309,7 +322,7 @@ void SkillStatus::RebuildRuntimes()
 		runtime.SkillId = data->Id;
 		runtime.Order = order++;
 		runtime.Cooldown = std::max(0, data->InitialCooldown);
-		runtime.AutoCastEnabled = data->AutoCast && data->AutoCastStart;
+		runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
 		if (data->MaxCharges > 0)
 		{
 			runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
@@ -617,17 +630,6 @@ void SkillStatus::ApplyEffects(const SkillTypeData* data, TargetClass target, Ce
 
 			if (canFire && pFireTarget)
 			{
-				if (data->EffectWeaponIsOnTurret && this->pTechno->HasTurret())
-				{
-					const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), pFireTarget->GetCoords());
-					FacingClass buffer{};
-					if (FacingClass* turret = this->pTechno->TurretFacing(&buffer))
-					{
-						turret->SetCurrent(dir);
-					}
-					this->pTechno->SecondaryFacing.SetCurrent(dir);
-				}
-
 				WeaponTypeExt::TypeData weaponData = *GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(data->EffectWeapon);
 				fire->FireCustomWeapon(this->pTechno, pFireTarget, this->pTechno->Owner,
 					data->EffectWeapon, weaponData, data->EffectWeaponFLH,
@@ -694,6 +696,23 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
+	if (!this->IsAimingReady(data, targetKind, cell, target))
+	{
+		if (!this->Pending.Aiming)
+		{
+			this->Pending = {};
+			this->Pending.Active = true;
+			this->Pending.Aiming = true;
+			this->Pending.SkillId = skillId;
+			this->Pending.Kind = targetKind;
+			this->Pending.Cell = cell;
+			this->Pending.Target = target;
+			this->pTechno->Guard();
+		}
+		this->UpdateAim(data, targetKind, cell, target);
+		return;
+	}
+
 	if (!this->CanCast(skillId))
 	{
 		return;
@@ -740,6 +759,7 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	if (data->Range > 0 && !this->IsInRange(cell, data->Range))
 	{
+		this->Pending = {};
 		this->Pending.Active = true;
 		this->Pending.SkillId = skillId;
 		this->Pending.Kind = targetKind;
@@ -873,6 +893,78 @@ void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
 			targetCell.X, targetCell.Y, ok ? 1 : 0, static_cast<int>(this->pTechno->CurrentMission));
 	}
 }
+bool SkillStatus::IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target)
+{
+	if (!data || data->OmniFire || data->TargetType == SkillTargetType::Self || !this->pTechno)
+	{
+		return true;
+	}
+
+	CoordStruct targetPos{};
+	if (targetKind == 2)
+	{
+		ObjectClass* object = target.As_Object();
+		if (!object)
+		{
+			return false;
+		}
+		targetPos = object->GetCoords();
+	}
+	else
+	{
+		targetPos = CellClass::Cell2Coord(cell);
+	}
+
+	const CoordStruct myPos = this->pTechno->GetCoords();
+	if (targetPos.X == myPos.X && targetPos.Y == myPos.Y && targetPos.Z == myPos.Z)
+	{
+		return true;
+	}
+
+	FacingClass* facing = this->pTechno->HasTurret()
+		? &this->pTechno->SecondaryFacing : &this->pTechno->PrimaryFacing;
+	const DirStruct desired = Point2Dir(myPos, targetPos);
+	return !facing->IsRotating() && IsFacingAligned(facing->Current(), desired);
+}
+
+void SkillStatus::UpdateAim(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target)
+{
+	if (!data || data->OmniFire || data->TargetType == SkillTargetType::Self || !this->pTechno)
+	{
+		return;
+	}
+
+	CoordStruct targetPos{};
+	if (targetKind == 2)
+	{
+		ObjectClass* object = target.As_Object();
+		if (!object)
+		{
+			return;
+		}
+		targetPos = object->GetCoords();
+	}
+	else
+	{
+		targetPos = CellClass::Cell2Coord(cell);
+	}
+
+	const CoordStruct myPos = this->pTechno->GetCoords();
+	if (targetPos.X == myPos.X && targetPos.Y == myPos.Y && targetPos.Z == myPos.Z)
+	{
+		return;
+	}
+
+	const DirStruct desired = Point2Dir(myPos, targetPos);
+	if (this->pTechno->HasTurret())
+	{
+		this->pTechno->SecondaryFacing.SetDesired(desired);
+	}
+	else
+	{
+		this->pTechno->PrimaryFacing.SetDesired(desired);
+	}
+}
 void SkillStatus::ProcessPendingCast()
 {
 	if (!this->Pending.Active || !this->pTechno)
@@ -895,6 +987,27 @@ void SkillStatus::ProcessPendingCast()
 			this->CancelPendingCast();
 			return;
 		}
+	}
+
+	if (this->Pending.Aiming)
+	{
+		if (!this->IsInRange(this->Pending.Cell, data->Range))
+		{
+			this->Pending.Aiming = false;
+			this->MoveToRange(this->Pending.Cell, data->Range);
+			return;
+		}
+
+		this->UpdateAim(data, this->Pending.Kind, this->Pending.Cell, this->Pending.Target);
+		if (!this->IsAimingReady(data, this->Pending.Kind, this->Pending.Cell, this->Pending.Target))
+		{
+			return;
+		}
+
+		const PendingCastData pending = this->Pending;
+		this->CancelPendingCast();
+		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target);
+		return;
 	}
 
 	if (this->IsInRange(this->Pending.Cell, data->Range))
