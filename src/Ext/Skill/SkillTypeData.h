@@ -40,10 +40,14 @@ enum class SkillOnFail : int
 struct SkillActionAnimData
 {
 	std::string Sequence{};
+	std::string Seq{};
+	int SeqStartFrame = 0;
+	int SeqCountFrames = 0;
+	int SeqFacingMultiplier = 0;
+	std::string SeqFacing{};
 	int StartFrame = 0;
 	int FramesPerFacing = 0;
-	int CountFrames = 0;
-	int FacingMultiplier = 0;
+	int Facings = 0;
 	int FrameRate = 1;
 	bool Loop = false;
 	int LoopInterval = 0;
@@ -61,6 +65,13 @@ struct SkillChannelAttachData
 	int Interval = 0;
 };
 
+struct SkillStageHooks
+{
+	std::vector<WeaponTypeClass*> StartWeapons{};
+	std::vector<std::string> StartAttachEffects{};
+	std::vector<WeaponTypeClass*> EndWeapons{};
+	std::vector<std::string> EndAttachEffects{};
+};
 struct SkillTypeData
 {
 	uint64_t Id = 0; // 段名 canonical 后的 64-bit FNV-1a，跨端/存档稳定
@@ -95,17 +106,20 @@ struct SkillTypeData
 
 	int Windup = 0;
 	int Channel = 0;
-	int ChannelTick = 0;
+	int Cast = 0;
 	std::vector<SkillChannelWeaponData> WindupWeapons{};
 	std::vector<SkillChannelAttachData> WindupAttachEffects{};
 	std::vector<SkillChannelWeaponData> ChannelWeapons{};
 	std::vector<SkillChannelAttachData> ChannelAttachEffects{};
+	std::vector<SkillChannelWeaponData> CastWeapons{};
+	std::vector<SkillChannelAttachData> CastAttachEffects{};
 	SkillActionAnimData WindupAnim{};
 	SkillActionAnimData ChannelAnim{};
 	SkillActionAnimData CastAnim{};
+	SkillStageHooks WindupHooks{};
+	SkillStageHooks ChannelHooks{};
+	SkillStageHooks CastHooks{};
 
-	WeaponTypeClass* EffectWeapon = nullptr;
-	std::vector<std::string> AttachEffects{};
 	bool EffectWeaponIsOnTurret = false;
 	bool OmniFire = false;
 	CoordStruct EffectWeaponFLH = CoordStruct::Empty;
