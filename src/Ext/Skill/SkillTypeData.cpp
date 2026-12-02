@@ -29,6 +29,7 @@ namespace
 		data.StartFrame = ReadInt(reader, (prefix + "StartFrame").c_str(), 0);
 		data.FramesPerFacing = ReadInt(reader, (prefix + "FramesPerFacing").c_str(), 0);
 		data.FrameRate = ReadInt(reader, (prefix + "FrameRate").c_str(), 1);
+		data.Loop = reader->Get((prefix + "Loop").c_str(), data.Loop);
 		return data;
 	}
 

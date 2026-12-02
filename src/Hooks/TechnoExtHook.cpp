@@ -1,9 +1,10 @@
-﻿#include <exception>
+#include <exception>
 #include <Windows.h>
 
 #include <GeneralStructures.h>
 #include <SpecificStructures.h>
 #include <TechnoClass.h>
+#include <MapClass.h>
 #include <VoxelAnimTypeClass.h>
 #include <DriveLocomotionClass.h>
 #include <JumpjetLocomotionClass.h>
@@ -1394,6 +1395,19 @@ DEFINE_HOOK(0x44A04C, BuildingClass_Selling_TransferAE, 0x6)
 	{
 		// 建筑收起为载具，检查继承状态机和AE
 		status->DeploysInto(static_cast<TechnoClass*>(pUnit), false);
+	}
+
+	return 0;
+}
+
+DEFINE_HOOK(0x6F5E37, TechnoClass_DrawExtras_HoverHealthBar, 0x6)
+{
+	enum { Permanent = 0x6F5E41 };
+	GET(TechnoClass*, pThis, EBP);
+
+	if (pThis && pThis->IsMouseHovering)
+	{
+		return Permanent;
 	}
 
 	return 0;

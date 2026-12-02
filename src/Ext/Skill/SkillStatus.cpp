@@ -26,6 +26,16 @@
 
 namespace
 {
+	static bool IsDeathSequence(Sequence sequence)
+	{
+		return (sequence >= Sequence::Die1 && sequence <= Sequence::Die5)
+			|| sequence == Sequence::WetDie1
+			|| sequence == Sequence::WetDie2
+			|| sequence == Sequence::AirDeathStart
+			|| sequence == Sequence::AirDeathFalling
+			|| sequence == Sequence::AirDeathFinish;
+	}
+
 	static Sequence ParseSequenceName(const std::string& value)
 	{
 		static const char* names[] = {
@@ -128,6 +138,20 @@ void SkillStatus::OnUpdate()
 	if (this->ActionActive && this->ActionSHP)
 	{
 		++this->ActionElapsed;
+	}
+
+	if (this->ActionLoop && this->pTechno)
+	{
+		if (InfantryClass* infantry = abstract_cast<InfantryClass*>(this->pTechno))
+		{
+			if (--this->ActionLoopTimer <= 0 || infantry->SequenceAnim != this->ActionSequence)
+			{
+				infantry->SequenceAnim = static_cast<Sequence>(-1);
+				infantry->PlayAnim(this->ActionSequence, true, false);
+				const int count = infantry->Type->Sequence->GetSequence(this->ActionSequence).CountFrames;
+				this->ActionLoopTimer = count * std::max(1, infantry->Animation.Rate);
+			}
+		}
 	}
 
 	for (auto& [skillId, runtime] : this->Runtimes)
@@ -1212,6 +1236,7 @@ void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnl
 		}
 		this->ActionSHP = true;
 		this->ActionActive = true;
+		this->ActionLoop = false;
 		this->ActionElapsed = 0;
 		this->ActionStartFrame = action.StartFrame;
 		this->ActionFramesPerFacing = action.FramesPerFacing;
@@ -1227,13 +1252,24 @@ void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnl
 				this->PreviousSequence = previous;
 				this->HasPreviousSequence = true;
 			}
-			infantry->PlayAnim(ParseSequenceName(action.Sequence), true, false);
+			const Sequence sequence = ParseSequenceName(action.Sequence);
+			if (IsDeathSequence(sequence))
+			{
+				Debug::Log("[SkillAction] refusing death sequence [%s]\n", action.Sequence.c_str());
+				return;
+			}
+			this->ActionLoop = action.Loop;
+			this->ActionSequence = sequence;
+			infantry->PlayAnim(sequence, true, false);
+			const int count = infantry->Type->Sequence->GetSequence(sequence).CountFrames;
+			this->ActionLoopTimer = count * std::max(1, infantry->Animation.Rate);
 		}
 	}
 }
 
 void SkillStatus::StopActionAnim()
 {
+	this->ActionLoop = false;
 	if (this->ActionSHP)
 	{
 		this->ActionActive = false;
