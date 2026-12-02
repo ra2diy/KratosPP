@@ -70,7 +70,6 @@ public:
 
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	PendingCastData Pending{};
-	int AutoCastTimer = 0;
 
 #pragma region save/load
 	template <typename T>

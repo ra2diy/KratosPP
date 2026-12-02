@@ -116,6 +116,11 @@ void SkillStatus::OnUpdate()
 			--runtime.Cooldown;
 		}
 
+		if (runtime.AutoCastEnabled && runtime.AutoCastTimer > 0)
+		{
+			--runtime.AutoCastTimer;
+		}
+
 		if (data->MaxCharges > 0 && data->ChargeTime > 0 && runtime.ChargeCount < data->MaxCharges)
 		{
 			if (runtime.RechargeTimer > 0)
@@ -141,39 +146,24 @@ void SkillStatus::ProcessAutoCast()
 		return;
 	}
 
-	bool hasAutoCast = false;
-	int interval = 15;
-	for (const auto& [skillId, runtime] : this->Runtimes)
+	const CellStruct myCell = CellClass::Coord2Cell(this->pTechno->GetCoords());
+	const CoordStruct myPos = this->pTechno->GetCoords();
+
+	for (auto& [skillId, runtime] : this->Runtimes)
 	{
-		const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-		if (!data || !data->AutoCast || !runtime.AutoCastEnabled)
+		SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+		if (!data || !runtime.AutoCastEnabled)
 		{
 			continue;
 		}
 
-		hasAutoCast = true;
-		interval = std::min(interval, std::max(1, data->AutoCastInterval));
-	}
+		if (runtime.AutoCastTimer > 0)
+		{
+			continue;
+		}
 
-	if (!hasAutoCast)
-	{
-		return;
-	}
-
-	if (this->AutoCastTimer > 0)
-	{
-		--this->AutoCastTimer;
-		return;
-	}
-	this->AutoCastTimer = interval;
-
-	const CellStruct myCell = CellClass::Coord2Cell(this->pTechno->GetCoords());
-	const CoordStruct myPos = this->pTechno->GetCoords();
-
-	for (const auto& [skillId, runtime] : this->Runtimes)
-	{
-		SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-		if (!data || !runtime.AutoCastEnabled || !this->CanCast(skillId))
+		runtime.AutoCastTimer = std::max(1, data->AutoCastInterval);
+		if (!this->CanCast(skillId))
 		{
 			continue;
 		}
@@ -181,7 +171,11 @@ void SkillStatus::ProcessAutoCast()
 		if (data->TargetType == SkillTargetType::Self)
 		{
 			this->RequestCast(skillId, 0, myCell, TargetClass(), true);
-			return;
+			if (this->Pending.Active)
+			{
+				return;
+			}
+			continue;
 		}
 
 		if (!data->AllowAir && !data->AllowGroundTarget)
@@ -291,7 +285,11 @@ void SkillStatus::ProcessAutoCast()
 		{
 			const CellStruct targetCell = CellClass::Coord2Cell(bestTarget->GetCoords());
 			this->RequestCast(skillId, 2, targetCell, TargetClass(bestTarget), true);
-			return;
+			if (this->Pending.Active)
+			{
+				return;
+			}
+			continue;
 		}
 	}
 }
@@ -830,7 +828,7 @@ void SkillStatus::SetAutoCastEnabled(uint64_t skillId, bool enabled)
 	}
 
 	runtime->AutoCastEnabled = enabled;
-	this->AutoCastTimer = 0;
+	runtime->AutoCastTimer = 0;
 	if (!enabled && this->Pending.Active && this->Pending.AutoCast)
 	{
 		this->CancelPendingCast();
@@ -893,7 +891,7 @@ void SkillStatus::ToggleAutoCast(uint64_t skillId)
 	}
 
 	runtime->AutoCastEnabled = !runtime->AutoCastEnabled;
-	this->AutoCastTimer = 0;
+	runtime->AutoCastTimer = 0;
 }
 bool SkillStatus::HasPendingCast() const
 {
