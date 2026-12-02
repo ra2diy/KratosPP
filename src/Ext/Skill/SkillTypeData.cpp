@@ -28,8 +28,11 @@ namespace
 		data.Sequence = ReadString(reader, (prefix + "Sequence").c_str(), "");
 		data.StartFrame = ReadInt(reader, (prefix + "StartFrame").c_str(), 0);
 		data.FramesPerFacing = ReadInt(reader, (prefix + "FramesPerFacing").c_str(), 0);
+		data.CountFrames = ReadInt(reader, (prefix + "CountFrames").c_str(), 0);
+		data.FacingMultiplier = ReadInt(reader, (prefix + "FacingMultiplier").c_str(), 0);
 		data.FrameRate = ReadInt(reader, (prefix + "FrameRate").c_str(), 1);
-		data.Loop = reader->Get((prefix + "Loop").c_str(), data.Loop);
+		data.Loop = reader->Get(("Skill." + prefix + "Loop").c_str(), data.Loop);
+		data.LoopInterval = ReadInt(reader, (prefix + "LoopInterval").c_str(), 0);
 		return data;
 	}
 
@@ -140,6 +143,56 @@ namespace
 		data.Windup = ReadInt(reader, "Windup", 0);
 		data.Channel = ReadInt(reader, "Channel", 0);
 		data.ChannelTick = ReadInt(reader, "ChannelTick", 0);
+		const auto windupWeapons = reader->GetList<std::string>("Skill.WindupWeapons", {});
+		const auto windupWeaponIntervals = reader->GetList<int>("Skill.WindupWeaponIntervals", {});
+		for (size_t i = 0; i < windupWeapons.size(); ++i)
+		{
+			const std::string& id = windupWeapons[i];
+			if (WeaponTypeClass* weapon = WeaponTypeClass::Find(id.c_str()))
+			{
+				const int interval = i < windupWeaponIntervals.size()
+					? windupWeaponIntervals[i] : 0;
+				data.WindupWeapons.push_back({ weapon, std::max(0, interval) });
+			}
+			else
+			{
+				Debug::Log("[Skill] [%s] windup weapon [%s] not found\n", data.ID.c_str(), id.c_str());
+			}
+		}
+
+		const auto windupAEs = reader->GetList<std::string>("Skill.WindupAttachEffects", {});
+		const auto windupAEIntervals = reader->GetList<int>("Skill.WindupAttachEffectIntervals", {});
+		for (size_t i = 0; i < windupAEs.size(); ++i)
+		{
+			const int interval = i < windupAEIntervals.size()
+				? windupAEIntervals[i] : 0;
+			data.WindupAttachEffects.push_back({ windupAEs[i], std::max(0, interval) });
+		}
+		const auto channelWeapons = reader->GetList<std::string>("Skill.ChannelWeapons", {});
+		const auto channelWeaponIntervals = reader->GetList<int>("Skill.ChannelWeaponIntervals", {});
+		for (size_t i = 0; i < channelWeapons.size(); ++i)
+		{
+			const std::string& id = channelWeapons[i];
+			if (WeaponTypeClass* weapon = WeaponTypeClass::Find(id.c_str()))
+			{
+				const int interval = i < channelWeaponIntervals.size()
+					? channelWeaponIntervals[i] : data.ChannelTick;
+				data.ChannelWeapons.push_back({ weapon, std::max(0, interval) });
+			}
+			else
+			{
+				Debug::Log("[Skill] [%s] channel weapon [%s] not found\n", data.ID.c_str(), id.c_str());
+			}
+		}
+
+		const auto channelAEs = reader->GetList<std::string>("Skill.ChannelAttachEffects", {});
+		const auto channelAEIntervals = reader->GetList<int>("Skill.ChannelAttachEffectIntervals", {});
+		for (size_t i = 0; i < channelAEs.size(); ++i)
+		{
+			const int interval = i < channelAEIntervals.size()
+				? channelAEIntervals[i] : data.ChannelTick;
+			data.ChannelAttachEffects.push_back({ channelAEs[i], std::max(0, interval) });
+		}
 		data.WindupAnim = ReadActionAnim(reader, "Windup");
 		data.ChannelAnim = ReadActionAnim(reader, "Channel");
 		data.CastAnim = ReadActionAnim(reader, "Cast");
