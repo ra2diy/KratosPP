@@ -61,6 +61,8 @@ struct SkillTypeData
 	int ChargeTime = 0;
 
 	int CostMoney = 0;
+	int CostHealth = 0;
+	int CostAmmo = 0;
 	std::string CostCounter{};
 	int CostCounterAmount = 1;
 
