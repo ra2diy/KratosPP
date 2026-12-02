@@ -108,7 +108,22 @@ namespace
 		data.CostHealth = ReadInt(reader, "CostHealth", 0);
 		data.CostAmmo = ReadInt(reader, "CostAmmo", 0);
 		data.CostCounter = ReadString(reader, "CostCounter", "");
-		data.CostCounterAmount = ReadInt(reader, "CostCounterAmount", 1);
+		data.CostCounterMarks = reader->GetList<std::string>("Skill.CostCounterMark", {});
+		data.CostCounterOr = uppercase(ReadString(reader, "CostCounterGate", "AND")) == "OR";
+
+		std::string amountText = ReadString(reader, "CostCounterAmount", "1");
+		std::vector<std::string> amountParts{};
+		split(amountText, ",", &amountParts);
+		data.CostCounterAmounts.clear();
+		for (const std::string& part : amountParts)
+		{
+			data.CostCounterAmounts.push_back(std::max(0, std::atoi(part.c_str())));
+		}
+		if (data.CostCounterAmounts.empty())
+		{
+			data.CostCounterAmounts.push_back(1);
+		}
+		data.CostCounterAmount = data.CostCounterAmounts.front();
 
 		data.Windup = ReadInt(reader, "Windup", 0);
 		data.Channel = ReadInt(reader, "Channel", 0);

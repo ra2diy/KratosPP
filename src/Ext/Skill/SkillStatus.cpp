@@ -467,19 +467,36 @@ bool SkillStatus::CanPay(const SkillTypeData* data)
 		}
 	}
 
-	if (!data->CostCounter.empty())
+	std::vector<std::string> counterMarks = data->CostCounterMarks;
+	if (counterMarks.empty() && !data->CostCounter.empty())
+	{
+		counterMarks.push_back(data->CostCounter);
+	}
+
+	if (!counterMarks.empty())
 	{
 		AttachEffect* ae = this->GetAE();
 		if (!ae)
 		{
 			return false;
 		}
-		auto it = ae->Counters.find(data->CostCounter);
-		if (it == ae->Counters.end() || !it->second)
+
+		bool any = false;
+		bool all = true;
+		for (size_t i = 0; i < counterMarks.size(); ++i)
 		{
-			return false;
+			const std::string& mark = counterMarks[i];
+			const int need = i < data->CostCounterAmounts.size()
+				? data->CostCounterAmounts[i]
+				: data->CostCounterAmounts.front();
+			auto it = ae->Counters.find(mark);
+			const bool ok = it != ae->Counters.end() && it->second
+				&& it->second->CountNum >= static_cast<double>(need);
+			any = any || ok;
+			all = all && ok;
 		}
-		if (it->second->CountNum < data->CostCounterAmount)
+
+		if (data->CostCounterOr ? !any : !all)
 		{
 			return false;
 		}
@@ -535,23 +552,50 @@ bool SkillStatus::Pay(const SkillTypeData* data)
 		this->pTechno->StartReloading();
 	}
 
-	if (!data->CostCounter.empty())
+	std::vector<std::string> counterMarks = data->CostCounterMarks;
+	if (counterMarks.empty() && !data->CostCounter.empty())
+	{
+		counterMarks.push_back(data->CostCounter);
+	}
+
+	if (!counterMarks.empty())
 	{
 		AttachEffect* ae = this->GetAE();
 		if (!ae)
 		{
 			return false;
 		}
-		auto it = ae->Counters.find(data->CostCounter);
-		if (it == ae->Counters.end() || !it->second)
+
+		bool paid = false;
+		for (size_t i = 0; i < counterMarks.size(); ++i)
+		{
+			const std::string& mark = counterMarks[i];
+			const int need = i < data->CostCounterAmounts.size()
+				? data->CostCounterAmounts[i]
+				: data->CostCounterAmounts.front();
+			auto it = ae->Counters.find(mark);
+			if (it == ae->Counters.end() || !it->second
+				|| it->second->CountNum < static_cast<double>(need))
+			{
+				if (data->CostCounterOr)
+				{
+					continue;
+				}
+				return false;
+			}
+
+			it->second->ModifyCount(CounterAction::SUB, need);
+			paid = true;
+			if (data->CostCounterOr)
+			{
+				break;
+			}
+		}
+
+		if (!paid)
 		{
 			return false;
 		}
-		if (it->second->CountNum < data->CostCounterAmount)
-		{
-			return false;
-		}
-		it->second->ModifyCount(CounterAction::SUB, data->CostCounterAmount);
 	}
 
 	if (data->MaxCharges > 0)
