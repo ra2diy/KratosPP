@@ -62,10 +62,13 @@ public:
 	void Back();
 	void Cancel();
 	void BeginTargeting(uint64_t skillId, uint8_t targetKind);
+	void BeginPlacement(uint64_t skillId);
+	void EndPlacement();
 	void CancelTargeting();
 	void CancelTargetingAndPending();
 	void EndTargeting();
 	void DrawRangeCircles();
+	void DrawPlacementPreview();
 	void ProcessTargetingInput();
 	bool IsTargeting() const;
 	bool ConsumeSuppressClick();
@@ -83,6 +86,8 @@ public:
 	std::vector<TechnoClass*> ActiveUnits{};
 	std::vector<TechnoClass*> SelectedUnits{};
 	bool Targeting = false;
+	bool PlacementMode = false;
+	uint64_t PlacementSkill = 0;
 	uint64_t TargetingSkill = 0;
 	uint8_t TargetingKind = 0;
 	std::vector<TechnoClass*> TargetingUnits{};

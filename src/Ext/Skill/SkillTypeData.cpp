@@ -151,7 +151,7 @@ namespace
 		if (!reader->TryGet<std::string>("Skill.Name", probe)
 			&& !reader->TryGet<std::string>("Skill.Cast.AttachEffects", probe)
 			&& !reader->TryGet<std::string>("Skill.Cast.Weapon", probe)
-			&& !reader->TryGet<std::string>("Skill.TargetType", probe))
+			&& !reader->TryGet<std::string>("Skill.Type", probe))
 		{
 			Debug::Log("[Skill] [%s] section not found, skipped\n", id.c_str());
 			return false;
@@ -163,10 +163,14 @@ namespace
 		data.Name = ReadString(reader, "Name", section.c_str());
 		data.Description = ReadString(reader, "Description", "");
 
-		const std::string target = uppercase(ReadString(reader, "TargetType", "Self"));
-		if (target == "TARGET" || target == "GROUND" || target == "OBJECT")
+		const std::string target = uppercase(ReadString(reader, "Type", "Self"));
+		if (target == "PRODUCTION")
 		{
-			data.TargetType = SkillTargetType::Target;
+			data.Type = SkillType::Production;
+		}
+		else if (target == "TARGET" || target == "GROUND" || target == "OBJECT")
+		{
+			data.Type = SkillType::Target;
 			const bool legacyGround = target == "GROUND";
 			data.AllowGround = reader->Get("Skill.Target.AllowGround", legacyGround);
 			data.AllowAir = reader->Get("Skill.Target.AllowAir", true);
@@ -174,7 +178,7 @@ namespace
 		}
 		else
 		{
-			data.TargetType = SkillTargetType::Self;
+			data.Type = SkillType::Self;
 		}
 
 		const std::string range = ReadString(reader, "Range", "");
@@ -191,6 +195,16 @@ namespace
 		data.ApproachTarget = reader->Get("Skill.ApproachTarget", false);
 		data.OpportunityFire = reader->Get("Skill.OpportunityFire", false);
 
+		data.ProductionDuration = ReadInt(reader, "Production.Duration", 0);
+		const std::string prodMode = uppercase(ReadString(reader, "Production.Mode", "Effect"));
+		data.ProductionMode = prodMode == "BUILDING"
+			? SkillProductionMode::Building : SkillProductionMode::Effect;
+		const std::string prodPay = uppercase(ReadString(reader, "Production.Payment", "Upfront"));
+		data.ProductionPayment = prodPay == "PERSTEP"
+			? SkillProductionPayment::PerStep : SkillProductionPayment::Upfront;
+		data.ProductionBuildingType = ReadString(reader, "Production.BuildingType", "");
+		data.ProductionForceMission = reader->Get("Skill.Production.ForceMission", Mission::Construction);
+		data.ProductionAttachEffects = reader->GetList<std::string>("Skill.Production.AttachEffects", {});
 		data.InitialCooldown = ReadInt(reader, "InitialCooldown", 0);
 		data.Cooldown = ReadInt(reader, "Cooldown", 0);
 		data.MaxCharges = ReadInt(reader, "MaxCharges", 0);

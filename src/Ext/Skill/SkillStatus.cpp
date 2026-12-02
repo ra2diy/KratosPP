@@ -185,6 +185,7 @@ void SkillStatus::OnUpdate()
 		}
 	}
 
+	UpdateProductions();
 	ProcessPendingCast();
 	ProcessAutoCast();
 }
@@ -207,6 +208,15 @@ void SkillStatus::ProcessAutoCast()
 			continue;
 		}
 
+		if (data->Type == SkillType::Production)
+		{
+			if (this->GetProductionState(skillId) == SkillProductionState::Idle)
+			{
+				this->StartProduction(skillId);
+			}
+			continue;
+		}
+
 		if (runtime.AutoCastTimer > 0)
 		{
 			continue;
@@ -218,7 +228,7 @@ void SkillStatus::ProcessAutoCast()
 			continue;
 		}
 
-		if (data->TargetType == SkillTargetType::Self)
+		if (data->Type == SkillType::Self)
 		{
 			this->RequestCast(skillId, 0, myCell, TargetClass(), true);
 			if (this->Pending.Active)
@@ -394,6 +404,314 @@ void SkillStatus::RebuildRuntimes()
 	}
 }
 
+bool SkillStatus::IsProducing(uint64_t skillId) const
+{
+	auto it = this->Productions.find(skillId);
+	return it != this->Productions.end()
+		&& (it->second.State == SkillProductionState::Producing
+			|| it->second.State == SkillProductionState::OnHoldManual
+			|| it->second.State == SkillProductionState::OnHoldNoFunds);
+}
+
+SkillProductionState SkillStatus::GetProductionState(uint64_t skillId) const
+{
+	auto it = this->Productions.find(skillId);
+	return it == this->Productions.end()
+		? SkillProductionState::Idle : it->second.State;
+}
+
+int SkillStatus::GetProductionProgress(uint64_t skillId) const
+{
+	auto it = this->Productions.find(skillId);
+	return it == this->Productions.end() ? 0 : it->second.Progress;
+}
+
+void SkillStatus::PlayEVA(const char* name)
+{
+	if (this->pTechno && this->pTechno->Owner
+		&& this->pTechno->Owner->IsControlledByCurrentPlayer())
+	{
+		VoxClass::Play(name);
+	}
+}
+void SkillStatus::StartProduction(uint64_t skillId)
+{
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data || data->Type != SkillType::Production || !this->pTechno)
+	{
+		return;
+	}
+
+	auto& prod = this->Productions[skillId];
+	if (prod.State != SkillProductionState::Idle)
+	{
+		return;
+	}
+
+	if (!this->CheckPreconditions(data))
+	{
+		return;
+	}
+
+	prod.Mode = data->ProductionMode;
+	prod.Payment = data->ProductionPayment;
+	prod.TotalSteps = std::max(1, data->ProductionDuration);
+	prod.TotalCost = std::max(0, data->CostMoney);
+	prod.Progress = 0;
+	prod.Paid = 0;
+	prod.Balance = prod.TotalCost;
+	prod.NonMoneyPaid = false;
+
+	if (prod.Payment == SkillProductionPayment::Upfront)
+	{
+		if (!this->CanPay(data, true) || !this->Pay(data, true))
+		{
+			return;
+		}
+		prod.Paid = prod.TotalCost;
+		prod.Balance = 0;
+		prod.NonMoneyPaid = true;
+	}
+	else
+	{
+		if (!this->CanPay(data, false) || !this->Pay(data, false))
+		{
+			return;
+		}
+		prod.NonMoneyPaid = true;
+	}
+
+	prod.State = SkillProductionState::Producing;
+	this->PlayEVA("EVA_Building");
+	Debug::Log("[SkillProduction] [%s] start duration=%d cost=%d\n",
+		data->ID.c_str(), data->ProductionDuration, data->CostMoney);
+}
+
+void SkillStatus::SuspendProduction(uint64_t skillId, bool manual)
+{
+	auto it = this->Productions.find(skillId);
+	if (it == this->Productions.end())
+	{
+		return;
+	}
+	auto& prod = it->second;
+	if (prod.State == SkillProductionState::Producing)
+	{
+		prod.State = manual ? SkillProductionState::OnHoldManual
+			: SkillProductionState::OnHoldNoFunds;
+		if (manual)
+		{
+			this->PlayEVA("EVA_OnHold");
+		}
+	}
+	else if (manual && prod.State == SkillProductionState::OnHoldNoFunds)
+	{
+		prod.State = SkillProductionState::OnHoldManual;
+	}
+}
+
+void SkillStatus::ResumeProduction(uint64_t skillId)
+{
+	auto it = this->Productions.find(skillId);
+	if (it == this->Productions.end())
+	{
+		return;
+	}
+	if (it->second.State == SkillProductionState::OnHoldManual
+		|| it->second.State == SkillProductionState::OnHoldNoFunds)
+	{
+		it->second.State = SkillProductionState::Producing;
+	}
+}
+
+void SkillStatus::CancelProduction(uint64_t skillId)
+{
+	auto it = this->Productions.find(skillId);
+	if (it == this->Productions.end())
+	{
+		return;
+	}
+	auto& prod = it->second;
+	if (prod.State == SkillProductionState::Producing
+		|| prod.State == SkillProductionState::OnHoldManual
+		|| prod.State == SkillProductionState::OnHoldNoFunds
+		|| prod.State == SkillProductionState::Ready)
+	{
+		if (prod.Paid > 0 && this->pTechno && this->pTechno->Owner)
+		{
+			this->pTechno->Owner->GiveMoney(prod.Paid);
+		}
+		prod.State = SkillProductionState::Idle;
+		prod.Progress = 0;
+		prod.Paid = 0;
+		prod.Balance = prod.TotalCost;
+		this->PlayEVA("EVA_Canceled");
+	}
+}
+
+bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
+{
+	auto it = this->Productions.find(skillId);
+	if (it == this->Productions.end()
+		|| it->second.State != SkillProductionState::Ready
+		|| !this->pTechno || !this->pTechno->Owner)
+	{
+		return false;
+	}
+
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data || data->ProductionBuildingType.empty())
+	{
+		return false;
+	}
+
+	BuildingTypeClass* type = BuildingTypeClass::Find(data->ProductionBuildingType.c_str());
+	if (!type)
+	{
+		return false;
+	}
+
+	// Use Kratos' own GiftBox building delivery path. TryPutTechno raises
+	// Unsorted::IKnowWhatImDoing around Unlimbo and sets up the BuildingClass
+	// construction mission exactly like a delivered building.
+	CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+	if (!pCell)
+	{
+		CellStruct requested = cell;
+		for (int radius = 0; radius <= 4 && !pCell; ++radius)
+		{
+			for (int dy = -radius; dy <= radius && !pCell; ++dy)
+			{
+				for (int dx = -radius; dx <= radius && !pCell; ++dx)
+				{
+					if (radius > 0 && std::abs(dx) != radius && std::abs(dy) != radius)
+					{
+						continue;
+					}
+					CellStruct candidate = cell + CellStruct{
+						static_cast<short>(dx), static_cast<short>(dy) };
+					pCell = MapClass::Instance->TryGetCellAt(candidate);
+				}
+			}
+		}
+	}
+	if (!pCell)
+	{
+		this->PlayEVA("EVA_CannotDeployHere");
+		Debug::Log("[SkillProduction] [%s] no cell at %d,%d\n",
+			data->ID.c_str(), cell.X, cell.Y);
+		return false;
+	}
+
+	TechnoClass* created = CreateAndPutTechno(
+		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell);
+	if (!created)
+	{
+		this->PlayEVA("EVA_CannotDeployHere");
+		Debug::Log("[SkillProduction] [%s] TryPutTechno failed at %d,%d\n",
+			data->ID.c_str(), pCell->MapCoords.X, pCell->MapCoords.Y);
+		return false;
+	}
+
+	if (BuildingClass* building = abstract_cast<BuildingClass*>(created))
+	{
+		// Keep the normal buildup animation; TryPutTechno marks the building
+		// ready instantly, which is correct for GiftBox but not for production.
+		building->IsReadyToCommence = false;
+		building->QueueMission(data->ProductionForceMission, false);
+		if (!data->ProductionAttachEffects.empty())
+		{
+			if (AttachEffect* ae = GetAEManager<TechnoExt>(building))
+			{
+				ae->Attach(data->ProductionAttachEffects, {}, false,
+					this->pTechno, this->pTechno->Owner);
+			}
+		}
+	}
+
+	it->second.State = SkillProductionState::Idle;
+	it->second.Progress = 0;
+	it->second.Paid = 0;
+	it->second.Balance = it->second.TotalCost;
+	Debug::Log("[SkillProduction] [%s] gift-placed at %d,%d\n",
+		data->ID.c_str(), pCell->MapCoords.X, pCell->MapCoords.Y);
+	return true;
+}
+void SkillStatus::UpdateProductions()
+{
+	if (!this->pTechno)
+	{
+		return;
+	}
+
+	for (auto& [skillId, prod] : this->Productions)
+	{
+		SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+		if (!data)
+		{
+			continue;
+		}
+
+		if (prod.State == SkillProductionState::OnHoldNoFunds
+			&& prod.Payment == SkillProductionPayment::PerStep
+			&& prod.TotalSteps > 0)
+		{
+			const int base = prod.TotalCost / prod.TotalSteps;
+			const int rem = prod.TotalCost % prod.TotalSteps;
+			const int step = base + (prod.Progress < rem ? 1 : 0);
+			if (step <= 0 || (this->pTechno->Owner && this->pTechno->Owner->CanTransactMoney(-step)))
+			{
+				prod.State = SkillProductionState::Producing;
+			}
+			continue;
+		}
+
+		if (prod.State != SkillProductionState::Producing)
+		{
+			continue;
+		}
+
+		if (prod.Payment == SkillProductionPayment::PerStep && prod.TotalSteps > 0)
+		{
+			const int base = prod.TotalCost / prod.TotalSteps;
+			const int rem = prod.TotalCost % prod.TotalSteps;
+			const int step = base + (prod.Progress < rem ? 1 : 0);
+			if (step > 0)
+			{
+				if (!this->pTechno->Owner
+					|| !this->pTechno->Owner->CanTransactMoney(-step))
+				{
+					prod.State = SkillProductionState::OnHoldNoFunds;
+					continue;
+				}
+				this->pTechno->Owner->TransactMoney(-step);
+				prod.Paid += step;
+				prod.Balance -= step;
+			}
+		}
+
+		++prod.Progress;
+		if (prod.Progress < prod.TotalSteps)
+		{
+			continue;
+		}
+
+		if (prod.Mode == SkillProductionMode::Building)
+		{
+			prod.State = SkillProductionState::Ready;
+			this->PlayEVA("EVA_ConstructionComplete");
+			Debug::Log("[SkillProduction] [%s] ready to place\n", data->ID.c_str());
+		}
+		else
+		{
+			prod.State = SkillProductionState::Idle;
+			this->PlayEVA("EVA_ConstructionComplete");
+			this->StartCast(data, 0, this->Pending.Cell,
+				TargetClass(this->pTechno), false);
+			Debug::Log("[SkillProduction] [%s] completed\n", data->ID.c_str());
+		}
+	}
+}
 bool SkillStatus::HasSkill(uint64_t skillId) const
 {
 	return this->Runtimes.find(skillId) != this->Runtimes.end();
@@ -471,14 +789,14 @@ bool SkillStatus::CheckPreconditions(const SkillTypeData* data)
 	return this->CheckRequirements(data->RequireAE, data->RequireMark, data->RequireMode);
 }
 
-bool SkillStatus::CanPay(const SkillTypeData* data)
+bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney)
 {
 	if (!data || !this->pTechno)
 	{
 		return false;
 	}
 
-	if (data->CostMoney > 0)
+	if (includeMoney && data->CostMoney > 0)
 	{
 		HouseClass* owner = this->pTechno->Owner;
 		if (!owner || !owner->CanTransactMoney(-data->CostMoney))
@@ -555,7 +873,7 @@ bool SkillStatus::CanPay(const SkillTypeData* data)
 	return true;
 }
 
-bool SkillStatus::Pay(const SkillTypeData* data)
+bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 {
 	if (!data || !this->pTechno)
 	{
@@ -568,7 +886,7 @@ bool SkillStatus::Pay(const SkillTypeData* data)
 		return false;
 	}
 
-	if (!this->CanPay(data))
+	if (!this->CanPay(data, includeMoney))
 	{
 		return false;
 	}
@@ -578,7 +896,7 @@ bool SkillStatus::Pay(const SkillTypeData* data)
 		return false;
 	}
 
-	if (data->CostMoney > 0)
+	if (includeMoney && data->CostMoney > 0)
 	{
 		HouseClass* owner = this->pTechno->Owner;
 		if (!owner || !owner->CanTransactMoney(-data->CostMoney))
@@ -678,6 +996,11 @@ bool SkillStatus::CanCast(uint64_t skillId)
 		return false;
 	}
 
+	if (data->Type == SkillType::Production)
+	{
+		return this->CheckPreconditions(data);
+	}
+
 	auto it = this->Runtimes.find(skillId);
 	if (it == this->Runtimes.end())
 	{
@@ -732,7 +1055,7 @@ AbstractClass* SkillStatus::ResolveEffectTarget(const SkillTypeData* data, Targe
 		return nullptr;
 	}
 
-	if (data->TargetType == SkillTargetType::Target)
+	if (data->Type == SkillType::Target)
 	{
 		AbstractClass* pTarget = target.As_Object();
 		if (!pTarget && data->AllowGround)
@@ -827,11 +1150,11 @@ void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector
 	{
 		aeTarget = abstract_cast<TechnoClass*>(pTarget);
 	}
-	else if (data->TargetType == SkillTargetType::Self)
+	else if (data->Type == SkillType::Self)
 	{
 		aeTarget = this->pTechno;
 	}
-	else if (data->TargetType == SkillTargetType::Target)
+	else if (data->Type == SkillType::Target)
 	{
 		aeTarget = abstract_cast<TechnoClass*>(pTarget);
 		if (!aeTarget)
@@ -880,8 +1203,8 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	}
 
 	const bool kindOk =
-		(data->TargetType == SkillTargetType::Self && targetKind == 0)
-		|| (data->TargetType == SkillTargetType::Target
+		((data->Type == SkillType::Self || data->Type == SkillType::Production) && targetKind == 0)
+		|| (data->Type == SkillType::Target
 			&& (targetKind == 2 || (data->AllowGround && targetKind == 1)));
 	if (!kindOk)
 	{
@@ -890,7 +1213,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
-	if (data->TargetType == SkillTargetType::Target && targetKind == 2 && !this->IsValidTarget(skillId, target.As_Object()))
+	if (data->Type == SkillType::Target && targetKind == 2 && !this->IsValidTarget(skillId, target.As_Object()))
 	{
 		Debug::Log("[Skill] [%s] cast ignored: target is not valid\n", data->ID.c_str());
 		return;
@@ -991,21 +1314,21 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	}
 
 	const bool kindOk =
-		(data->TargetType == SkillTargetType::Self && targetKind == 0)
-		|| (data->TargetType == SkillTargetType::Target
+		((data->Type == SkillType::Self || data->Type == SkillType::Production) && targetKind == 0)
+		|| (data->Type == SkillType::Target
 			&& (targetKind == 2 || (data->AllowGround && targetKind == 1)));
 	if (!kindOk)
 	{
 		return;
 	}
 
-	if (data->TargetType == SkillTargetType::Target && targetKind == 2 && !this->IsValidTarget(skillId, target.As_Object()))
+	if (data->Type == SkillType::Target && targetKind == 2 && !this->IsValidTarget(skillId, target.As_Object()))
 	{
 		Debug::Log("[Skill] [%s] cast request ignored: target is not valid\n", data->ID.c_str());
 		return;
 	}
 
-	if (data->TargetType == SkillTargetType::Self)
+	if (data->Type == SkillType::Self)
 	{
 		this->ExecuteCast(skillId, targetKind, cell, target, autoCast);
 		return;
@@ -1073,7 +1396,7 @@ bool SkillStatus::IsValidTarget(uint64_t skillId, AbstractClass* target)
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	TechnoClass* techno = abstract_cast<TechnoClass*>(target);
-	if (!data || data->TargetType != SkillTargetType::Target || !techno)
+	if (!data || data->Type != SkillType::Target || !techno)
 	{
 		return false;
 	}
@@ -1141,19 +1464,8 @@ void SkillStatus::CancelPendingCast()
 
 void SkillStatus::OnNewOrder()
 {
-	if (!this->Pending.Active || this->Pending.IssuingCommand)
-	{
-		return;
-	}
-
-	// Channel is uninterruptible: ignore player orders until it ends.
-	if (this->Pending.ChannelTimer > 0)
-	{
-		this->LockChannel();
-		return;
-	}
-
-	this->CancelPendingCast();
+	// Player orders do not cancel skill pending.
+	// Channel is handled by LockChannel; explicit cancel uses CancelPendingCast.
 }
 
 void SkillStatus::LockChannel()
@@ -1240,7 +1552,7 @@ void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
 }
 bool SkillStatus::IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target)
 {
-	if (!data || data->OmniFire || data->TargetType == SkillTargetType::Self || !this->pTechno)
+	if (!data || data->OmniFire || data->Type == SkillType::Self || !this->pTechno)
 	{
 		return true;
 	}
@@ -1274,7 +1586,7 @@ bool SkillStatus::IsAimingReady(const SkillTypeData* data, uint8_t targetKind, c
 
 void SkillStatus::UpdateAim(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target)
 {
-	if (!data || data->OmniFire || data->TargetType == SkillTargetType::Self || !this->pTechno)
+	if (!data || data->OmniFire || data->Type == SkillType::Self || !this->pTechno)
 	{
 		return;
 	}

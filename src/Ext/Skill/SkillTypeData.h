@@ -9,10 +9,11 @@
 #include <Ext/ObjectType/FilterData.h>
 
 
-enum class SkillTargetType : int
+enum class SkillType : int
 {
 	Self = 0,
-	Target = 1
+	Target = 1,
+	Production = 2
 };
 
 enum class SkillRequireMode : int
@@ -28,6 +29,27 @@ enum class SkillEffectTargetType : int
 	Target = 2
 };
 
+enum class SkillProductionMode : int
+{
+	Effect = 0,
+	Building = 1
+};
+
+enum class SkillProductionState : int
+{
+	Idle = 0,
+	Producing = 1,
+	OnHoldManual = 2,
+	OnHoldNoFunds = 3,
+	Ready = 4,
+	Placing = 5
+};
+
+enum class SkillProductionPayment : int
+{
+	Upfront = 0,
+	PerStep = 1
+};
 enum class SkillOnFail : int
 {
 	Hide = 0,
@@ -79,7 +101,7 @@ struct SkillTypeData
 	std::string Name{};
 	std::string Description{};
 
-	SkillTargetType TargetType = SkillTargetType::Self;
+	SkillType Type = SkillType::Self;
 	bool AllowGround = false;
 	bool AllowAir = true;
 	bool AllowGroundTarget = true;
@@ -89,6 +111,12 @@ struct SkillTypeData
 	bool ApproachTarget = false;
 	bool OpportunityFire = false;
 
+	int ProductionDuration = 0;
+	SkillProductionMode ProductionMode = SkillProductionMode::Effect;
+	SkillProductionPayment ProductionPayment = SkillProductionPayment::Upfront;
+	std::string ProductionBuildingType{};
+	Mission ProductionForceMission = Mission::Construction;
+	std::vector<std::string> ProductionAttachEffects{};
 	int InitialCooldown = 0;
 	int Cooldown = 0;
 	int InitialCharges = 0;

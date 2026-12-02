@@ -52,8 +52,29 @@ public:
 	void CancelPendingCast();
 	void OnNewOrder();
 	void LockChannel();
+	bool IsProducing(uint64_t skillId) const;
+	void StartProduction(uint64_t skillId);
+	void SuspendProduction(uint64_t skillId, bool manual);
+	void ResumeProduction(uint64_t skillId);
+	void CancelProduction(uint64_t skillId);
+	bool PlaceProductionAt(uint64_t skillId, const CellStruct& cell);
+	SkillProductionState GetProductionState(uint64_t skillId) const;
+	int GetProductionProgress(uint64_t skillId) const;
 	int GetSHPBodyFrame(TechnoClass* unit) const;
 	int GetInfantryActionFrame(InfantryClass* infantry) const;
+
+	struct ProductionRuntime
+	{
+		SkillProductionState State = SkillProductionState::Idle;
+		SkillProductionMode Mode = SkillProductionMode::Effect;
+		SkillProductionPayment Payment = SkillProductionPayment::Upfront;
+		int Progress = 0;
+		int TotalSteps = 0;
+		int TotalCost = 0;
+		int Paid = 0;
+		int Balance = 0;
+		bool NonMoneyPaid = false;
+	};
 
 	struct PendingCastData
 	{
@@ -99,6 +120,7 @@ public:
 	bool HasPreviousSequence = false;
 
 	std::map<uint64_t, SkillRuntime> Runtimes{};
+	std::map<uint64_t, ProductionRuntime> Productions{};
 	PendingCastData Pending{};
 
 #pragma region save/load
@@ -130,13 +152,15 @@ public:
 private:
 	void RebuildRuntimes();
 	bool CheckPreconditions(const SkillTypeData* data);
-	bool CanPay(const SkillTypeData* data);
-	bool Pay(const SkillTypeData* data);
+	bool CanPay(const SkillTypeData* data, bool includeMoney = true);
+	bool Pay(const SkillTypeData* data, bool includeMoney = true);
 	AbstractClass* ResolveEffectTarget(const SkillTypeData* data, TargetClass target, CellStruct cell);
 	void ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* weapon, TargetClass target, CellStruct cell);
 	void ApplyAttachEffect(const SkillTypeData* data, const std::vector<std::string>& effects, TargetClass target, CellStruct cell);
 	void ApplyStageHooks(const SkillTypeData* data, const SkillStageHooks& hooks, bool start, TargetClass target, CellStruct cell);
+	void PlayEVA(const char* name);
 	void ProcessPendingCast();
+	void UpdateProductions();
 	void ProcessAutoCast();
 	void MoveToRange(const CellStruct& targetCell, int range);
 	void MoveAwayFromTarget(const CellStruct& targetCell, int minRange);
