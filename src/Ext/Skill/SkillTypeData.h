@@ -52,6 +52,7 @@ struct SkillTypeData
 	int MinRange = 0;
 	bool GlobalRange = false;
 	bool ApproachTarget = false;
+	bool OpportunityFire = false;
 
 	int InitialCooldown = 0;
 	int Cooldown = 0;

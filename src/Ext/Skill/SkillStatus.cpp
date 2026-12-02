@@ -796,6 +796,14 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		this->Pending.Target = target;
 		this->Pending.AutoCast = autoCast;
 
+		if (data->ApproachTarget)
+		{
+			// ApproachTarget=Yes means the direct target-cell move.
+			this->Pending.RangeApproach = true;
+			this->MoveToRange(cell, data->Range);
+			return;
+		}
+
 		AbstractClass* approachTarget = target.As_Object();
 		if (!approachTarget)
 		{
@@ -1169,6 +1177,32 @@ void SkillStatus::ProcessPendingCast()
 		this->Pending.Cell = CellClass::Coord2Cell(target->GetCoords());
 	}
 
+	if (this->Pending.RangeApproach)
+	{
+		if (!this->IsInRange(this->Pending.Cell, data->Range, data->MinRange))
+		{
+			return;
+		}
+
+		FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
+		if (!data->OpportunityFire)
+		{
+			if (foot)
+			{
+				foot->StopMoving();
+			}
+			if (!this->Pending.AutoCast)
+			{
+				this->pTechno->Guard();
+			}
+		}
+
+		const PendingCastData pending = this->Pending;
+		this->CancelPendingCast();
+		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+		return;
+	}
+
 	if (this->Pending.EngineApproach)
 	{
 		if (this->IsTooClose(this->Pending.Cell, data->MinRange))
@@ -1188,7 +1222,7 @@ void SkillStatus::ProcessPendingCast()
 			return;
 		}
 
-		if (data->ApproachTarget)
+		if (data->OpportunityFire)
 		{
 			// Battle-Fortress style: fire while still approaching.
 			const PendingCastData pending = this->Pending;
