@@ -3,7 +3,8 @@
 
 #include <algorithm>
 #include <cstring>
-#include <cmath>`r`n#include <climits>
+#include <cmath>
+#include <unordered_set>`r`n#include <climits>
 
 #include <Helpers/Enumerators.h>
 
@@ -26,6 +27,7 @@
 
 namespace
 {
+	std::unordered_set<BuildingClass*> ProductionBuildings{};
 	static bool IsDeathSequence(Sequence sequence)
 	{
 		return (sequence >= Sequence::Die1 && sequence <= Sequence::Die5)
@@ -549,6 +551,35 @@ void SkillStatus::CancelProduction(uint64_t skillId)
 	}
 }
 
+bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cell)
+{
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	auto it = this->Productions.find(skillId);
+	if (!data || it == this->Productions.end()
+		|| it->second.State != SkillProductionState::Ready)
+	{
+		return false;
+	}
+
+	if (data->Range <= 0
+		|| this->IsInRange(cell, data->Range, data->MinRange))
+	{
+		it->second.PendingPlace = false;
+		return this->PlaceProductionAt(skillId, cell);
+	}
+
+	it->second.PendingPlaceCell = cell;
+	it->second.PendingPlace = true;
+	this->MoveToRange(cell, data->Range);
+	Debug::Log("[SkillProduction] [%s] approach placement %d,%d (range %d)\n",
+		data->ID.c_str(), cell.X, cell.Y, data->Range);
+	return false;
+}
+bool SkillStatus::IsProductionConstruction(const BuildingClass* building)
+{
+	return building && ProductionBuildings.find(const_cast<BuildingClass*>(building)) != ProductionBuildings.end();
+}
+
 bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 {
 	auto it = this->Productions.find(skillId);
@@ -603,32 +634,39 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		return false;
 	}
 
-	TechnoClass* created = CreateAndPutTechno(
-		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell);
-	if (!created)
+	BuildingClass* building = static_cast<BuildingClass*>(type->CreateObject(this->pTechno->Owner));
+	if (!building)
 	{
-		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[SkillProduction] [%s] TryPutTechno failed at %d,%d\n",
-			data->ID.c_str(), pCell->MapCoords.X, pCell->MapCoords.Y);
 		return false;
 	}
 
-	if (BuildingClass* building = abstract_cast<BuildingClass*>(created))
+	building->OnBridge = pCell->ContainsBridge();
+	building->IsReadyToCommence = false;
+	++Unsorted::IKnowWhatImDoing;
+	const bool placed = building->Unlimbo(pCell->GetCoordsWithBridge(), DirType::East);
+	--Unsorted::IKnowWhatImDoing;
+	if (!placed)
 	{
-		// Keep the normal buildup animation; TryPutTechno marks the building
-		// ready instantly, which is correct for GiftBox but not for production.
-		building->IsReadyToCommence = false;
-		building->QueueMission(data->ProductionForceMission, false);
-		if (!data->ProductionAttachEffects.empty())
-		{
-			if (AttachEffect* ae = GetAEManager<TechnoExt>(building))
-			{
-				ae->Attach(data->ProductionAttachEffects, {}, false,
-					this->pTechno, this->pTechno->Owner);
-			}
-		}
+		building->UnInit();
+		this->PlayEVA("EVA_CannotDeployHere");
+		return false;
 	}
 
+	building->QueueMission(Mission::Construction, false);
+	building->IsReadyToCommence = false;
+	building->BeginMode(BStateType::Construction);
+	building->DiscoveredBy(this->pTechno->Owner);
+	it->second.PlacedBuilding = building;
+	ProductionBuildings.insert(building);
+
+	if (!data->ProductionAttachEffects.empty())
+	{
+		if (AttachEffect* ae = GetAEManager<TechnoExt>(building))
+		{
+			ae->Attach(data->ProductionAttachEffects, {}, false,
+				this->pTechno, this->pTechno->Owner);
+		}
+	}
 	it->second.State = SkillProductionState::Idle;
 	it->second.Progress = 0;
 	it->second.Paid = 0;
@@ -652,6 +690,25 @@ void SkillStatus::UpdateProductions()
 			continue;
 		}
 
+		if (prod.PendingPlace)
+		{
+			if (this->IsInRange(prod.PendingPlaceCell, data->Range, data->MinRange))
+			{
+				prod.PendingPlace = false;
+				this->PlaceProductionAt(skillId, prod.PendingPlaceCell);
+			}
+			continue;
+		}
+
+		if (prod.PlacedBuilding)
+		{
+			if (!prod.PlacedBuilding->IsAlive || prod.PlacedBuilding->InLimbo
+				|| prod.PlacedBuilding->IsReadyToCommence)
+			{
+				ProductionBuildings.erase(prod.PlacedBuilding);
+				prod.PlacedBuilding = nullptr;
+			}
+		}
 		if (prod.State == SkillProductionState::OnHoldNoFunds
 			&& prod.Payment == SkillProductionPayment::PerStep
 			&& prod.TotalSteps > 0)
