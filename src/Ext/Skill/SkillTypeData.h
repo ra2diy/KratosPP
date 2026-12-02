@@ -42,8 +42,23 @@ struct SkillActionAnimData
 	std::string Sequence{};
 	int StartFrame = 0;
 	int FramesPerFacing = 0;
+	int CountFrames = 0;
+	int FacingMultiplier = 0;
 	int FrameRate = 1;
 	bool Loop = false;
+	int LoopInterval = 0;
+};
+
+struct SkillChannelWeaponData
+{
+	WeaponTypeClass* Weapon = nullptr;
+	int Interval = 0;
+};
+
+struct SkillChannelAttachData
+{
+	std::string Effect{};
+	int Interval = 0;
 };
 
 struct SkillTypeData
@@ -81,6 +96,10 @@ struct SkillTypeData
 	int Windup = 0;
 	int Channel = 0;
 	int ChannelTick = 0;
+	std::vector<SkillChannelWeaponData> WindupWeapons{};
+	std::vector<SkillChannelAttachData> WindupAttachEffects{};
+	std::vector<SkillChannelWeaponData> ChannelWeapons{};
+	std::vector<SkillChannelAttachData> ChannelAttachEffects{};
 	SkillActionAnimData WindupAnim{};
 	SkillActionAnimData ChannelAnim{};
 	SkillActionAnimData CastAnim{};
