@@ -65,6 +65,9 @@ struct SkillTypeData
 	int CostAmmo = 0;
 	std::string CostCounter{};
 	int CostCounterAmount = 1;
+	std::vector<std::string> CostCounterMarks{};
+	std::vector<int> CostCounterAmounts{};
+	bool CostCounterOr = false;
 
 	int Windup = 0;
 	int Channel = 0;

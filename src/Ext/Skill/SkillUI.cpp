@@ -333,7 +333,8 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
-	if (noCharges)
+	const bool castBlocked = cast && this->CastDisabled;
+	if (noCharges || castBlocked)
 	{
 		SHPStruct* darken = FileSystem::DARKEN_SHP;
 		if (!darken)
@@ -400,7 +401,7 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
-	surface->DrawRect(&rect, noCharges
+	surface->DrawRect(&rect, (noCharges || castBlocked)
 		? Drawing::RGB_To_Int(90, 90, 90)
 		: (this->IsHovering
 			? Drawing::RGB_To_Int(240, 220, 120)
@@ -710,9 +711,16 @@ void SkillUIManager::Update()
 				}
 			}
 
-			TechnoClass* caster = this->Subject ? this->Subject : (this->TargetingUnits.empty() ? nullptr : this->TargetingUnits.front());
+			TechnoClass* caster = this->Subject;
 			TechnoExt::ExtData* casterExt = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
 			SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
+			if ((!casterStatus || !casterStatus->CanCast(this->TargetingSkill))
+				&& !this->TargetingUnits.empty())
+			{
+				caster = this->TargetingUnits.front();
+				casterExt = TechnoExt::ExtMap.Find(caster);
+				casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
+			}
 
 			bool invalidTarget = false;
 			if (this->TargetingKind == 2)
@@ -1168,6 +1176,34 @@ void SkillUIManager::Update()
 		this->Bar->Disabled = false;
 	}
 
+	auto anySelectedCanCast = [&](CommandButtonData* data) -> bool
+	{
+		if (!data || data->SkillId == 0)
+		{
+			return false;
+		}
+
+		const std::vector<TechnoClass*>& units =
+			this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+		for (TechnoClass* unit : units)
+		{
+			if (!unit)
+			{
+				continue;
+			}
+			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (status
+				&& status->HasSkill(data->SkillId)
+				&& status->CheckRequirements(data->RequireAE, data->RequireMark, data->RequireMode)
+				&& status->CanCast(data->SkillId))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
 	for (int i = 0; i < static_cast<int>(this->Buttons.size()); ++i)
 	{
 		SkillButton* button = this->Buttons[i];
@@ -1201,9 +1237,9 @@ void SkillUIManager::Update()
 			button->SetPosition(x + column * (buttonWidth + spacing),
 				y + row * (buttonHeight + spacing));
 			button->SetDimension(buttonWidth, buttonHeight);
-			button->CastDisabled = !requirementsOk
-				|| (data->Action == CommandAction::CastSkill
-					&& (!buttonStatus || buttonStatus->IsDisabled(data->SkillId)));
+			button->CastDisabled = data->Action == CommandAction::CastSkill
+				? !anySelectedCanCast(data)
+				: !requirementsOk;
 			// Keep the gadget input-enabled so right-click auto-cast toggle still works
 			// while the skill is on cooldown / charging.
 			button->Disabled = false;
@@ -1413,14 +1449,19 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind)
 		}
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (unitStatus && unitStatus->HasSkill(skillId))
+		if (unitStatus && unitStatus->HasSkill(skillId) && unitStatus->CanCast(skillId))
 		{
 			this->TargetingUnits.push_back(unit);
 		}
 	}
 	if (this->TargetingUnits.empty() && this->Subject)
 	{
-		this->TargetingUnits.push_back(this->Subject);
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status && status->HasSkill(skillId) && status->CanCast(skillId))
+		{
+			this->TargetingUnits.push_back(this->Subject);
+		}
 	}
 	if (this->TargetingUnits.empty())
 	{
@@ -1880,7 +1921,9 @@ void SkillUIManager::ProcessTargetingInput()
 			ObjectClass* object = pCell ? pCell->GetContent() : nullptr;
 			if (object)
 			{
-				TechnoClass* caster = this->Subject ? this->Subject : this->TargetingUnits.front();
+				TechnoClass* caster = this->TargetingUnits.empty()
+					? this->Subject
+					: this->TargetingUnits.front();
 				TechnoExt::ExtData* casterExt = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
 				SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
 				if (!casterStatus || !casterStatus->IsValidTarget(this->TargetingSkill, object))
@@ -1912,6 +1955,14 @@ void SkillUIManager::ProcessTargetingInput()
 
 		for (TechnoClass* unit : this->TargetingUnits)
 		{
+			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (!status || !status->HasSkill(this->TargetingSkill)
+				|| !status->CanCast(this->TargetingSkill))
+			{
+				continue;
+			}
+
 			SkillCastEvent::Raise(unit, this->TargetingSkill,
 				static_cast<SkillCastEvent::TargetKind>(kind), cell,
 				kind == 2 ? static_cast<AbstractClass*>(pCell->GetContent()) : nullptr);

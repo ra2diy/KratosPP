@@ -1,4 +1,4 @@
-﻿#include "CounterEffect.h"
+#include "CounterEffect.h"
 
 #include <Ext/Helper/Finder.h>
 #include <Ext/Helper/FLH.h>
@@ -83,6 +83,7 @@ void CounterEffect::RemoveSelfFromManager()
 void CounterEffect::OnStart()
 {
 	ResetNum();
+	RecoverTimer = Data->RecoverRate > 0 ? Data->RecoverRate : 0;
 	// 向AE管理器注册自己
 	AddSelfToManager();
 }
@@ -95,6 +96,10 @@ void CounterEffect::OnPause()
 
 void CounterEffect::OnRecover()
 {
+	if (RecoverTimer <= 0 && Data->RecoverRate > 0)
+	{
+		RecoverTimer = Data->RecoverRate;
+	}
 	// 向AE管理器注册自己
 	AddSelfToManager();
 }
@@ -103,14 +108,33 @@ void CounterEffect::OnUpdate()
 {
 	if (!AE->OwnerIsDead())
 	{
+		Recover();
 		Watch();
 	}
+}
+
+void CounterEffect::Recover()
+{
+	if (Data->RecoverAmount == 0 || Data->RecoverRate <= 0)
+	{
+		return;
+	}
+
+	if (RecoverTimer > 0)
+	{
+		--RecoverTimer;
+		return;
+	}
+
+	ModifyCount(CounterAction::ADD, Data->RecoverAmount);
+	RecoverTimer = Data->RecoverRate;
 }
 
 void CounterEffect::OnWarpUpdate()
 {
 	if (!AE->OwnerIsDead())
 	{
+		Recover();
 		Watch();
 	}
 }
