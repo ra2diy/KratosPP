@@ -943,6 +943,14 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		this->Pending.Target = target;
 		this->Pending.AutoCast = autoCast;
 
+		// MinRange takes priority over any approach mode: back off first.
+		if (this->IsTooClose(cell, data->MinRange))
+		{
+			this->Pending.Retreating = true;
+			this->MoveAwayFromTarget(cell, data->MinRange + 1);
+			return;
+		}
+
 		if (data->ApproachTarget)
 		{
 			// ApproachTarget=Yes means the direct target-cell move.
