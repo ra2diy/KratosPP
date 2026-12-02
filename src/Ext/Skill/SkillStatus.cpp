@@ -442,10 +442,29 @@ bool SkillStatus::CanPay(const SkillTypeData* data)
 		return false;
 	}
 
-	if (data->CostAmmo > 0 && this->pTechno->Ammo >= 0
-		&& this->pTechno->Ammo < data->CostAmmo)
+	if (data->CostAmmo > 0)
 	{
-		return false;
+		TechnoTypeClass* type = this->pTechno->GetTechnoType();
+		if (!type || type->Ammo <= 0)
+		{
+			return false;
+		}
+
+		// Runtime Ammo is initialized lazily by the engine on first fire.
+		// Skill cost must not depend on that having happened.
+				if (this->pTechno->Ammo < 0)
+		{
+			int initial = type->InitialAmmo;
+			if (initial < 0)
+			{
+				initial = type->Ammo;
+			}
+			this->pTechno->Ammo = initial;
+		}
+		if (this->pTechno->Ammo < data->CostAmmo)
+		{
+			return false;
+		}
 	}
 
 	if (!data->CostCounter.empty())
@@ -507,9 +526,13 @@ bool SkillStatus::Pay(const SkillTypeData* data)
 		this->pTechno->Health -= data->CostHealth;
 	}
 
-	if (data->CostAmmo > 0 && this->pTechno->Ammo >= 0)
+	if (data->CostAmmo > 0)
 	{
-		this->pTechno->Ammo -= data->CostAmmo;
+		for (int i = 0; i < data->CostAmmo; ++i)
+		{
+			this->pTechno->DecreaseAmmo();
+		}
+		this->pTechno->StartReloading();
 	}
 
 	if (!data->CostCounter.empty())
