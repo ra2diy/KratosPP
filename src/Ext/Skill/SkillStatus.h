@@ -76,6 +76,9 @@ public:
 	int ActionFrameRate = 1;
 	bool ActionActive = false;
 	bool ActionSHP = false;
+	bool ActionLoop = false;
+	int ActionLoopTimer = 0;
+	Sequence ActionSequence = Sequence::Guard;
 	Sequence PreviousSequence = Sequence::Guard;
 	bool HasPreviousSequence = false;
 

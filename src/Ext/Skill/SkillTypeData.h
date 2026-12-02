@@ -42,7 +42,8 @@ struct SkillActionAnimData
 	std::string Sequence{};
 	int StartFrame = 0;
 	int FramesPerFacing = 0;
-	int FrameRate = 0;
+	int FrameRate = 1;
+	bool Loop = false;
 };
 
 struct SkillTypeData

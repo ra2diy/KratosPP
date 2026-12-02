@@ -722,6 +722,11 @@ void SkillUIManager::Update()
 				casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
 			}
 
+			if (TechnoClass* hoverTechno = abstract_cast<TechnoClass*>(hoverObject))
+			{
+				hoverTechno->IsMouseHovering = true;
+			}
+
 			bool invalidTarget = false;
 			if (this->TargetingKind == 2)
 			{
@@ -1873,7 +1878,7 @@ void SkillUIManager::ProcessTargetingInput()
 	const bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
 	if (rightDown && !rightWasDown)
 	{
-		this->CancelTargetingAndPending();
+		this->CancelTargeting();
 		rightWasDown = rightDown;
 		return;
 	}
