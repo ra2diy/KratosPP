@@ -65,6 +65,7 @@ public:
 		bool AutoCast = false;
 		bool Retreating = false;
 		bool EngineApproach = false;
+		bool RangeApproach = false;
 	};
 
 	std::map<uint64_t, SkillRuntime> Runtimes{};

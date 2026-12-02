@@ -96,6 +96,7 @@ namespace
 		}
 		data.MinRange = ReadInt(reader, "MinRange", 0);
 		data.ApproachTarget = reader->Get("Skill.ApproachTarget", false);
+		data.OpportunityFire = reader->Get("Skill.OpportunityFire", false);
 
 		data.InitialCooldown = ReadInt(reader, "InitialCooldown", 0);
 		data.Cooldown = ReadInt(reader, "Cooldown", 0);
