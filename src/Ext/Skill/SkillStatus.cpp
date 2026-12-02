@@ -437,6 +437,17 @@ bool SkillStatus::CanPay(const SkillTypeData* data)
 		}
 	}
 
+	if (data->CostHealth > 0 && this->pTechno->Health <= data->CostHealth)
+	{
+		return false;
+	}
+
+	if (data->CostAmmo > 0 && this->pTechno->Ammo >= 0
+		&& this->pTechno->Ammo < data->CostAmmo)
+	{
+		return false;
+	}
+
 	if (!data->CostCounter.empty())
 	{
 		AttachEffect* ae = this->GetAE();
@@ -471,6 +482,16 @@ bool SkillStatus::Pay(const SkillTypeData* data)
 		return false;
 	}
 
+	if (!this->CanPay(data))
+	{
+		return false;
+	}
+
+	if (data->MaxCharges > 0 && runtime->ChargeCount <= 0)
+	{
+		return false;
+	}
+
 	if (data->CostMoney > 0)
 	{
 		HouseClass* owner = this->pTechno->Owner;
@@ -479,6 +500,16 @@ bool SkillStatus::Pay(const SkillTypeData* data)
 			return false;
 		}
 		owner->TransactMoney(-data->CostMoney);
+	}
+
+	if (data->CostHealth > 0)
+	{
+		this->pTechno->Health -= data->CostHealth;
+	}
+
+	if (data->CostAmmo > 0 && this->pTechno->Ammo >= 0)
+	{
+		this->pTechno->Ammo -= data->CostAmmo;
 	}
 
 	if (!data->CostCounter.empty())

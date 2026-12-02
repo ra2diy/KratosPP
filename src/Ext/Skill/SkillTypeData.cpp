@@ -105,6 +105,8 @@ namespace
 		data.ChargeTime = ReadInt(reader, "ChargeTime", 0);
 
 		data.CostMoney = ReadInt(reader, "CostMoney", 0);
+		data.CostHealth = ReadInt(reader, "CostHealth", 0);
+		data.CostAmmo = ReadInt(reader, "CostAmmo", 0);
 		data.CostCounter = ReadString(reader, "CostCounter", "");
 		data.CostCounterAmount = ReadInt(reader, "CostCounterAmount", 1);
 
