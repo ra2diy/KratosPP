@@ -94,6 +94,7 @@ namespace
 		{
 			data.Range = range.empty() ? 0 : std::atoi(range.c_str());
 		}
+		data.MinRange = ReadInt(reader, "MinRange", 0);
 
 		data.InitialCooldown = ReadInt(reader, "InitialCooldown", 0);
 		data.Cooldown = ReadInt(reader, "Cooldown", 0);
