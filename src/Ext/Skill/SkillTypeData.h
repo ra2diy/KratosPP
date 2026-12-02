@@ -12,8 +12,7 @@
 enum class SkillTargetType : int
 {
 	Self = 0,
-	Ground = 1,
-	Object = 2
+	Target = 1
 };
 
 enum class SkillRequireMode : int
@@ -46,9 +45,13 @@ struct SkillTypeData
 	std::string Description{};
 
 	SkillTargetType TargetType = SkillTargetType::Self;
+	bool AllowGround = false;
+	bool AllowAir = true;
+	bool AllowGroundTarget = true;
 	int Range = 0;
 	int MinRange = 0;
 	bool GlobalRange = false;
+	bool ApproachTarget = false;
 
 	int InitialCooldown = 0;
 	int Cooldown = 0;

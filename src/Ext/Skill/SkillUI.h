@@ -30,6 +30,7 @@ public:
 	CommandButtonData* Button = nullptr;
 	TechnoClass* Subject = nullptr;
 	bool IsHovering = false;
+	bool CastDisabled = false;
 };
 
 class SkillBar : public GadgetClass

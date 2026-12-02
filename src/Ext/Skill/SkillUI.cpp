@@ -521,7 +521,10 @@ bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 {
 	if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::LeftPress))
 	{
-		SkillUIManager::Instance.OnButtonClick(this->Slot);
+		if (!this->CastDisabled)
+		{
+			SkillUIManager::Instance.OnButtonClick(this->Slot);
+		}
 	}
 	else if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::RightPress))
 	{
@@ -692,7 +695,7 @@ void SkillUIManager::Update()
 						const CoordStruct world = tactical->ClientToCoords(point);
 						targetCell = CellClass::Coord2Cell(world);
 						haveCell = true;
-						if (this->TargetingKind == 2)
+						if (this->TargetingKind == 2 || this->TargetingKind == 3)
 						{
 							if (CellClass* pCell = MapClass::Instance->GetCellAt(targetCell))
 							{
@@ -715,6 +718,11 @@ void SkillUIManager::Update()
 			if (this->TargetingKind == 2)
 			{
 				invalidTarget = !hoverObject || !casterStatus
+					|| !casterStatus->IsValidTarget(this->TargetingSkill, hoverObject);
+			}
+			else if (this->TargetingKind == 3 && hoverObject)
+			{
+				invalidTarget = !casterStatus
 					|| !casterStatus->IsValidTarget(this->TargetingSkill, hoverObject);
 			}
 
@@ -1193,15 +1201,19 @@ void SkillUIManager::Update()
 			button->SetPosition(x + column * (buttonWidth + spacing),
 				y + row * (buttonHeight + spacing));
 			button->SetDimension(buttonWidth, buttonHeight);
-			button->Disabled = !requirementsOk
+			button->CastDisabled = !requirementsOk
 				|| (data->Action == CommandAction::CastSkill
 					&& (!buttonStatus || buttonStatus->IsDisabled(data->SkillId)));
+			// Keep the gadget input-enabled so right-click auto-cast toggle still works
+			// while the skill is on cooldown / charging.
+			button->Disabled = false;
 		}
 		else
 		{
 			button->Button = nullptr;
 			button->Subject = nullptr;
-			button->Disabled = true;
+			button->CastDisabled = true;
+			button->Disabled = false;
 		}
 	}
 
@@ -1258,7 +1270,7 @@ void SkillUIManager::OnButtonClick(int slot)
 	if (skill && skill->TargetType != SkillTargetType::Self)
 	{
 		this->BeginTargeting(button->Button->SkillId,
-			skill->TargetType == SkillTargetType::Object ? 2 : 1);
+			skill->AllowGround ? 3 : 2);
 		return;
 	}
 
@@ -1863,26 +1875,34 @@ void SkillUIManager::ProcessTargetingInput()
 		uint8_t kind = this->TargetingKind;
 		CellClass* pCell = MapClass::Instance->GetCellAt(cell);
 		TargetClass target{};
-		if (kind == 2)
+		if (kind == 2 || kind == 3)
 		{
 			ObjectClass* object = pCell ? pCell->GetContent() : nullptr;
-			if (!object)
+			if (object)
+			{
+				TechnoClass* caster = this->Subject ? this->Subject : this->TargetingUnits.front();
+				TechnoExt::ExtData* casterExt = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
+				SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
+				if (!casterStatus || !casterStatus->IsValidTarget(this->TargetingSkill, object))
+				{
+					Debug::Log("[SkillUI] invalid target for skill\n");
+					leftWasDown = leftDown;
+					return;
+				}
+
+				kind = 2;
+				target = TargetClass(object);
+			}
+			else if (kind == 3)
+			{
+				kind = 1;
+				target = TargetClass(cell);
+			}
+			else
 			{
 				leftWasDown = leftDown;
 				return;
 			}
-
-			TechnoClass* caster = this->Subject ? this->Subject : this->TargetingUnits.front();
-			TechnoExt::ExtData* casterExt = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
-			SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
-			if (!casterStatus || !casterStatus->IsValidTarget(this->TargetingSkill, object))
-			{
-				Debug::Log("[SkillUI] invalid target for skill\n");
-				leftWasDown = leftDown;
-				return;
-			}
-
-			target = TargetClass(object);
 		}
 		else
 		{
