@@ -71,13 +71,13 @@ namespace
 		data.Description = ReadString(reader, "Description", "");
 
 		const std::string target = uppercase(ReadString(reader, "TargetType", "Self"));
-		if (target == "GROUND")
+		if (target == "TARGET" || target == "GROUND" || target == "OBJECT")
 		{
-			data.TargetType = SkillTargetType::Ground;
-		}
-		else if (target == "OBJECT")
-		{
-			data.TargetType = SkillTargetType::Object;
+			data.TargetType = SkillTargetType::Target;
+			const bool legacyGround = target == "GROUND";
+			data.AllowGround = reader->Get("Skill.Target.AllowGround", legacyGround);
+			data.AllowAir = reader->Get("Skill.Target.AllowAir", true);
+			data.AllowGroundTarget = reader->Get("Skill.Target.AllowGroundTarget", true);
 		}
 		else
 		{
@@ -95,6 +95,7 @@ namespace
 			data.Range = range.empty() ? 0 : std::atoi(range.c_str());
 		}
 		data.MinRange = ReadInt(reader, "MinRange", 0);
+		data.ApproachTarget = reader->Get("Skill.ApproachTarget", false);
 
 		data.InitialCooldown = ReadInt(reader, "InitialCooldown", 0);
 		data.Cooldown = ReadInt(reader, "Cooldown", 0);

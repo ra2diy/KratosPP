@@ -184,6 +184,11 @@ void SkillStatus::ProcessAutoCast()
 			return;
 		}
 
+		if (!data->AllowAir && !data->AllowGroundTarget)
+		{
+			continue;
+		}
+
 		if (data->GlobalRange)
 		{
 			continue;
@@ -212,6 +217,12 @@ void SkillStatus::ProcessAutoCast()
 			{
 				TechnoClass* target = abstract_cast<TechnoClass*>(object);
 				if (!target || target == this->pTechno || !target->IsAlive || target->InLimbo)
+				{
+					continue;
+				}
+
+				const bool airborne = target->IsInAir();
+				if ((airborne && !data->AllowAir) || (!airborne && !data->AllowGroundTarget))
 				{
 					continue;
 				}
@@ -279,9 +290,7 @@ void SkillStatus::ProcessAutoCast()
 		if (bestTarget)
 		{
 			const CellStruct targetCell = CellClass::Coord2Cell(bestTarget->GetCoords());
-			const uint8_t kind = data->TargetType == SkillTargetType::Ground ? 1 : 2;
-			TargetClass target = kind == 2 ? TargetClass(bestTarget) : TargetClass(targetCell);
-			this->RequestCast(skillId, kind, targetCell, target, true);
+			this->RequestCast(skillId, 2, targetCell, TargetClass(bestTarget), true);
 			return;
 		}
 	}
@@ -578,13 +587,13 @@ void SkillStatus::ApplyEffects(const SkillTypeData* data, TargetClass target, Ce
 	}
 
 	AbstractClass* pTarget = nullptr;
-	if (data->TargetType == SkillTargetType::Ground)
-	{
-		pTarget = MapClass::Instance->GetCellAt(cell);
-	}
-	else if (data->TargetType == SkillTargetType::Object)
+	if (data->TargetType == SkillTargetType::Target)
 	{
 		pTarget = target.As_Object();
+		if (!pTarget && data->AllowGround)
+		{
+			pTarget = MapClass::Instance->GetCellAt(cell);
+		}
 	}
 	else
 	{
@@ -660,13 +669,17 @@ void SkillStatus::ApplyEffects(const SkillTypeData* data, TargetClass target, Ce
 		{
 			aeTarget = this->pTechno;
 		}
-		else if (data->TargetType == SkillTargetType::Object)
+		else if (data->TargetType == SkillTargetType::Target)
 		{
 			aeTarget = abstract_cast<TechnoClass*>(pTarget);
+			if (!aeTarget)
+			{
+				Debug::Log("[Skill] [%s] AttachEffects is ignored for ground target\n", data->ID.c_str());
+			}
 		}
 		else
 		{
-			Debug::Log("[Skill] [%s] AttachEffects is ignored for Ground target\n", data->ID.c_str());
+			Debug::Log("[Skill] [%s] AttachEffects has no valid target\n", data->ID.c_str());
 		}
 
 		if (aeTarget)
@@ -688,8 +701,8 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	const bool kindOk =
 		(data->TargetType == SkillTargetType::Self && targetKind == 0)
-		|| (data->TargetType == SkillTargetType::Ground && targetKind == 1)
-		|| (data->TargetType == SkillTargetType::Object && targetKind == 2);
+		|| (data->TargetType == SkillTargetType::Target
+			&& (targetKind == 2 || (data->AllowGround && targetKind == 1)));
 	if (!kindOk)
 	{
 		Debug::Log("[Skill] [%s] cast ignored: target kind %d does not match TargetType\n",
@@ -697,7 +710,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
-	if (data->TargetType == SkillTargetType::Object && !this->IsValidTarget(skillId, target.As_Object()))
+	if (data->TargetType == SkillTargetType::Target && targetKind == 2 && !this->IsValidTarget(skillId, target.As_Object()))
 	{
 		Debug::Log("[Skill] [%s] cast ignored: target is not valid\n", data->ID.c_str());
 		return;
@@ -754,14 +767,14 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	const bool kindOk =
 		(data->TargetType == SkillTargetType::Self && targetKind == 0)
-		|| (data->TargetType == SkillTargetType::Ground && targetKind == 1)
-		|| (data->TargetType == SkillTargetType::Object && targetKind == 2);
+		|| (data->TargetType == SkillTargetType::Target
+			&& (targetKind == 2 || (data->AllowGround && targetKind == 1)));
 	if (!kindOk)
 	{
 		return;
 	}
 
-	if (data->TargetType == SkillTargetType::Object && !this->IsValidTarget(skillId, target.As_Object()))
+	if (data->TargetType == SkillTargetType::Target && targetKind == 2 && !this->IsValidTarget(skillId, target.As_Object()))
 	{
 		Debug::Log("[Skill] [%s] cast request ignored: target is not valid\n", data->ID.c_str());
 		return;
@@ -783,13 +796,16 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		this->Pending.Target = target;
 		this->Pending.AutoCast = autoCast;
 
-		if (this->IsTooClose(cell, data->MinRange))
+		AbstractClass* approachTarget = target.As_Object();
+		if (!approachTarget)
 		{
-			this->MoveAwayFromTarget(cell, data->MinRange);
-			return;
+			approachTarget = MapClass::Instance->GetCellAt(cell);
 		}
-
-		this->MoveToRange(cell, data->Range);
+		if (!this->StartEngineApproach(approachTarget))
+		{
+			this->CancelPendingCast();
+			Debug::Log("[Skill] [%s] no engine ApproachTarget entry\n", data->ID.c_str());
+		}
 		return;
 	}
 
@@ -816,12 +832,18 @@ bool SkillStatus::IsValidTarget(uint64_t skillId, AbstractClass* target)
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	TechnoClass* techno = abstract_cast<TechnoClass*>(target);
-	if (!data || data->TargetType != SkillTargetType::Object || !techno)
+	if (!data || data->TargetType != SkillTargetType::Target || !techno)
 	{
 		return false;
 	}
 
 	if (!techno->IsAlive || techno->InLimbo)
+	{
+		return false;
+	}
+
+	const bool airborne = techno->IsInAir();
+	if ((airborne && !data->AllowAir) || (!airborne && !data->AllowGroundTarget))
 	{
 		return false;
 	}
@@ -1011,9 +1033,51 @@ void SkillStatus::UpdateAim(const SkillTypeData* data, uint8_t targetKind, const
 		this->pTechno->PrimaryFacing.SetDesired(desired);
 	}
 }
-void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int minRange)
+bool SkillStatus::StartEngineApproach(AbstractClass* target)
 {
-	if (!this->pTechno || minRange <= 0)
+	if (!this->pTechno || !target)
+	{
+		return false;
+	}
+
+	FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
+	if (!foot)
+	{
+		return false;
+	}
+
+	// ApproachTarget is a virtual at FootClass vtable +0x53C.
+	// UnitClass, InfantryClass and AircraftClass all provide an override.
+	uintptr_t* vtable = *reinterpret_cast<uintptr_t**>(this->pTechno);
+	if (!vtable)
+	{
+		return false;
+	}
+
+	using ApproachTargetFn = void(__thiscall*)(TechnoClass*, bool);
+	ApproachTargetFn approachTarget = reinterpret_cast<ApproachTargetFn>(vtable[0x53C / 4]);
+	if (!approachTarget)
+	{
+		return false;
+	}
+
+	AbstractClass* oldTarget = this->pTechno->Target;
+	this->pTechno->Target = target;
+	this->Pending.EngineApproach = true;
+	this->Pending.IssuingCommand = true;
+	// Normal attack call sites pass 0 to ApproachTarget.
+	approachTarget(this->pTechno, false);
+	this->Pending.IssuingCommand = false;
+	// ApproachTarget needs unit->Target to choose the firing point, but the
+	// skill must not turn this into the unit's own weapon target.
+	this->pTechno->Target = oldTarget;
+	Debug::Log("[SkillApproach] engine ApproachTarget called for [%s]\n",
+		this->pTechno->GetTechnoType()->ID);
+	return true;
+}
+void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int desiredRange)
+{
+	if (!this->pTechno || desiredRange <= 0)
 	{
 		return;
 	}
@@ -1025,31 +1089,8 @@ void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int minRange)
 		return;
 	}
 
-	// Let the original UnitClass::ApproachTarget choose the legal firing spot.
-	if (UnitClass* unit = abstract_cast<UnitClass*>(this->pTechno))
-	{
-		AbstractClass* target = this->Pending.Target.As_Object();
-		if (target)
-		{
-			AbstractClass* oldTarget = this->pTechno->Target;
-			this->pTechno->Target = target;
-			using ApproachTargetFn = AbstractClass* (__thiscall*)(UnitClass*, AbstractClass*);
-			static ApproachTargetFn approachTarget = reinterpret_cast<ApproachTargetFn>(0x7414E0);
-			this->Pending.IssuingCommand = true;
-			approachTarget(unit, target);
-			this->Pending.IssuingCommand = false;
-			if (unit->Destination)
-			{
-				this->Pending.Retreating = true;
-				Debug::Log("[SkillMove] original ApproachTarget selected a retreat destination\n");
-				return;
-			}
-			this->pTechno->Target = oldTarget;
-		}
-	}
-
 	const CellStruct myCell = CellClass::Coord2Cell(this->pTechno->GetCoords());
-	const int radius = minRange + 1;
+	const int radius = desiredRange;
 	CellStruct bestCell{};
 	bool found = false;
 	double bestDistance = 0.0;
@@ -1128,6 +1169,54 @@ void SkillStatus::ProcessPendingCast()
 		this->Pending.Cell = CellClass::Coord2Cell(target->GetCoords());
 	}
 
+	if (this->Pending.EngineApproach)
+	{
+		if (this->IsTooClose(this->Pending.Cell, data->MinRange))
+		{
+			AbstractClass* target = this->Pending.Target.As_Object();
+			if (!target)
+			{
+				target = MapClass::Instance->GetCellAt(this->Pending.Cell);
+			}
+			this->StartEngineApproach(target);
+			return;
+		}
+
+		FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
+		if (!this->IsInRange(this->Pending.Cell, data->Range, data->MinRange))
+		{
+			return;
+		}
+
+		if (data->ApproachTarget)
+		{
+			// Battle-Fortress style: fire while still approaching.
+			const PendingCastData pending = this->Pending;
+			this->CancelPendingCast();
+			this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+			return;
+		}
+
+		if (foot && foot->Destination)
+		{
+			return;
+		}
+
+		if (foot)
+		{
+			foot->StopMoving();
+		}
+
+		const PendingCastData pending = this->Pending;
+		this->CancelPendingCast();
+		if (!pending.AutoCast)
+		{
+			this->pTechno->Guard();
+		}
+		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+		return;
+	}
+
 	if (this->Pending.Retreating && !this->IsTooClose(this->Pending.Cell, data->MinRange))
 	{
 		FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
@@ -1146,7 +1235,7 @@ void SkillStatus::ProcessPendingCast()
 			FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
 			if (!this->Pending.Retreating || !foot || (foot->CurrentMission != Mission::Move && !foot->Destination))
 			{
-				this->MoveAwayFromTarget(this->Pending.Cell, data->MinRange);
+				this->MoveAwayFromTarget(this->Pending.Cell, data->MinRange + 1);
 			}
 			return;
 		}
@@ -1175,7 +1264,7 @@ void SkillStatus::ProcessPendingCast()
 		FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
 		if (!this->Pending.Retreating || !foot || (foot->CurrentMission != Mission::Move && !foot->Destination))
 		{
-			this->MoveAwayFromTarget(this->Pending.Cell, data->MinRange);
+			this->MoveAwayFromTarget(this->Pending.Cell, data->MinRange + 1);
 		}
 		return;
 	}

@@ -64,6 +64,7 @@ public:
 		bool Aiming = false;
 		bool AutoCast = false;
 		bool Retreating = false;
+		bool EngineApproach = false;
 	};
 
 	std::map<uint64_t, SkillRuntime> Runtimes{};
@@ -106,7 +107,7 @@ private:
 	void ProcessAutoCast();
 	void MoveToRange(const CellStruct& targetCell, int range);
 	void MoveAwayFromTarget(const CellStruct& targetCell, int minRange);
-
+	bool StartEngineApproach(AbstractClass* target);
 	bool IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
 	void UpdateAim(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
 	AttachEffect* GetAE();
