@@ -47,6 +47,7 @@ struct SkillTypeData
 
 	SkillTargetType TargetType = SkillTargetType::Self;
 	int Range = 0;
+	int MinRange = 0;
 	bool GlobalRange = false;
 
 	int InitialCooldown = 0;

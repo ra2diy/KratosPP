@@ -39,10 +39,10 @@ public:
 	bool IsDisabled(uint64_t skillId);
 
 	/// <summary>同步事件收端/发端共用的执行入口。</summary>
-	void ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target);
+	void ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast = false);
 
 	/// <summary>目标确认入口：射程内直接施法，射程外先走到射程边缘。</summary>
-	void RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target);
+	void RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast = false);
 
 	bool HasPendingCast() const;
 	bool IsAutoCastEnabled(uint64_t skillId);
@@ -62,6 +62,8 @@ public:
 		TargetClass Target{};
 		CellStruct MoveCell{};
 		bool Aiming = false;
+		bool AutoCast = false;
+		bool Retreating = false;
 	};
 
 	std::map<uint64_t, SkillRuntime> Runtimes{};
@@ -91,7 +93,8 @@ public:
 #pragma endregion
 
 public:
-	bool IsInRange(const CellStruct& targetCell, int range);
+	bool IsInRange(const CellStruct& targetCell, int range, int minRange = 0);
+	bool IsTooClose(const CellStruct& targetCell, int minRange);
 
 private:
 	void RebuildRuntimes();
@@ -102,6 +105,8 @@ private:
 	void ProcessPendingCast();
 	void ProcessAutoCast();
 	void MoveToRange(const CellStruct& targetCell, int range);
+	void MoveAwayFromTarget(const CellStruct& targetCell, int minRange);
+
 	bool IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
 	void UpdateAim(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
 	AttachEffect* GetAE();

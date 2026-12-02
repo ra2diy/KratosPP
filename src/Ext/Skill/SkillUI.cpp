@@ -718,11 +718,12 @@ void SkillUIManager::Update()
 					|| !casterStatus->IsValidTarget(this->TargetingSkill, hoverObject);
 			}
 
-			if (invalidTarget)
+			if (invalidTarget
+				|| (haveCell && casterStatus && casterStatus->IsTooClose(targetCell, skill->MinRange)))
 			{
 				cursor = ResolveCursor(skill->CursorNoCast, MouseCursorType::NoMove);
 			}
-			else if (haveCell && casterStatus && !casterStatus->IsInRange(targetCell, skill->Range))
+			else if (haveCell && casterStatus && !casterStatus->IsInRange(targetCell, skill->Range, skill->MinRange))
 			{
 				cursor = ResolveCursor(skill->CursorOutOfRange, MouseCursorType::AttackOutOfRange);
 			}
