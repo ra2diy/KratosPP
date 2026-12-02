@@ -66,6 +66,7 @@ struct SkillTypeData
 	WeaponTypeClass* EffectWeapon = nullptr;
 	std::vector<std::string> AttachEffects{};
 	bool EffectWeaponIsOnTurret = false;
+	bool OmniFire = false;
 	CoordStruct EffectWeaponFLH = CoordStruct::Empty;
 	CoordStruct EffectWeaponTargetFLH = CoordStruct::Empty;
 	bool EffectWeaponFireToTarget = false;
@@ -73,11 +74,12 @@ struct SkillTypeData
 	SkillEffectTargetType AttachEffectTargetType = SkillEffectTargetType::Auto;
 	std::string CursorInRange = "Attack";
 	std::string CursorOutOfRange = "AttackOutOfRange";
+	std::string CursorNoCast = "NoMove";
 	int PreviewRange = 0;
 	bool RangeCircle = false;
 	bool RangeCircleCombine = false;
 	bool AutoCast = false;
-	bool AutoCastStart = true;
+	bool AutoCastDefaultEnabled = true;
 	int AutoCastRange = 0;
 	int AutoCastInterval = 15;
 	FilterData AutoCastTargetFilter{};

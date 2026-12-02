@@ -122,6 +122,7 @@ namespace
 		data.WeaponTargetType = ParseEffectTarget(ReadString(reader, "WeaponTargetType", "Auto"));
 		data.AttachEffectTargetType = ParseEffectTarget(ReadString(reader, "AttachEffectTargetType", "Auto"));
 		data.EffectWeaponIsOnTurret = reader->Get("Skill.EffectWeapon.IsOnTurret", false);
+		data.OmniFire = reader->Get("Skill.OmniFire", false);
 		data.EffectWeaponFLH = reader->Get("Skill.EffectWeapon.FireFLH", CoordStruct::Empty);
 		data.EffectWeaponTargetFLH = reader->Get("Skill.EffectWeapon.TargetFLH", CoordStruct::Empty);
 		data.EffectWeaponFireToTarget = reader->Get("Skill.EffectWeapon.FireToTarget", false);
@@ -129,10 +130,11 @@ namespace
 		data.Repeat = repeat == "YES" || repeat == "TRUE" || repeat == "1";
 		data.CursorInRange = ReadString(reader, "Cursor.InRange", "Attack");
 		data.CursorOutOfRange = ReadString(reader, "Cursor.OutOfRange", "AttackOutOfRange");
+		data.CursorNoCast = ReadString(reader, "Cursor.NoCast", "NoMove");
 		data.PreviewRange = ReadInt(reader, "PreviewRange", 0);
 		data.RangeCircle = reader->Get("Skill.RangeCircle", false);
 		data.AutoCast = reader->Get("Skill.AutoCast", false);
-		data.AutoCastStart = reader->Get("Skill.AutoCast.Start", true);
+		data.AutoCastDefaultEnabled = reader->Get("Skill.AutoCast.DefaultEnabled", true);
 		data.AutoCastRange = ReadInt(reader, "AutoCast.Range", 0);
 		data.AutoCastInterval = ReadInt(reader, "AutoCast.Interval", 15);
 		data.AutoCastTargetFilter.AffectsOwner = false;

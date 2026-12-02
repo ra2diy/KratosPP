@@ -61,6 +61,7 @@ public:
 		CellStruct Cell{};
 		TargetClass Target{};
 		CellStruct MoveCell{};
+		bool Aiming = false;
 	};
 
 	std::map<uint64_t, SkillRuntime> Runtimes{};
@@ -101,5 +102,7 @@ private:
 	void ProcessPendingCast();
 	void ProcessAutoCast();
 	void MoveToRange(const CellStruct& targetCell, int range);
+	bool IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
+	void UpdateAim(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
 	AttachEffect* GetAE();
 };
