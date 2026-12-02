@@ -12,6 +12,7 @@ struct SkillRuntime
 	int Cooldown = 0;       // remaining cooldown frames
 	int ChargeCount = 0;    // current charges
 	int RechargeTimer = 0;  // frames until next charge
+	bool AutoCastEnabled = false;
 
 	template <typename T>
 	bool Serialize(T& stream)
@@ -22,6 +23,7 @@ struct SkillRuntime
 			.Process(this->Cooldown)
 			.Process(this->ChargeCount)
 			.Process(this->RechargeTimer)
+			.Process(this->AutoCastEnabled)
 			.Success();
 	}
 

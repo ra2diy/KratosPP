@@ -33,6 +33,26 @@
 #include <Utilities/Macro.h>
 
 SkillUIManager SkillUIManager::Instance{};
+namespace
+{
+	struct RangeCircleArc
+	{
+		CoordStruct Center{};
+		double From = 0.0;
+		double To = 0.0;
+	};
+
+	struct RangeCircleCache
+	{
+		uint64_t SkillId = 0;
+		int Radius = 0;
+		int Cooldown = 0;
+		std::vector<CoordStruct> Centers{};
+		std::vector<RangeCircleArc> Arcs{};
+	};
+
+	RangeCircleCache g_RangeCircleCache{};
+}
 
 namespace
 {
@@ -409,6 +429,12 @@ bool SkillButton::Draw(bool forced)
 			TextPrintType::Point8 | TextPrintType::FullShadow);
 	}
 
+	if (cast && skill->AutoCast && runtime->AutoCastEnabled)
+	{
+		RectangleStruct dot{ this->X + 4, this->Y + this->Height - 8, 4, 4 };
+		surface->FillRect(&dot, Drawing::RGB_To_Int(80, 255, 80));
+	}
+
 	return true;
 }
 const wchar_t* SkillButton::GetTooltipText()
@@ -496,6 +522,10 @@ bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 	if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::LeftPress))
 	{
 		SkillUIManager::Instance.OnButtonClick(this->Slot);
+	}
+	else if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::RightPress))
+	{
+		SkillUIManager::Instance.OnButtonRightClick(this->Slot);
 	}
 	return this->GadgetClass::Action(flags, pKey, modifier);
 }
@@ -1204,6 +1234,73 @@ void SkillUIManager::OnButtonClick(int slot)
 	}
 }
 
+void SkillUIManager::OnButtonRightClick(int slot)
+{
+	if (!this->Visible || slot < 0 || slot >= static_cast<int>(this->Buttons.size()))
+	{
+		return;
+	}
+
+	SkillButton* button = this->Buttons[slot];
+	if (!button || !button->Button || button->Button->Action != CommandAction::CastSkill)
+	{
+		return;
+	}
+
+	const SkillTypeData* skill = SkillTypeRegistry::Get(button->Button->SkillId);
+	if (!skill || !skill->AutoCast)
+	{
+		return;
+	}
+
+	std::vector<SkillStatus*> statuses{};
+	bool allEnabled = true;
+	auto collect = [&](TechnoClass* unit)
+	{
+		if (!unit)
+		{
+			return;
+		}
+
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		if (!ext)
+		{
+			return;
+		}
+
+		if (SkillStatus* status = ext->GetScript<SkillStatus>())
+		{
+			if (status->HasSkill(button->Button->SkillId))
+			{
+				statuses.push_back(status);
+				allEnabled = allEnabled && status->IsAutoCastEnabled(button->Button->SkillId);
+			}
+		}
+	};
+
+	if (this->ActiveUnits.empty())
+	{
+		collect(this->Subject);
+	}
+	else
+	{
+		for (TechnoClass* unit : this->ActiveUnits)
+		{
+			collect(unit);
+		}
+	}
+
+	if (statuses.empty())
+	{
+		return;
+	}
+
+	const bool desired = !allEnabled;
+	for (SkillStatus* status : statuses)
+	{
+		status->SetAutoCastEnabled(button->Button->SkillId, desired);
+	}
+}
 void SkillUIManager::OpenSet(const std::string& id)
 {
 	CommandSetData* next = CommandSetRegistry::GetOrRegister(id);
@@ -1368,81 +1465,203 @@ void SkillUIManager::DrawRangeCircles()
 		const double diameter = static_cast<double>(radius) * 2.0;
 		const COLORREF color = Drawing::RGB_To_Int(255, 0, 0);
 
-		if (units.size() == 1)
+		std::vector<CoordStruct> centers{};
+		for (TechnoClass* unit : units)
 		{
-			drawCircle(units.front()->GetCoords(), radius, color);
+			if (!unit)
+			{
+				continue;
+			}
+
+			const CoordStruct center = unit->GetCoords();
+			bool duplicate = false;
+			for (const CoordStruct& existing : centers)
+			{
+				const double dx = static_cast<double>(center.X - existing.X);
+				const double dy = static_cast<double>(center.Y - existing.Y);
+				if (dx * dx + dy * dy < 1.0)
+				{
+					duplicate = true;
+					break;
+				}
+			}
+			if (!duplicate)
+			{
+				centers.push_back(center);
+			}
+		}
+
+		if (!skill->RangeCircleCombine)
+		{
+			for (const CoordStruct& center : centers)
+			{
+				drawCircle(center, radius, color);
+			}
 		}
 		else
 		{
-			for (size_t i = 0; i < units.size(); ++i)
+		RangeCircleCache& cache = g_RangeCircleCache;
+		bool keyChanged = cache.SkillId != skill->Id || cache.Radius != radius
+			|| cache.Centers.size() != centers.size();
+		bool centersChanged = keyChanged;
+		if (!centersChanged)
+		{
+			for (size_t i = 0; i < centers.size(); ++i)
 			{
-				if (!units[i])
+				const double dx = static_cast<double>(centers[i].X - cache.Centers[i].X);
+				const double dy = static_cast<double>(centers[i].Y - cache.Centers[i].Y);
+				if (dx * dx + dy * dy > 4.0)
 				{
-					continue;
-				}
-
-				const CoordStruct center = units[i]->GetCoords();
-				std::vector<std::pair<double, double>> covered{};
-				for (size_t j = 0; j < units.size(); ++j)
-				{
-					if (i == j || !units[j])
-					{
-						continue;
-					}
-
-					const double dx = static_cast<double>(units[j]->GetCoords().X - center.X);
-					const double dy = static_cast<double>(units[j]->GetCoords().Y - center.Y);
-					const double distance = std::sqrt(dx * dx + dy * dy);
-					if (distance <= 0.0 || distance >= diameter)
-					{
-						continue;
-					}
-
-					const double theta = std::atan2(dy, dx);
-					const double alpha = std::acos(distance / diameter);
-					double start = theta - alpha;
-					double end = theta + alpha;
-					while (start < 0.0) { start += twoPi; end += twoPi; }
-					while (start >= twoPi) { start -= twoPi; end -= twoPi; }
-					if (end <= twoPi)
-					{
-						covered.emplace_back(start, end);
-					}
-					else
-					{
-						covered.emplace_back(start, twoPi);
-						covered.emplace_back(0.0, end - twoPi);
-					}
-				}
-
-				std::sort(covered.begin(), covered.end());
-				std::vector<std::pair<double, double>> merged{};
-				for (const auto& interval : covered)
-				{
-					if (merged.empty() || interval.first > merged.back().second)
-					{
-						merged.push_back(interval);
-					}
-					else if (interval.second > merged.back().second)
-					{
-						merged.back().second = interval.second;
-					}
-				}
-
-				double cursor = 0.0;
-				for (const auto& interval : merged)
-				{
-					if (interval.first > cursor)
-					{
-						drawArc(center, radius, cursor, interval.first, color);
-					}
-					cursor = std::max(cursor, interval.second);
-				}
-				if (cursor < twoPi)
-				{
-					drawArc(center, radius, cursor, twoPi, color);
+					centersChanged = true;
+					break;
 				}
 			}
+		}
+
+		if (keyChanged || centersChanged || cache.Cooldown <= 0)
+		{
+			cache.SkillId = skill->Id;
+			cache.Radius = radius;
+			cache.Centers = centers;
+			cache.Cooldown = 10;
+			cache.Arcs.clear();
+
+			if (centers.size() == 1)
+			{
+				cache.Arcs.push_back(RangeCircleArc{ centers.front(), 0.0, twoPi });
+			}
+			else if (centers.size() > 1)
+			{
+				std::vector<std::vector<size_t>> neighbors(centers.size());
+				if (centers.size() <= 8)
+				{
+					for (size_t i = 0; i < centers.size(); ++i)
+					{
+						for (size_t j = 0; j < centers.size(); ++j)
+						{
+							if (i != j)
+							{
+								neighbors[i].push_back(j);
+							}
+						}
+					}
+				}
+				else
+				{
+					const int bucketSize = std::max(1, static_cast<int>(diameter));
+					std::map<std::pair<int, int>, std::vector<size_t>> grid{};
+					auto bucketOf = [bucketSize](const CoordStruct& p)
+					{
+						return std::make_pair(
+							static_cast<int>(std::floor(static_cast<double>(p.X) / bucketSize)),
+							static_cast<int>(std::floor(static_cast<double>(p.Y) / bucketSize)));
+					};
+					for (size_t i = 0; i < centers.size(); ++i)
+					{
+						grid[bucketOf(centers[i])].push_back(i);
+					}
+					for (size_t i = 0; i < centers.size(); ++i)
+					{
+						const auto [bx, by] = bucketOf(centers[i]);
+						for (int ox = -1; ox <= 1; ++ox)
+						{
+							for (int oy = -1; oy <= 1; ++oy)
+							{
+								auto it = grid.find({ bx + ox, by + oy });
+								if (it == grid.end())
+								{
+									continue;
+								}
+								for (size_t j : it->second)
+								{
+									if (i != j)
+									{
+										neighbors[i].push_back(j);
+									}
+								}
+							}
+						}
+					}
+				}
+
+				for (size_t i = 0; i < centers.size(); ++i)
+				{
+					const CoordStruct center = centers[i];
+					std::vector<std::pair<double, double>> covered{};
+					for (size_t j : neighbors[i])
+					{
+						const double dx = static_cast<double>(centers[j].X - center.X);
+						const double dy = static_cast<double>(centers[j].Y - center.Y);
+						const double distance = std::sqrt(dx * dx + dy * dy);
+						if (distance < 1.0 || distance >= diameter)
+						{
+							continue;
+						}
+
+						const double ratio = std::clamp(distance / diameter, -1.0, 1.0);
+						const double theta = std::atan2(dy, dx);
+						const double alpha = std::acos(ratio);
+						double start = theta - alpha;
+						double end = theta + alpha;
+						while (start < 0.0) { start += twoPi; end += twoPi; }
+						while (start >= twoPi) { start -= twoPi; end -= twoPi; }
+						if (end <= twoPi)
+						{
+							covered.emplace_back(start, end);
+						}
+						else
+						{
+							covered.emplace_back(start, twoPi);
+							covered.emplace_back(0.0, end - twoPi);
+						}
+					}
+
+					std::sort(covered.begin(), covered.end());
+					std::vector<std::pair<double, double>> merged{};
+					for (const auto& interval : covered)
+					{
+						if (merged.empty() || interval.first > merged.back().second)
+						{
+							merged.push_back(interval);
+						}
+						else if (interval.second > merged.back().second)
+						{
+							merged.back().second = interval.second;
+						}
+					}
+
+					if (merged.size() == 1
+						&& merged.front().first <= 1.0e-6
+						&& merged.front().second >= twoPi - 1.0e-6)
+					{
+						continue;
+					}
+
+					double cursor = 0.0;
+					for (const auto& interval : merged)
+					{
+						if (interval.first > cursor)
+						{
+							cache.Arcs.push_back(RangeCircleArc{ center, cursor, interval.first });
+						}
+						cursor = std::max(cursor, interval.second);
+					}
+					if (cursor < twoPi)
+					{
+						cache.Arcs.push_back(RangeCircleArc{ center, cursor, twoPi });
+					}
+				}
+			}
+		}
+		else if (cache.Cooldown > 0)
+		{
+			--cache.Cooldown;
+		}
+
+		for (const RangeCircleArc& arc : cache.Arcs)
+		{
+			drawArc(arc.Center, radius, arc.From, arc.To, color);
+		}
 		}
 	}
 
@@ -1460,7 +1679,30 @@ void SkillUIManager::DrawRangeCircles()
 			}
 		}
 	}
-}bool SkillUIManager::IsTargeting() const
+}void SkillUIManager::CancelTargetingAndPending()
+{
+	for (TechnoClass* unit : this->TargetingUnits)
+	{
+		if (!unit)
+		{
+			continue;
+		}
+
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		if (!ext)
+		{
+			continue;
+		}
+
+		if (SkillStatus* status = ext->GetScript<SkillStatus>())
+		{
+			status->CancelPendingCast();
+		}
+	}
+
+	this->CancelTargeting();
+}
+bool SkillUIManager::IsTargeting() const
 {
 	return this->Targeting;
 }
@@ -1490,14 +1732,14 @@ void SkillUIManager::ProcessTargetingInput()
 
 	if (GetAsyncKeyState(VK_ESCAPE) & 0x8000)
 	{
-		this->CancelTargeting();
+		this->CancelTargetingAndPending();
 		return;
 	}
 
 	const bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
 	if (rightDown && !rightWasDown)
 	{
-		this->CancelTargeting();
+		this->CancelTargetingAndPending();
 		rightWasDown = rightDown;
 		return;
 	}
@@ -1548,6 +1790,17 @@ void SkillUIManager::ProcessTargetingInput()
 				leftWasDown = leftDown;
 				return;
 			}
+
+			TechnoClass* caster = this->Subject ? this->Subject : this->TargetingUnits.front();
+			TechnoExt::ExtData* casterExt = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
+			SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
+			if (!casterStatus || !casterStatus->IsValidTarget(this->TargetingSkill, object))
+			{
+				Debug::Log("[SkillUI] invalid target for skill\n");
+				leftWasDown = leftDown;
+				return;
+			}
+
 			target = TargetClass(object);
 		}
 		else

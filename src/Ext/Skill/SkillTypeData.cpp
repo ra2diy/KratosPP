@@ -131,6 +131,17 @@ namespace
 		data.CursorOutOfRange = ReadString(reader, "Cursor.OutOfRange", "AttackOutOfRange");
 		data.PreviewRange = ReadInt(reader, "PreviewRange", 0);
 		data.RangeCircle = reader->Get("Skill.RangeCircle", false);
+		data.AutoCast = reader->Get("Skill.AutoCast", false);
+		data.AutoCastStart = reader->Get("Skill.AutoCast.Start", true);
+		data.AutoCastRange = ReadInt(reader, "AutoCast.Range", 0);
+		data.AutoCastInterval = ReadInt(reader, "AutoCast.Interval", 15);
+		data.AutoCastTargetFilter.AffectsOwner = false;
+		data.AutoCastTargetFilter.AffectsAllies = false;
+		data.AutoCastTargetFilter.AffectsEnemies = true;
+		data.AutoCastTargetFilter.AffectsCivilian = false;
+		data.AutoCastTargetFilter.Read(reader, "Skill.AutoCast.");
+		data.TargetFilter.Read(reader, "Skill.Target.");
+
 
 		data.RequireAE = reader->GetList<std::string>("Skill.RequireAE", {});
 		data.RequireMark = reader->GetList<std::string>("Skill.RequireMark", {});

@@ -45,6 +45,10 @@ public:
 	void RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target);
 
 	bool HasPendingCast() const;
+	bool IsAutoCastEnabled(uint64_t skillId);
+	bool IsValidTarget(uint64_t skillId, AbstractClass* target);
+	void ToggleAutoCast(uint64_t skillId);
+	void SetAutoCastEnabled(uint64_t skillId, bool enabled);
 	void CancelPendingCast();
 	void OnNewOrder();
 
@@ -61,6 +65,7 @@ public:
 
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	PendingCastData Pending{};
+	int AutoCastTimer = 0;
 
 #pragma region save/load
 	template <typename T>
@@ -94,6 +99,7 @@ private:
 	bool Pay(const SkillTypeData* data);
 	void ApplyEffects(const SkillTypeData* data, TargetClass target, CellStruct cell);
 	void ProcessPendingCast();
+	void ProcessAutoCast();
 	void MoveToRange(const CellStruct& targetCell, int range);
 	AttachEffect* GetAE();
 };
