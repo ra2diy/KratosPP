@@ -407,6 +407,8 @@ public:
 		}
 	};
 
+	static std::vector<std::string> GetArmorNames();
+
 	static void ReadAresArmorTypes()
 	{
 		GetAresArmorValueArray();

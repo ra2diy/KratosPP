@@ -36,6 +36,8 @@ public:
 	bool LeftPressed = false;
 };
 
+struct SkillPanel;
+
 class SkillBar : public GadgetClass
 {
 public:
@@ -50,6 +52,23 @@ public:
 	bool IsHovering = false;
 	bool GlobalPanel = false;
 	bool ExtraPanel = false;
+	SkillPanel* Panel = nullptr;
+};
+
+struct PanelSlotEntry
+{
+	CommandButtonData* Data = nullptr;
+	int Slot = 0;
+	TechnoClass* Subject = nullptr;
+};
+
+struct SkillPanel
+{
+	CommandSetData* Set = nullptr;
+	SkillBar* Bar = nullptr;
+	std::vector<SkillButton*> Buttons{};
+	TechnoClass* Subject = nullptr;
+	std::vector<TechnoClass*> Units{};
 };
 
 class SkillUIManager
@@ -61,7 +80,17 @@ public:
 	void InitIO();
 	void Update();
 	void UpdateGlobalPanel();
+	void RefreshHoverButton();
+	void ProcessHotkeys();
+	void ValidateActiveSkill();
 	void UpdateExtraPanel(SkillStatus* status, TechnoClass* subject);
+	void ClearPanel(SkillPanel& panel);
+	bool BuildPanel(SkillPanel& panel, CommandSetData* set, SkillStatus* status,
+		TechnoClass* subject, const std::vector<TechnoClass*>& units);
+	bool BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
+		const std::vector<PanelSlotEntry>& entries, TechnoClass* subject,
+		const std::vector<TechnoClass*>& units);
+	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void InvalidateGlobalPanel();
 
 	void OnButtonClick(SkillButton* button);
@@ -84,13 +113,10 @@ public:
 
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);
 
-	std::vector<SkillButton*> Buttons{};
+	SkillPanel UnitPanel{};
+	SkillPanel ExtraPanel{};
+	std::vector<SkillPanel> GlobalPanels{};
 	SkillButton* CurrentButton = nullptr;
-	SkillBar* Bar = nullptr;
-	SkillBar* GlobalBar = nullptr;
-	SkillBar* ExtraBar = nullptr;
-	std::vector<SkillButton*> ExtraButtons{};
-	std::vector<SkillButton*> GlobalButtons{};
 	bool GlobalSetsRegistered = false;
 	bool GlobalDirty = true;
 	int GlobalUnitCount = -1;

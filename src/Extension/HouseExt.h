@@ -18,6 +18,7 @@ public:
 	static HouseTech* Get(HouseClass* house);
 	bool HasTech(const std::string& tech) const;
 	void Grant(const std::string& tech);
+	void Revoke(const std::string& tech);
 
 	virtual void Clean() override
 	{

@@ -25,6 +25,15 @@ struct SkillStageRuntime
 	std::vector<int> SpawnTimers{};
 };
 
+struct SkillChannelingFilter
+{
+	std::vector<std::string> AffectTypes{};
+	std::vector<std::string> NotAffectTypes{};
+	std::vector<std::string> AffectMarks{};
+	std::vector<std::string> NotAffectMarks{};
+	bool KillAll = false;
+};
+
 class SkillStatus : public TechnoScript
 {
 public:
@@ -65,6 +74,8 @@ public:
 	void RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast = false);
 
 	bool HasPendingCast() const;
+	bool IsChanneling(uint64_t skillId) const;
+	bool KillChanneling(const SkillChannelingFilter& filter);
 	bool IsAutoCastEnabled(uint64_t skillId);
 	bool IsValidTarget(uint64_t skillId, AbstractClass* target);
 	void ToggleAutoCast(uint64_t skillId);

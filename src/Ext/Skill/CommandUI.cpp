@@ -27,6 +27,27 @@ namespace
 		return reader->Get<int>(full.c_str(), def);
 	}
 
+	int ParseHotkey(const std::string& value)
+	{
+		const std::string key = uppercase(value);
+		if (key.size() == 1)
+		{
+			const char c = key[0];
+			if (c >= 'A' && c <= 'Z') return c;
+			if (c >= '0' && c <= '9') return c;
+		}
+		if (key.size() >= 2 && key[0] == 'F')
+		{
+			const int n = std::atoi(key.c_str() + 1);
+			if (n >= 1 && n <= 12) return VK_F1 + n - 1;
+		}
+		if (key == "SPACE") return VK_SPACE;
+		if (key == "TAB") return VK_TAB;
+		if (key == "ENTER") return VK_RETURN;
+		if (key == "ESC" || key == "ESCAPE") return VK_ESCAPE;
+		return 0;
+	}
+
 	CommandAction ParseAction(const std::string& value)
 	{
 		const std::string action = uppercase(value);
@@ -207,6 +228,7 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	data.Text = ReadString(reader, "Text", "");
 	data.Description = ReadString(reader, "Description", "");
 	data.Hotkey = ReadString(reader, "Hotkey", "");
+	data.HotkeyVK = ParseHotkey(data.Hotkey);
 	data.RequireAE = reader->GetList<std::string>("UI.RequireAE", {});
 	data.RequireMark = reader->GetList<std::string>("UI.RequireMark", {});
 	data.RequireMode = uppercase(ReadString(reader, "RequireMode", "All")) == "ANY"

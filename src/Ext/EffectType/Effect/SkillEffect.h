@@ -54,6 +54,8 @@ private:
 	std::vector<GrantSnapshot> GrantSnapshots{};
 	std::vector<GrantSnapshot> RemoveSnapshots{};
 	std::vector<std::string> AddedCommandSets{};
+	std::vector<std::string> AddedTechs{};
+	std::vector<std::string> RemovedTechs{};
 
 	void Revert();
 };

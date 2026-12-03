@@ -1294,6 +1294,7 @@ void SkillStatus::UpdateProductions()
 				continue;
 			}
 
+			prod.ProducingActive = false;
 			prod.State = SkillProductionState::Idle;
 			this->PlayEVA("EVA_ConstructionComplete");
 			this->QueueNext(data, 0,
@@ -1304,6 +1305,7 @@ void SkillStatus::UpdateProductions()
 		}
 		if (prod.Mode == SkillProductionMode::Building)
 		{
+			prod.ProducingActive = false;
 			prod.State = SkillProductionState::Ready;
 			this->PlayEVA("EVA_ConstructionComplete");
 			Debug::Log("[SkillProduction] [%s] ready to place\n", data->ID.c_str());
@@ -2512,6 +2514,25 @@ bool SkillStatus::IsValidTarget(uint64_t skillId, AbstractClass* target)
 		return false;
 	}
 
+	const Armor armor = techno->GetTechnoType()->Armor;
+	const int armorIndex = static_cast<int>(armor);
+	if (armorIndex >= 0 && armorIndex < 11)
+	{
+		if (data->Versus[armorIndex] == 0)
+		{
+			return false;
+		}
+	}
+	else
+	{
+		const std::string armorName = lowercase(WarheadTypeExt::TypeData::GetArmorName(armor));
+		auto it = data->VersusCustom.find(armorName);
+		if (it != data->VersusCustom.end() && it->second == 0)
+		{
+			return false;
+		}
+	}
+
 	if (data->TargetFilter.HasMarks())
 	{
 		std::vector<std::string> marks{};
@@ -2560,6 +2581,76 @@ void SkillStatus::CancelPendingCast()
 	}
 	this->StopActionAnim();
 	this->Pending = {};
+}
+
+bool SkillStatus::IsChanneling(uint64_t skillId) const
+{
+	return this->Pending.Active && this->Pending.Channel.Timer > 0
+		&& (skillId == 0 || this->Pending.SkillId == skillId);
+}
+
+bool SkillStatus::KillChanneling(const SkillChannelingFilter& filter)
+{
+	if (!this->Pending.Active || this->Pending.Channel.Timer <= 0)
+	{
+		return false;
+	}
+	if (filter.KillAll)
+	{
+		Debug::Log("[SkillAE] kill all channeling skill=%llu\n",
+			static_cast<unsigned long long>(this->Pending.SkillId));
+		this->CancelPendingCast();
+		return true;
+	}
+	SkillTypeData* data = SkillTypeRegistry::Get(this->Pending.SkillId);
+	if (!data)
+	{
+		return false;
+	}
+
+	auto typeMatches = [&](const std::string& name)
+	{
+		return uppercase(name) == uppercase(data->ID) || uppercase(name) == uppercase(data->Name);
+	};
+	bool typeOk = filter.AffectTypes.empty();
+	for (const std::string& name : filter.AffectTypes)
+	{
+		if (typeMatches(name)) { typeOk = true; break; }
+	}
+	for (const std::string& name : filter.NotAffectTypes)
+	{
+		if (typeMatches(name)) { typeOk = false; break; }
+	}
+	if (!typeOk)
+	{
+		return false;
+	}
+
+	auto hasMark = [&](const std::string& mark)
+	{
+		for (const std::string& skillMark : data->Marks)
+		{
+			if (uppercase(mark) == uppercase(skillMark)) return true;
+		}
+		return false;
+	};
+	bool markOk = filter.AffectMarks.empty();
+	for (const std::string& mark : filter.AffectMarks)
+	{
+		if (hasMark(mark)) { markOk = true; break; }
+	}
+	for (const std::string& mark : filter.NotAffectMarks)
+	{
+		if (hasMark(mark)) { markOk = false; break; }
+	}
+	if (!markOk)
+	{
+		return false;
+	}
+
+	Debug::Log("[SkillAE] kill channeling skill=%s\n", data->ID.c_str());
+	this->CancelPendingCast();
+	return true;
 }
 
 void SkillStatus::OnNewOrder()
