@@ -59,6 +59,7 @@ public:
 	void InitIO();
 	void Update();
 	void UpdateGlobalPanel();
+	static void InvalidateGlobalPanel();
 
 	void OnButtonClick(int slot);
 	void OnGlobalButtonClick(int slot);
@@ -86,8 +87,11 @@ public:
 	SkillBar* Bar = nullptr;
 	SkillBar* GlobalBar = nullptr;
 	std::vector<SkillButton*> GlobalButtons{};
+	std::vector<TechnoClass*> GlobalUnits{};
 	bool GlobalClick = false;
 	bool GlobalSetsRegistered = false;
+	bool GlobalDirty = true;
+	int GlobalUnitCount = -1;
 
 	bool Visible = false;
 	TechnoClass* Subject = nullptr;

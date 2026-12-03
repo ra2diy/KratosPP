@@ -1,4 +1,5 @@
 ﻿#include "HouseExt.h"
+#include <Ext/Skill/SkillUI.h>
 
 void HouseExt::AddGlobalScripts(std::list<std::string>& globalScripts, ExtData* ext)
 {
@@ -41,6 +42,7 @@ void HouseTech::Grant(const std::string& tech)
 	if (!tech.empty() && !this->HasTech(tech))
 	{
 		this->Techs.push_back(tech);
+		SkillUIManager::InvalidateGlobalPanel();
 		Debug::Log("[HouseTech] grant [%s] house=%p total=%d\n",
 			tech.c_str(), this->Owner, static_cast<int>(this->Techs.size()));
 	}
