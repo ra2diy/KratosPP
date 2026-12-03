@@ -135,6 +135,24 @@ struct SkillStageHooks
 	std::vector<WeaponTypeClass*> EndWeapons{};
 	std::vector<std::string> EndAttachEffects{};
 };
+enum class SkillAvailability : int
+{
+	Available = 0,
+	Disable = 1,
+	Hide = 2
+};
+
+struct SkillAvailabilityConditions
+{
+	std::vector<std::string> WithTechs{};
+	std::vector<std::string> WithoutTechs{};
+	std::vector<std::string> WithPrerequisites{};
+	std::vector<std::string> WithoutPrerequisites{};
+	std::vector<std::string> WithAttachEffects{};
+	std::vector<std::string> WithoutAttachEffects{};
+	std::vector<std::string> WithMarks{};
+	std::vector<std::string> WithoutMarks{};
+};
 struct SkillStageData
 {
 	int Duration = 0;
@@ -143,6 +161,7 @@ struct SkillStageData
 	std::vector<SkillChannelWeaponData> Weapons{};
 	std::vector<SkillChannelAttachData> AttachEffects{};
 	std::vector<SkillSpawnData> Spawns{};
+	std::vector<std::string> GrantTechs{};
 	SkillEffectSettings Settings{};
 };
 struct SkillTypeData
@@ -197,6 +216,9 @@ struct SkillTypeData
 	SkillStageData Windup{};
 	SkillStageData Cast{};
 	SkillStageData Channel{};
+	SkillAvailabilityConditions HideConditions{};
+	SkillAvailabilityConditions DisableConditions{};
+	SkillAvailability DefaultAvailability = SkillAvailability::Available;
 
 	std::string CursorInRange = "Attack";
 	std::string CursorOutOfRange = "AttackOutOfRange";

@@ -316,6 +316,11 @@ bool SkillButton::Draw(bool forced)
 		{
 			return false;
 		}
+
+		if (status->EvaluateAvailability(skill) == SkillAvailability::Hide)
+		{
+			return false;
+		}
 	}
 
 	const bool noCharges = cast && skill && skill->MaxCharges > 0 && runtime->ChargeCount <= 0;
@@ -1134,11 +1139,57 @@ void SkillUIManager::Update()
 			}
 		};
 
+		auto addSlot = [&](int slot, const std::vector<std::string>& ids)
+		{
+			if (slot < 0 || slot >= this->MaxSlots || occupied[slot])
+			{
+				return;
+			}
+			CommandButtonData* fallback = nullptr;
+			for (const std::string& id : ids)
+			{
+				CommandButtonData* button = CommandSetRegistry::GetButton(id);
+				if (!button || !isVisibleButton(button, ownerStatus))
+				{
+					continue;
+				}
+				if (button->Action == CommandAction::CastSkill)
+				{
+					SkillTypeData* skill = SkillTypeRegistry::Get(button->SkillId);
+					if (!skill)
+					{
+						continue;
+					}
+					const SkillAvailability availability = ownerStatus->EvaluateAvailability(skill);
+					if (availability == SkillAvailability::Hide)
+					{
+						continue;
+					}
+					if (availability == SkillAvailability::Disable)
+					{
+						if (!fallback)
+						{
+							fallback = button;
+						}
+						continue;
+					}
+				}
+				entries.push_back(SlotEntry{ button, slot, owner });
+				occupied[slot] = true;
+				return;
+			}
+			occupied[slot] = true;
+			if (fallback)
+			{
+				entries.push_back(SlotEntry{ fallback, slot, owner });
+			}
+		};
+
 		if (!source->SlotButtons.empty())
 		{
-			for (const auto& [slotNumber, id] : source->SlotButtons)
+			for (const auto& [slotNumber, ids] : source->SlotButtons)
 			{
-				add(slotNumber - 1, id);
+				addSlot(slotNumber - 1, ids);
 			}
 		}
 		else
@@ -1164,11 +1215,57 @@ void SkillUIManager::Update()
 			entries.push_back(SlotEntry{ button, slot, owner });
 		};
 
+		auto addSlot = [&](int slot, const std::vector<std::string>& ids)
+		{
+			if (slot < 0 || slot >= this->MaxSlots || occupied[slot])
+			{
+				return;
+			}
+			CommandButtonData* fallback = nullptr;
+			for (const std::string& id : ids)
+			{
+				CommandButtonData* button = CommandSetRegistry::GetButton(id);
+				if (!button || !isVisibleButton(button, ownerStatus))
+				{
+					continue;
+				}
+				if (button->Action == CommandAction::CastSkill)
+				{
+					SkillTypeData* skill = SkillTypeRegistry::Get(button->SkillId);
+					if (!skill)
+					{
+						continue;
+					}
+					const SkillAvailability availability = ownerStatus->EvaluateAvailability(skill);
+					if (availability == SkillAvailability::Hide)
+					{
+						continue;
+					}
+					if (availability == SkillAvailability::Disable)
+					{
+						if (!fallback)
+						{
+							fallback = button;
+						}
+						continue;
+					}
+				}
+				entries.push_back(SlotEntry{ button, slot, owner });
+				occupied[slot] = true;
+				return;
+			}
+			occupied[slot] = true;
+			if (fallback)
+			{
+				entries.push_back(SlotEntry{ fallback, slot, owner });
+			}
+		};
+
 		if (!source->SlotButtons.empty())
 		{
-			for (const auto& [slotNumber, id] : source->SlotButtons)
+			for (const auto& [slotNumber, ids] : source->SlotButtons)
 			{
-				add(slotNumber - 1, id);
+				addSlot(slotNumber - 1, ids);
 			}
 		}
 		else

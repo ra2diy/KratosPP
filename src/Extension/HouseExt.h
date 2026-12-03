@@ -4,6 +4,51 @@
 
 #include "GOExtension.h"
 
+/// <summary>
+/// 所属方永久科技标识。只存字符串，不绑定建筑/AE。
+/// </summary>
+class HouseTech : public Component
+{
+public:
+	DECLARE_COMPONENT(HouseTech, Component);
+
+	HouseClass* Owner = nullptr;
+	std::vector<std::string> Techs{};
+
+	static HouseTech* Get(HouseClass* house);
+	bool HasTech(const std::string& tech) const;
+	void Grant(const std::string& tech);
+
+	virtual void Clean() override
+	{
+		Component::Clean();
+		Owner = nullptr;
+		Techs.clear();
+	}
+
+#pragma region save/load
+	template <typename T>
+	bool Serialize(T& stream)
+	{
+		return stream
+			.Process(this->Techs)
+			.Success();
+	}
+
+	virtual bool Load(ExStreamReader& stream, bool registerForChange) override
+	{
+		Component::Load(stream, registerForChange);
+		return this->Serialize(stream);
+	}
+
+	virtual bool Save(ExStreamWriter& stream) const override
+	{
+		Component::Save(stream);
+		return const_cast<HouseTech*>(this)->Serialize(stream);
+	}
+#pragma endregion
+};
+
 class HouseExt : public GOExtension<HouseClass, HouseExt>
 {
 public:
