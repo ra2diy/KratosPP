@@ -67,6 +67,9 @@ public:
 	static bool IsProductionConstruction(const BuildingClass* building);
 	SkillProductionState GetProductionState(uint64_t skillId) const;
 	int GetProductionProgress(uint64_t skillId) const;
+	int GetProductionReadyCount(uint64_t skillId) const;
+	int GetProductionOrderCount(uint64_t skillId) const;
+	bool IsProductionActive(uint64_t skillId) const;
 	int GetSHPBodyFrame(TechnoClass* unit) const;
 	int GetInfantryActionFrame(InfantryClass* infantry) const;
 
@@ -85,6 +88,8 @@ public:
 		CellStruct PendingPlaceCell{};
 		bool PendingPlace = false;
 		uint64_t ReadyNextSkill = 0;
+		int ReadyCount = 0;
+		bool ProducingActive = false;
 	};
 
 	struct PendingCastData
