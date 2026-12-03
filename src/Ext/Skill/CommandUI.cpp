@@ -105,6 +105,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	CommandSetData data{};
 	data.ID = section;
 	data.Scope = ParseScope(ReadString(reader, "Scope", "Unit"));
+	data.IsGlobal = reader->Get("UI.IsGlobal", false);
 	data.Priority = ReadInt(reader, "Priority", 0);
 	data.Anchor = ParseAnchor(ReadString(reader, "Anchor", "Screen"));
 	data.ScreenAnchor = ReadString(reader, "ScreenAnchor", "BottomRight");
@@ -235,6 +236,16 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	Debug::Log("[CommandButton] auto-registered [%s] skill=%s\n",
 		inserted->second.ID.c_str(), inserted->second.Skill.c_str());
 	return &inserted->second;
+}
+
+const std::map<std::string, CommandSetData>& CommandSetRegistry::GetAllSets()
+{
+	return _sets;
+}
+
+const std::map<std::string, CommandButtonData>& CommandSetRegistry::GetAllButtons()
+{
+	return _buttons;
 }
 
 void CommandSetRegistry::Clear()

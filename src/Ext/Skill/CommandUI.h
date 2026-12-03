@@ -86,6 +86,7 @@ struct CommandSetData
 	std::string ID{};
 
 	CommandScope Scope = CommandScope::Unit;
+	bool IsGlobal = false;
 	int Priority = 0;
 
 	CommandAnchor Anchor = CommandAnchor::Screen;
@@ -124,6 +125,8 @@ class CommandSetRegistry
 public:
 	static CommandSetData* GetOrRegister(const std::string& id);
 	static CommandButtonData* GetButton(const std::string& id);
+	static const std::map<std::string, CommandSetData>& GetAllSets();
+	static const std::map<std::string, CommandButtonData>& GetAllButtons();
 	static void Clear();
 
 private:
