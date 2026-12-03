@@ -769,6 +769,24 @@ void SkillStatus::AddProductionOrder(uint64_t skillId)
 		return;
 	}
 
+	if (data->MaxCharges > 0)
+	{
+		SkillRuntime* runtime = this->GetRuntime(skillId);
+		const int outstanding = this->GetProductionReadyCount(skillId)
+			+ this->GetProductionOrderCount(skillId)
+			+ (this->IsProductionActive(skillId) ? 1 : 0);
+		Debug::Log("[SkillProduction] cap charge=%d outstanding=%d ready=%d queue=%d active=%d\\n",
+			runtime ? runtime->ChargeCount : -1, outstanding,
+			this->GetProductionReadyCount(skillId), this->GetProductionOrderCount(skillId),
+			this->IsProductionActive(skillId) ? 1 : 0);
+		if (!runtime || runtime->ChargeCount <= 0
+			|| outstanding >= runtime->ChargeCount)
+		{
+			this->PlayEVA("EVA_UnableToComply");
+			return;
+		}
+	}
+
 	auto it = this->Productions.find(skillId);
 	if (it == this->Productions.end())
 	{
@@ -923,6 +941,15 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 		}
 
 		--prod.ReadyCount;
+		SkillTypeData* productionData = SkillTypeRegistry::Get(productionId);
+		if (productionData && productionData->MaxCharges > 0)
+		{
+			SkillRuntime* runtime = this->GetRuntime(productionId);
+			if (runtime && runtime->ChargeCount > 0)
+			{
+				--runtime->ChargeCount;
+			}
+		}
 		if (prod.ReadyCount <= 0 && !prod.ProducingActive)
 		{
 			prod.ReadyNextSkill = 0;
@@ -1035,6 +1062,14 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		{
 			ae->Attach(data->ProductionAttachEffects, {}, false,
 				this->pTechno, this->pTechno->Owner);
+		}
+	}
+	if (data->MaxCharges > 0)
+	{
+		SkillRuntime* runtime = this->GetRuntime(skillId);
+		if (runtime && runtime->ChargeCount > 0)
+		{
+			--runtime->ChargeCount;
 		}
 	}
 	it->second.State = SkillProductionState::Idle;
@@ -1448,7 +1483,7 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 		}
 	}
 
-	if (data->MaxCharges > 0)
+	if (data->MaxCharges > 0 && data->Type != SkillType::Production)
 	{
 		if (runtime->ChargeCount <= 0)
 		{
@@ -1494,7 +1529,8 @@ bool SkillStatus::CanCast(uint64_t skillId)
 	{
 		return false;
 	}
-	if (data->MaxCharges > 0 && runtime.ChargeCount <= 0)
+	if (data->MaxCharges > 0 && data->Type != SkillType::Production
+		&& runtime.ChargeCount <= 0)
 	{
 		return false;
 	}
