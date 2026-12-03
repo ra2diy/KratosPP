@@ -145,7 +145,7 @@ void SkillStatus::OnUpdate()
 		++this->ActionElapsed;
 	}
 
-	if (this->Pending.Active && this->Pending.ChannelTimer > 0)
+	if (this->Pending.Active && this->Pending.Channel.Timer > 0)
 	{
 		this->LockChannel();
 	}
@@ -1592,13 +1592,14 @@ AbstractClass* SkillStatus::ResolveEffectTarget(const SkillTypeData* data, Targe
 }
 
 void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* weapon,
-	TargetClass target, CellStruct cell)
+	TargetClass target, CellStruct cell, const SkillEffectSettings* settings)
 {
 	if (!data || !weapon || !this->pTechno)
 	{
 		return;
 	}
 
+	const SkillEffectSettings& cfg = settings ? *settings : data->Cast.Settings;
 	AbstractClass* pTarget = this->ResolveEffectTarget(data, target, cell);
 	if (!pTarget)
 	{
@@ -1611,11 +1612,11 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 		FireBulletToTarget callback = nullptr;
 		bool canFire = true;
 
-		if (data->WeaponTargetType == SkillEffectTargetType::Self)
+		if (cfg.Weapon.TargetType == SkillEffectTargetType::Self)
 		{
 			pFireTarget = this->pTechno;
 		}
-		else if (data->EffectWeaponFireToTarget)
+		else if (cfg.Weapon.FireToTarget)
 		{
 			pFireTarget = this->pTechno->Target;
 			if (!pFireTarget)
@@ -1624,7 +1625,7 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 				canFire = false;
 			}
 		}
-		else if (CoordStruct targetFLH = data->EffectWeaponTargetFLH; !targetFLH.IsEmpty())
+		else if (CoordStruct targetFLH = cfg.Weapon.TargetFLH; !targetFLH.IsEmpty())
 		{
 			const CoordStruct base = pTarget->GetCoords();
 			const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), base);
@@ -1644,8 +1645,8 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 		{
 			WeaponTypeExt::TypeData weaponData = *GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(weapon);
 			fire->FireCustomWeapon(this->pTechno, pFireTarget, this->pTechno->Owner,
-				weapon, weaponData, data->EffectWeaponFLH,
-				!data->EffectWeaponIsOnTurret, false, callback);
+				weapon, weaponData, cfg.Weapon.FireFLH,
+				!cfg.Weapon.IsOnTurret, false, callback);
 		}
 	}
 }
@@ -1672,14 +1673,15 @@ bool SkillStatus::CanSpawnAt(const SkillTypeData* data, const CellStruct& cell)
 
 	return MapClass::Instance->TryGetCellAt(cell) != nullptr;
 }
-void SkillStatus::ApplySpawn(const SkillTypeData* data, CellStruct cell)
+void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& spawnType,
+	const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady)
 {
-	if (!data || data->SpawnType.empty() || !this->pTechno || !this->pTechno->Owner)
+	if (!data || spawnType.empty() || !this->pTechno || !this->pTechno->Owner)
 	{
 		return;
 	}
 
-	TechnoTypeClass* type = TechnoTypeClass::Find(data->SpawnType.c_str());
+	TechnoTypeClass* type = TechnoTypeClass::Find(spawnType.c_str());
 	if (!type)
 	{
 		return;
@@ -1706,32 +1708,141 @@ void SkillStatus::ApplySpawn(const SkillTypeData* data, CellStruct cell)
 	if (!spawned)
 	{
 		Debug::Log("[Skill] [%s] SpawnType %s failed at %d,%d\n",
-			data->ID.c_str(), data->SpawnType.c_str(), cell.X, cell.Y);
+			data->ID.c_str(), spawnType.c_str(), cell.X, cell.Y);
 		return;
 	}
 
-	if (!data->SpawnAttachEffects.empty())
+	if (!attachEffects.empty())
 	{
 		if (AttachEffect* ae = GetAEManager<TechnoExt>(spawned))
 		{
-			ae->Attach(data->SpawnAttachEffects, {}, false,
+			ae->Attach(attachEffects, {}, false,
 				this->pTechno, this->pTechno->Owner);
 		}
 	}
 
-	this->MarkReadyNextConsumed(data->Id);
+	if (consumeReady)
+	{
+		this->MarkReadyNextConsumed(data->Id);
+	}
 
 	Debug::Log("[Skill] [%s] spawned %s at %d,%d\n",
-		data->ID.c_str(), data->SpawnType.c_str(), cell.X, cell.Y);
+		data->ID.c_str(), spawnType.c_str(), cell.X, cell.Y);
 }
-void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector<std::string>& effects,
+
+void SkillStatus::ApplySpawn(const SkillTypeData* data, CellStruct cell)
+{
+	if (data)
+	{
+		this->ApplySpawnType(data, data->SpawnType, data->SpawnAttachEffects, cell, true);
+	}
+}
+
+void SkillStatus::InitSpawnTimers(const std::vector<SkillSpawnData>& spawns, std::vector<int>& timers)
+{
+	timers.resize(spawns.size());
+	for (size_t i = 0; i < spawns.size(); ++i)
+	{
+		timers[i] = spawns[i].Interval;
+	}
+}
+
+void SkillStatus::TickSpawnTimers(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
+	std::vector<int>& timers, CellStruct cell, bool consumeReady)
+{
+	for (size_t i = 0; i < spawns.size() && i < timers.size(); ++i)
+	{
+		const int interval = spawns[i].Interval;
+		if (interval <= 0)
+		{
+			continue;
+		}
+		if (--timers[i] <= 0)
+		{
+			this->ApplySpawnType(data, spawns[i].Type, spawns[i].AttachEffects, cell, consumeReady);
+			timers[i] = interval;
+		}
+	}
+}
+
+void SkillStatus::ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
+	CellStruct cell, bool consumeReady)
+{
+	for (const SkillSpawnData& spawn : spawns)
+	{
+		if (spawn.Interval <= 0)
+		{
+			this->ApplySpawnType(data, spawn.Type, spawn.AttachEffects, cell, consumeReady);
+		}
+	}
+}
+void SkillStatus::InitStageRuntime(const SkillTypeData* data, const SkillStageData& stage, SkillStageRuntime& runtime,
 	TargetClass target, CellStruct cell)
+{
+	runtime = {};
+	runtime.Timer = std::max(1, stage.Duration);
+	runtime.WeaponTimers.resize(stage.Weapons.size());
+	for (size_t i = 0; i < stage.Weapons.size(); ++i)
+	{
+		runtime.WeaponTimers[i] = stage.Weapons[i].Interval;
+		if (stage.Weapons[i].Interval <= 0)
+		{
+			this->ApplyWeaponEffect(data, stage.Weapons[i].Weapon, target, cell, &stage.Settings);
+		}
+	}
+	runtime.AttachTimers.resize(stage.AttachEffects.size());
+	for (size_t i = 0; i < stage.AttachEffects.size(); ++i)
+	{
+		runtime.AttachTimers[i] = stage.AttachEffects[i].Interval;
+		if (stage.AttachEffects[i].Interval <= 0)
+		{
+			this->ApplyAttachEffect(data, { stage.AttachEffects[i].Effect }, target, cell, &stage.Settings);
+		}
+	}
+	this->InitSpawnTimers(stage.Spawns, runtime.SpawnTimers);
+}
+
+void SkillStatus::TickStageRuntime(const SkillTypeData* data, const SkillStageData& stage,
+	SkillStageRuntime& runtime, TargetClass target, CellStruct cell, bool consumeReady)
+{
+	for (size_t i = 0; i < stage.Weapons.size() && i < runtime.WeaponTimers.size(); ++i)
+	{
+		const int interval = stage.Weapons[i].Interval;
+		if (interval <= 0)
+		{
+			continue;
+		}
+		if (--runtime.WeaponTimers[i] <= 0)
+		{
+			this->ApplyWeaponEffect(data, stage.Weapons[i].Weapon, target, cell, &stage.Settings);
+			runtime.WeaponTimers[i] = interval;
+		}
+	}
+	for (size_t i = 0; i < stage.AttachEffects.size() && i < runtime.AttachTimers.size(); ++i)
+	{
+		const int interval = stage.AttachEffects[i].Interval;
+		if (interval <= 0)
+		{
+			continue;
+		}
+		if (--runtime.AttachTimers[i] <= 0)
+		{
+			this->ApplyAttachEffect(data, { stage.AttachEffects[i].Effect }, target, cell, &stage.Settings);
+			runtime.AttachTimers[i] = interval;
+		}
+	}
+	this->TickSpawnTimers(data, stage.Spawns, runtime.SpawnTimers, cell, consumeReady);
+}
+
+void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector<std::string>& effects,
+	TargetClass target, CellStruct cell, const SkillEffectSettings* settings)
 {
 	if (!data || effects.empty() || !this->pTechno)
 	{
 		return;
 	}
 
+	const SkillEffectSettings& cfg = settings ? *settings : data->Cast.Settings;
 	AbstractClass* pTarget = this->ResolveEffectTarget(data, target, cell);
 	if (!pTarget)
 	{
@@ -1739,11 +1850,11 @@ void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector
 	}
 
 	TechnoClass* aeTarget = nullptr;
-	if (data->AttachEffectTargetType == SkillEffectTargetType::Self)
+	if (cfg.AttachEffectTargetType == SkillEffectTargetType::Self)
 	{
 		aeTarget = this->pTechno;
 	}
-	else if (data->AttachEffectTargetType == SkillEffectTargetType::Target)
+	else if (cfg.AttachEffectTargetType == SkillEffectTargetType::Target)
 	{
 		aeTarget = abstract_cast<TechnoClass*>(pTarget);
 	}
@@ -1770,7 +1881,7 @@ void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector
 }
 
 void SkillStatus::ApplyStageHooks(const SkillTypeData* data, const SkillStageHooks& hooks,
-	bool start, TargetClass target, CellStruct cell)
+	bool start, TargetClass target, CellStruct cell, const SkillEffectSettings* settings)
 {
 	if (!data || !this->pTechno)
 	{
@@ -1781,14 +1892,14 @@ void SkillStatus::ApplyStageHooks(const SkillTypeData* data, const SkillStageHoo
 		start ? hooks.StartWeapons : hooks.EndWeapons;
 	for (WeaponTypeClass* weapon : weapons)
 	{
-		this->ApplyWeaponEffect(data, weapon, target, cell);
+		this->ApplyWeaponEffect(data, weapon, target, cell, settings);
 	}
 
 	const std::vector<std::string>& effects =
 		start ? hooks.StartAttachEffects : hooks.EndAttachEffects;
 	if (!effects.empty())
 	{
-		this->ApplyAttachEffect(data, effects, target, cell);
+		this->ApplyAttachEffect(data, effects, target, cell, settings);
 	}
 }
 void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast)
@@ -1842,7 +1953,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
-	if (data->Windup > 0)
+	if (data->Windup.Duration > 0)
 	{
 		this->Pending = {};
 		this->Pending.Active = true;
@@ -1851,28 +1962,8 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		this->Pending.Cell = cell;
 		this->Pending.Target = target;
 		this->Pending.AutoCast = autoCast;
-		this->Pending.WindupTimer = std::max(1, data->Windup);
-		this->ApplyStageHooks(data, data->WindupHooks, true, target, cell);
-		this->Pending.WindupWeaponTimers.resize(data->WindupWeapons.size());
-		for (size_t i = 0; i < data->WindupWeapons.size(); ++i)
-		{
-			const SkillChannelWeaponData& weapon = data->WindupWeapons[i];
-			this->Pending.WindupWeaponTimers[i] = weapon.Interval;
-			if (weapon.Interval <= 0)
-			{
-				this->ApplyWeaponEffect(data, weapon.Weapon, target, cell);
-			}
-		}
-		this->Pending.WindupAttachTimers.resize(data->WindupAttachEffects.size());
-		for (size_t i = 0; i < data->WindupAttachEffects.size(); ++i)
-		{
-			const SkillChannelAttachData& effect = data->WindupAttachEffects[i];
-			this->Pending.WindupAttachTimers[i] = effect.Interval;
-			if (effect.Interval <= 0)
-			{
-				this->ApplyAttachEffect(data, { effect.Effect }, target, cell);
-			}
-		}
+		this->InitStageRuntime(data, data->Windup, this->Pending.Windup, target, cell);
+
 		if (FootClass* foot = abstract_cast<FootClass*>(this->pTechno))
 		{
 			foot->StopMoving();
@@ -1882,8 +1973,8 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			this->pTechno->Guard();
 		}
 		const bool shpOnly = this->pTechno->WhatAmI() == AbstractType::Unit
-			&& data->WindupAnim.StartFrame > 0;
-		this->StartActionAnim(data->WindupAnim, shpOnly);
+			&& data->Windup.Anim.StartFrame > 0;
+		this->StartActionAnim(data->Windup.Anim, shpOnly);
 		return;
 	}
 
@@ -2082,7 +2173,7 @@ void SkillStatus::OnNewOrder()
 
 void SkillStatus::LockChannel()
 {
-	if (!this->pTechno || this->Pending.ChannelTimer <= 0)
+	if (!this->pTechno || this->Pending.Channel.Timer <= 0)
 	{
 		return;
 	}
@@ -2164,7 +2255,7 @@ void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
 }
 bool SkillStatus::IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target)
 {
-	if (!data || data->OmniFire || data->Type == SkillType::Self || !this->pTechno)
+	if (!data || data->Cast.Settings.Weapon.OmniFire || data->Type == SkillType::Self || !this->pTechno)
 	{
 		return true;
 	}
@@ -2198,7 +2289,7 @@ bool SkillStatus::IsAimingReady(const SkillTypeData* data, uint8_t targetKind, c
 
 void SkillStatus::UpdateAim(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target)
 {
-	if (!data || data->OmniFire || data->Type == SkillType::Self || !this->pTechno)
+	if (!data || data->Cast.Settings.Weapon.OmniFire || data->Type == SkillType::Self || !this->pTechno)
 	{
 		return;
 	}
@@ -2312,24 +2403,24 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 	const bool shpOnly = this->pTechno->WhatAmI() == AbstractType::Unit;
 
 	// Instant cast: apply every configured cast effect once.
-	if (data->Cast <= 0)
+	if (data->Cast.Duration <= 0)
 	{
-		this->ApplyStageHooks(data, data->CastHooks, true, target, cell);
-		for (const SkillChannelWeaponData& weapon : data->CastWeapons)
+		this->ApplyStageHooks(data, data->Cast.Hooks, true, target, cell, &data->Cast.Settings);
+		for (const SkillChannelWeaponData& weapon : data->Cast.Weapons)
 		{
-			this->ApplyWeaponEffect(data, weapon.Weapon, target, cell);
+			this->ApplyWeaponEffect(data, weapon.Weapon, target, cell, &data->Cast.Settings);
 		}
-		for (const SkillChannelAttachData& effect : data->CastAttachEffects)
+		for (const SkillChannelAttachData& effect : data->Cast.AttachEffects)
 		{
-			this->ApplyAttachEffect(data, { effect.Effect }, target, cell);
+			this->ApplyAttachEffect(data, { effect.Effect }, target, cell, &data->Cast.Settings);
 		}
-		this->ApplyStageHooks(data, data->CastHooks, false, target, cell);
-		this->ApplySpawn(data, cell);
+		this->ApplyStageHooks(data, data->Cast.Hooks, false, target, cell, &data->Cast.Settings);
+		this->ApplySpawnEnd(data, data->Cast.Spawns, cell, true);
 		this->QueueNext(data, targetKind, cell, target);
 		return;
 	}
 
-	this->ApplyStageHooks(data, data->CastHooks, true, target, cell);
+	this->ApplyStageHooks(data, data->Cast.Hooks, true, target, cell, &data->Cast.Settings);
 	this->Pending = {};
 	this->Pending.Active = true;
 	this->Pending.SkillId = data->Id;
@@ -2337,37 +2428,15 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 	this->Pending.Cell = cell;
 	this->Pending.Target = target;
 	this->Pending.AutoCast = autoCast;
-	this->Pending.CastTimer = std::max(1, data->Cast);
+	this->InitStageRuntime(data, data->Cast, this->Pending.Cast, target, cell);
 
-	this->Pending.CastWeaponTimers.resize(data->CastWeapons.size());
-	for (size_t i = 0; i < data->CastWeapons.size(); ++i)
-	{
-		const SkillChannelWeaponData& weapon = data->CastWeapons[i];
-		this->Pending.CastWeaponTimers[i] = weapon.Interval;
-		if (weapon.Interval <= 0)
-		{
-			this->ApplyWeaponEffect(data, weapon.Weapon, target, cell);
-		}
-	}
-
-	this->Pending.CastAttachTimers.resize(data->CastAttachEffects.size());
-	for (size_t i = 0; i < data->CastAttachEffects.size(); ++i)
-	{
-		const SkillChannelAttachData& effect = data->CastAttachEffects[i];
-		this->Pending.CastAttachTimers[i] = effect.Interval;
-		if (effect.Interval <= 0)
-		{
-			this->ApplyAttachEffect(data, { effect.Effect }, target, cell);
-		}
-	}
-
-	const bool hasCastAnim = !data->CastAnim.Sequence.empty()
-		|| !data->CastAnim.Seq.empty()
-		|| data->CastAnim.StartFrame > 0;
+	const bool hasCastAnim = !data->Cast.Anim.Sequence.empty()
+		|| !data->Cast.Anim.Seq.empty()
+		|| data->Cast.Anim.StartFrame > 0;
 	if (hasCastAnim)
 	{
-		this->StartActionAnim(data->CastAnim,
-			shpOnly && data->CastAnim.StartFrame > 0);
+		this->StartActionAnim(data->Cast.Anim,
+			shpOnly && data->Cast.Anim.StartFrame > 0);
 	}
 }
 void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
@@ -2380,14 +2449,15 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 
 	const bool shpOnly = this->pTechno->WhatAmI() == AbstractType::Unit;
 
-	if (data->Channel <= 0)
+	if (data->Channel.Duration <= 0)
 	{
-		this->ApplyStageHooks(data, data->ChannelHooks, true, target, cell);
-		this->ApplyStageHooks(data, data->ChannelHooks, false, target, cell);
+		this->ApplyStageHooks(data, data->Channel.Hooks, true, target, cell, &data->Channel.Settings);
+		this->ApplySpawnEnd(data, data->Channel.Spawns, cell, false);
+		this->ApplyStageHooks(data, data->Channel.Hooks, false, target, cell, &data->Channel.Settings);
 		this->StartCast(data, targetKind, cell, target, autoCast);
 		return;
 	}
-	this->ApplyStageHooks(data, data->ChannelHooks, true, target, cell);
+	this->ApplyStageHooks(data, data->Channel.Hooks, true, target, cell, &data->Channel.Settings);
 
 	this->Pending = {};
 	this->Pending.Active = true;
@@ -2396,37 +2466,15 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 	this->Pending.Cell = cell;
 	this->Pending.Target = target;
 	this->Pending.AutoCast = autoCast;
-	this->Pending.ChannelTimer = std::max(1, data->Channel);
+	this->InitStageRuntime(data, data->Channel, this->Pending.Channel, target, cell);
 
-	this->Pending.ChannelWeaponTimers.resize(data->ChannelWeapons.size());
-	for (size_t i = 0; i < data->ChannelWeapons.size(); ++i)
-	{
-		const SkillChannelWeaponData& weapon = data->ChannelWeapons[i];
-		this->Pending.ChannelWeaponTimers[i] = weapon.Interval;
-		if (weapon.Interval <= 0)
-		{
-			this->ApplyWeaponEffect(data, weapon.Weapon, target, cell);
-		}
-	}
-
-	this->Pending.ChannelAttachTimers.resize(data->ChannelAttachEffects.size());
-	for (size_t i = 0; i < data->ChannelAttachEffects.size(); ++i)
-	{
-		const SkillChannelAttachData& effect = data->ChannelAttachEffects[i];
-		this->Pending.ChannelAttachTimers[i] = effect.Interval;
-		if (effect.Interval <= 0)
-		{
-			this->ApplyAttachEffect(data, { effect.Effect }, target, cell);
-		}
-	}
-
-	const bool hasChannelAnim = !data->ChannelAnim.Sequence.empty()
-		|| !data->ChannelAnim.Seq.empty()
-		|| data->ChannelAnim.StartFrame > 0;
+	const bool hasChannelAnim = !data->Channel.Anim.Sequence.empty()
+		|| !data->Channel.Anim.Seq.empty()
+		|| data->Channel.Anim.StartFrame > 0;
 	if (hasChannelAnim)
 	{
-		this->StartActionAnim(data->ChannelAnim,
-			shpOnly && data->ChannelAnim.StartFrame > 0);
+		this->StartActionAnim(data->Channel.Anim,
+			shpOnly && data->Channel.Anim.StartFrame > 0);
 	}
 }
 void SkillStatus::StopActionAnim()
@@ -2637,142 +2685,49 @@ void SkillStatus::ProcessPendingCast()
 		this->Pending.Cell = CellClass::Coord2Cell(target->GetCoords());
 	}
 
-	if (this->Pending.CastTimer > 0)
+	if (this->Pending.Cast.Timer > 0)
 	{
-		--this->Pending.CastTimer;
+		--this->Pending.Cast.Timer;
 
-		for (size_t i = 0; i < data->CastWeapons.size()
-			&& i < this->Pending.CastWeaponTimers.size(); ++i)
-		{
-			int& timer = this->Pending.CastWeaponTimers[i];
-			const int interval = data->CastWeapons[i].Interval;
-			if (interval <= 0)
-			{
-				continue;
-			}
-			if (--timer <= 0)
-			{
-				this->ApplyWeaponEffect(data, data->CastWeapons[i].Weapon,
-					this->Pending.Target, this->Pending.Cell);
-				timer = interval;
-			}
-		}
+		this->TickStageRuntime(data, data->Cast, this->Pending.Cast, this->Pending.Target, this->Pending.Cell, true);
 
-		for (size_t i = 0; i < data->CastAttachEffects.size()
-			&& i < this->Pending.CastAttachTimers.size(); ++i)
+		if (this->Pending.Cast.Timer <= 0)
 		{
-			int& timer = this->Pending.CastAttachTimers[i];
-			const int interval = data->CastAttachEffects[i].Interval;
-			if (interval <= 0)
-			{
-				continue;
-			}
-			if (--timer <= 0)
-			{
-				this->ApplyAttachEffect(data, { data->CastAttachEffects[i].Effect },
-					this->Pending.Target, this->Pending.Cell);
-				timer = interval;
-			}
-		}
-
-		if (this->Pending.CastTimer <= 0)
-		{
-			this->ApplyStageHooks(data, data->CastHooks, false, this->Pending.Target, this->Pending.Cell);
-			this->ApplySpawn(data, this->Pending.Cell);
+			this->ApplyStageHooks(data, data->Cast.Hooks, false, this->Pending.Target, this->Pending.Cell, &data->Cast.Settings);
+			this->ApplySpawnEnd(data, data->Cast.Spawns, this->Pending.Cell, true);
 			this->QueueNext(data, this->Pending.Kind, this->Pending.Cell, this->Pending.Target);
 			this->CancelPendingCast();
 		}
 		return;
 	}
-	if (this->Pending.ChannelTimer > 0)
+	if (this->Pending.Channel.Timer > 0)
 	{
-		--this->Pending.ChannelTimer;
+		--this->Pending.Channel.Timer;
 
-		for (size_t i = 0; i < data->ChannelWeapons.size()
-			&& i < this->Pending.ChannelWeaponTimers.size(); ++i)
-		{
-			int& timer = this->Pending.ChannelWeaponTimers[i];
-			const int interval = data->ChannelWeapons[i].Interval;
-			if (interval <= 0)
-			{
-				continue;
-			}
-			if (--timer <= 0)
-			{
-				this->ApplyWeaponEffect(data, data->ChannelWeapons[i].Weapon,
-					this->Pending.Target, this->Pending.Cell);
-				timer = interval;
-			}
-		}
+		this->TickStageRuntime(data, data->Channel, this->Pending.Channel, this->Pending.Target, this->Pending.Cell, false);
 
-		for (size_t i = 0; i < data->ChannelAttachEffects.size()
-			&& i < this->Pending.ChannelAttachTimers.size(); ++i)
-		{
-			int& timer = this->Pending.ChannelAttachTimers[i];
-			const int interval = data->ChannelAttachEffects[i].Interval;
-			if (interval <= 0)
-			{
-				continue;
-			}
-			if (--timer <= 0)
-			{
-				this->ApplyAttachEffect(data, { data->ChannelAttachEffects[i].Effect },
-					this->Pending.Target, this->Pending.Cell);
-				timer = interval;
-			}
-		}
-		if (this->Pending.ChannelTimer <= 0)
+		if (this->Pending.Channel.Timer <= 0)
 		{
 			const PendingCastData pending = this->Pending;
-			this->ApplyStageHooks(data, data->ChannelHooks, false, pending.Target, pending.Cell);
+			this->ApplySpawnEnd(data, data->Channel.Spawns, pending.Cell, false);
+			this->ApplyStageHooks(data, data->Channel.Hooks, false, pending.Target, pending.Cell, &data->Channel.Settings);
 			this->CancelPendingCast();
 			this->StartCast(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
 		}
 		return;
 	}
-	if (this->Pending.WindupTimer > 0)
+	if (this->Pending.Windup.Timer > 0)
 	{
-		for (size_t i = 0; i < data->WindupWeapons.size()
-			&& i < this->Pending.WindupWeaponTimers.size(); ++i)
-		{
-			int& timer = this->Pending.WindupWeaponTimers[i];
-			const int interval = data->WindupWeapons[i].Interval;
-			if (interval <= 0)
-			{
-				continue;
-			}
-			if (--timer <= 0)
-			{
-				this->ApplyWeaponEffect(data, data->WindupWeapons[i].Weapon,
-					this->Pending.Target, this->Pending.Cell);
-				timer = interval;
-			}
-		}
+		this->TickStageRuntime(data, data->Windup, this->Pending.Windup, this->Pending.Target, this->Pending.Cell, false);
 
-		for (size_t i = 0; i < data->WindupAttachEffects.size()
-			&& i < this->Pending.WindupAttachTimers.size(); ++i)
-		{
-			int& timer = this->Pending.WindupAttachTimers[i];
-			const int interval = data->WindupAttachEffects[i].Interval;
-			if (interval <= 0)
-			{
-				continue;
-			}
-			if (--timer <= 0)
-			{
-				this->ApplyAttachEffect(data, { data->WindupAttachEffects[i].Effect },
-					this->Pending.Target, this->Pending.Cell);
-				timer = interval;
-			}
-		}
-
-		if (--this->Pending.WindupTimer > 0)
+		if (--this->Pending.Windup.Timer > 0)
 		{
 			return;
 		}
 
 		const PendingCastData pending = this->Pending;
-		this->ApplyStageHooks(data, data->WindupHooks, false, pending.Target, pending.Cell);
+		this->ApplyStageHooks(data, data->Windup.Hooks, false, pending.Target, pending.Cell, &data->Windup.Settings);
+		this->ApplySpawnEnd(data, data->Windup.Spawns, pending.Cell, false);
 		this->CancelPendingCast();
 		if (!this->CanCast(pending.SkillId) || !this->Pay(data))
 		{
