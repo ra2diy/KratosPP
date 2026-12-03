@@ -4,6 +4,7 @@
 #include <GeneralStructures.h>
 #include <SpecificStructures.h>
 #include <TechnoClass.h>
+#include <BuildingClass.h>
 #include <MapClass.h>
 #include <VoxelAnimTypeClass.h>
 #include <DriveLocomotionClass.h>
@@ -1411,5 +1412,18 @@ DEFINE_HOOK(0x6F5E37, TechnoClass_DrawExtras_HoverHealthBar, 0x6)
 		return Permanent;
 	}
 
+	return 0;
+}
+
+DEFINE_HOOK(0x43FE69, BuildingClass_AI_ConstructionAnims, 0xA)
+{
+	GET(BuildingClass*, pThis, ESI);
+	if (pThis->BState == BStateType::Construction && !pThis->IsReadyToCommence)
+	{
+		for (int slot = 0; slot <= static_cast<int>(BuildingAnimSlot::SuperLowPower); ++slot)
+		{
+			pThis->DestroyNthAnim(static_cast<BuildingAnimSlot>(slot));
+		}
+	}
 	return 0;
 }
