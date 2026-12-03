@@ -117,7 +117,21 @@ namespace
 			const int interval = i < spawnIntervals.size() ? spawnIntervals[i] : 0;
 			out.Spawns.push_back({ spawnIds[i], spawnAEs, std::max(0, interval) });
 		}
+
+		out.GrantTechs = reader->GetList<std::string>(prefix + "GrantTech", {});
 	}
+	void ReadAvailability(INIBufferReader* reader, const std::string& prefix, SkillAvailabilityConditions& out)
+	{
+		out.WithTechs = reader->GetList<std::string>(prefix + "WithTech", {});
+		out.WithoutTechs = reader->GetList<std::string>(prefix + "WithoutTech", {});
+		out.WithPrerequisites = reader->GetList<std::string>(prefix + "WithPrerequisite", {});
+		out.WithoutPrerequisites = reader->GetList<std::string>(prefix + "WithoutPrerequisite", {});
+		out.WithAttachEffects = reader->GetList<std::string>(prefix + "WithAttachEffects", {});
+		out.WithoutAttachEffects = reader->GetList<std::string>(prefix + "WithoutAttachEffects", {});
+		out.WithMarks = reader->GetList<std::string>(prefix + "WithMarks", {});
+		out.WithoutMarks = reader->GetList<std::string>(prefix + "WithoutMarks", {});
+	}
+
 	SkillEffectTargetType ParseEffectTarget(const std::string& value)
 	{
 		const std::string key = uppercase(value);
@@ -316,6 +330,13 @@ namespace
 			? SkillRequireMode::Any : SkillRequireMode::All;
 		data.OnFail = uppercase(ReadString(reader, "OnFail", "Hide")) == "DISABLE"
 			? SkillOnFail::Disable : SkillOnFail::Hide;
+
+		ReadAvailability(reader, "Skill.Hide.", data.HideConditions);
+		ReadAvailability(reader, "Skill.Disable.", data.DisableConditions);
+		data.DefaultAvailability = uppercase(ReadString(reader, "Default", "Available")) == "HIDE"
+			? SkillAvailability::Hide
+			: (uppercase(ReadString(reader, "Default", "Available")) == "DISABLE"
+				? SkillAvailability::Disable : SkillAvailability::Available);
 
 		return true;
 	}

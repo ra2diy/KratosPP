@@ -15,6 +15,7 @@
 
 #include <Extension/TechnoExt.h>
 #include <Extension/TechnoTypeExt.h>
+#include <Extension/HouseExt.h>
 
 #include <Ext/EffectType/Effect/CounterData.h>
 #include <Ext/EffectType/Effect/CounterEffect.h>
@@ -770,6 +771,15 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 		return;
 	}
 
+	if (this->EvaluateAvailability(data) != SkillAvailability::Available)
+	{
+		if (announce)
+		{
+			this->PlayEVA("EVA_UnableToComply");
+		}
+		return;
+	}
+
 	if (data->MaxCharges > 0)
 	{
 		SkillRuntime* runtime = this->GetRuntime(skillId);
@@ -1505,6 +1515,119 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 	return true;
 }
 
+SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
+{
+	if (!data || !this->pTechno || !this->pTechno->Owner)
+	{
+		return data ? data->DefaultAvailability : SkillAvailability::Available;
+	}
+
+	HouseClass* house = this->pTechno->Owner;
+	std::vector<std::string> names{};
+	std::vector<std::string> marks{};
+	AttachEffect* ae = this->GetAE();
+	if (ae)
+	{
+		ae->GetAENames(names);
+		ae->GetMarks(marks);
+	}
+
+	std::vector<std::string> techs{};
+	if (HouseTech* tech = HouseTech::Get(house))
+	{
+		techs = tech->Techs;
+	}
+
+	auto allPresent = [&](const std::vector<std::string>& required, const std::vector<std::string>& owned) -> bool
+	{
+		for (const auto& name : required)
+		{
+			if (!ContainsName(owned, name))
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+
+	auto nonePresent = [&](const std::vector<std::string>& required, const std::vector<std::string>& owned) -> bool
+	{
+		for (const auto& name : required)
+		{
+			if (ContainsName(owned, name))
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+
+	auto prereq = [&](const std::vector<std::string>& ids, bool wantPresent) -> bool
+	{
+		for (const auto& id : ids)
+		{
+			TechnoTypeClass* type = TechnoTypeClass::Find(id.c_str());
+			int count = 0;
+			if (type)
+			{
+				switch (type->WhatAmI())
+				{
+				case AbstractType::BuildingType:
+					count = house->CountOwnedNow(static_cast<BuildingTypeClass*>(type));
+					break;
+				case AbstractType::UnitType:
+					count = house->CountOwnedNow(static_cast<UnitTypeClass*>(type));
+					break;
+				case AbstractType::InfantryType:
+					count = house->CountOwnedNow(static_cast<InfantryTypeClass*>(type));
+					break;
+				case AbstractType::AircraftType:
+					count = house->CountOwnedNow(static_cast<AircraftTypeClass*>(type));
+					break;
+				default:
+					break;
+				}
+			}
+			const bool owned = count > 0;
+			if (wantPresent != owned)
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+
+	auto matches = [&](const SkillAvailabilityConditions& cond) -> bool
+	{
+		const bool any = !cond.WithTechs.empty() || !cond.WithoutTechs.empty()
+			|| !cond.WithPrerequisites.empty() || !cond.WithoutPrerequisites.empty()
+			|| !cond.WithAttachEffects.empty() || !cond.WithoutAttachEffects.empty()
+			|| !cond.WithMarks.empty() || !cond.WithoutMarks.empty();
+		if (!any)
+		{
+			return false;
+		}
+		return allPresent(cond.WithTechs, techs)
+			&& nonePresent(cond.WithoutTechs, techs)
+			&& prereq(cond.WithPrerequisites, true)
+			&& prereq(cond.WithoutPrerequisites, false)
+			&& allPresent(cond.WithAttachEffects, names)
+			&& nonePresent(cond.WithoutAttachEffects, names)
+			&& allPresent(cond.WithMarks, marks)
+			&& nonePresent(cond.WithoutMarks, marks);
+	};
+
+	if (matches(data->HideConditions))
+	{
+		return SkillAvailability::Hide;
+	}
+	if (matches(data->DisableConditions))
+	{
+		return SkillAvailability::Disable;
+	}
+	return data->DefaultAvailability;
+}
+
 bool SkillStatus::CanCast(uint64_t skillId)
 {
 	if (!this->pTechno || !this->pTechno->IsAlive || this->pTechno->InLimbo)
@@ -1514,6 +1637,15 @@ bool SkillStatus::CanCast(uint64_t skillId)
 
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (!data)
+	{
+		return false;
+	}
+
+	if (data->Type == SkillType::Production && this->GetProductionReadyCount(skillId) > 0)
+	{
+		return true;
+	}
+	if (this->EvaluateAvailability(data) != SkillAvailability::Available)
 	{
 		return false;
 	}
@@ -1765,6 +1897,20 @@ void SkillStatus::TickSpawnTimers(const SkillTypeData* data, const std::vector<S
 	}
 }
 
+void SkillStatus::ApplyGrantTechs(const SkillStageData& stage)
+{
+	if (!this->pTechno || !this->pTechno->Owner || stage.GrantTechs.empty())
+	{
+		return;
+	}
+	if (HouseTech* tech = HouseTech::Get(this->pTechno->Owner))
+	{
+		for (const std::string& id : stage.GrantTechs)
+		{
+			tech->Grant(id);
+		}
+	}
+}
 void SkillStatus::ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
 	CellStruct cell, bool consumeReady)
 {
@@ -2416,6 +2562,7 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 		}
 		this->ApplyStageHooks(data, data->Cast.Hooks, false, target, cell, &data->Cast.Settings);
 		this->ApplySpawnEnd(data, data->Cast.Spawns, cell, true);
+		this->ApplyGrantTechs(data->Cast);
 		this->QueueNext(data, targetKind, cell, target);
 		return;
 	}
@@ -2453,6 +2600,7 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 	{
 		this->ApplyStageHooks(data, data->Channel.Hooks, true, target, cell, &data->Channel.Settings);
 		this->ApplySpawnEnd(data, data->Channel.Spawns, cell, false);
+		this->ApplyGrantTechs(data->Channel);
 		this->ApplyStageHooks(data, data->Channel.Hooks, false, target, cell, &data->Channel.Settings);
 		this->StartCast(data, targetKind, cell, target, autoCast);
 		return;
@@ -2695,6 +2843,7 @@ void SkillStatus::ProcessPendingCast()
 		{
 			this->ApplyStageHooks(data, data->Cast.Hooks, false, this->Pending.Target, this->Pending.Cell, &data->Cast.Settings);
 			this->ApplySpawnEnd(data, data->Cast.Spawns, this->Pending.Cell, true);
+			this->ApplyGrantTechs(data->Cast);
 			this->QueueNext(data, this->Pending.Kind, this->Pending.Cell, this->Pending.Target);
 			this->CancelPendingCast();
 		}
@@ -2710,6 +2859,7 @@ void SkillStatus::ProcessPendingCast()
 		{
 			const PendingCastData pending = this->Pending;
 			this->ApplySpawnEnd(data, data->Channel.Spawns, pending.Cell, false);
+			this->ApplyGrantTechs(data->Channel);
 			this->ApplyStageHooks(data, data->Channel.Hooks, false, pending.Target, pending.Cell, &data->Channel.Settings);
 			this->CancelPendingCast();
 			this->StartCast(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
@@ -2728,6 +2878,7 @@ void SkillStatus::ProcessPendingCast()
 		const PendingCastData pending = this->Pending;
 		this->ApplyStageHooks(data, data->Windup.Hooks, false, pending.Target, pending.Cell, &data->Windup.Settings);
 		this->ApplySpawnEnd(data, data->Windup.Spawns, pending.Cell, false);
+		this->ApplyGrantTechs(data->Windup);
 		this->CancelPendingCast();
 		if (!this->CanCast(pending.SkillId) || !this->Pay(data))
 		{

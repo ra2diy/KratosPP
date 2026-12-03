@@ -34,6 +34,7 @@ public:
 	virtual void Clean() override;
 
 	bool HasSkill(uint64_t skillId) const;
+	SkillAvailability EvaluateAvailability(const SkillTypeData* data);
 	SkillRuntime* GetRuntime(uint64_t skillId);
 
 	/// <summary>UI/执行共用的可用性判定（冷却、充能、前置条件、当前可付代价）。</summary>
@@ -198,6 +199,7 @@ private:
 		std::vector<int>& timers, CellStruct cell, bool consumeReady);
 	void ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
 		CellStruct cell, bool consumeReady);
+	void ApplyGrantTechs(const SkillStageData& stage);
 	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell);
 	void QueueNext(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target);
 	SkillRuntime* EnsureRuntime(const SkillTypeData* data);

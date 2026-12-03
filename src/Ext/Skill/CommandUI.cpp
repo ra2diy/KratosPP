@@ -131,7 +131,10 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 		const std::string id = ReadString(reader, key.c_str(), "");
 		if (!id.empty())
 		{
-			data.SlotButtons[slot] = id;
+			std::vector<std::string> ids{};
+			std::string idList = id;
+			split(idList, ",", &ids);
+			data.SlotButtons[slot] = ids;
 		}
 	}
 	data.RequireAE = reader->GetList<std::string>("UI.RequireAE", {});

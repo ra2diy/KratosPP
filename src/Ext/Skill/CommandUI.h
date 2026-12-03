@@ -110,7 +110,7 @@ struct CommandSetData
 	bool Combine = false;
 
 	std::vector<std::string> Buttons{};
-	std::map<int, std::string> SlotButtons{};
+	std::map<int, std::vector<std::string>> SlotButtons{};
 	std::vector<std::string> RequireAE{};
 	std::vector<std::string> RequireMark{};
 	SkillRequireMode RequireMode = SkillRequireMode::All;
