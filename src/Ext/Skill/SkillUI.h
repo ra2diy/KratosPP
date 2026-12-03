@@ -31,6 +31,7 @@ public:
 	TechnoClass* Subject = nullptr;
 	bool IsHovering = false;
 	bool CastDisabled = false;
+	bool LeftPressed = false;
 };
 
 class SkillBar : public GadgetClass
@@ -90,6 +91,7 @@ public:
 	uint64_t PlacementSkill = 0;
 	uint64_t TargetingSkill = 0;
 	uint8_t TargetingKind = 0;
+	int RepeatRemaining = 0;
 	std::vector<TechnoClass*> TargetingUnits{};
 	bool TargetingWaitRelease = true;
 	bool SuppressNextClick = false;

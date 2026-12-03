@@ -584,6 +584,46 @@ int SkillStatus::GetProductionReadyCount(uint64_t skillId) const
 	return it == this->Productions.end() ? 0 : it->second.ReadyCount;
 }
 
+int SkillStatus::GetReadyNextCount(uint64_t nextSkillId) const
+{
+	int count = 0;
+	for (const auto& [productionId, prod] : this->Productions)
+	{
+		if (prod.ReadyNextSkill == nextSkillId)
+		{
+			count += prod.ReadyCount;
+		}
+	}
+	return count;
+}
+bool SkillStatus::HasReadyNext(uint64_t nextSkillId) const
+{
+	for (const auto& [productionId, prod] : this->Productions)
+	{
+		if (prod.ReadyNextSkill == nextSkillId && prod.ReadyCount > 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+bool SkillStatus::IsReadyNextBlocked(uint64_t nextSkillId) const
+{
+	bool referenced = false;
+	for (const auto& [productionId, prod] : this->Productions)
+	{
+		if (prod.ReadyNextSkill != nextSkillId)
+		{
+			continue;
+		}
+		referenced = true;
+		if (prod.ReadyCount > 0)
+		{
+			return false;
+		}
+	}
+	return referenced;
+}
 bool SkillStatus::IsProductionActive(uint64_t skillId) const
 {
 	auto it = this->Productions.find(skillId);
@@ -1811,6 +1851,13 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		this->PlayEVA("EVA_CannotDeployHere");
 		Debug::Log("[Skill] [%s] spawn rejected at %d,%d\n",
 			data->ID.c_str(), cell.X, cell.Y);
+		return;
+	}
+
+	if (data->Type == SkillType::Target && !data->SpawnType.empty()
+		&& this->IsReadyNextBlocked(data->Id))
+	{
+		this->PlayEVA("EVA_CannotDeployHere");
 		return;
 	}
 
