@@ -21,6 +21,7 @@ struct SkillStageRuntime
 	int Timer = 0;
 	std::vector<int> WeaponTimers{};
 	std::vector<int> AttachTimers{};
+	std::vector<int> RemoveTimers{};
 	std::vector<int> SpawnTimers{};
 };
 
@@ -200,6 +201,8 @@ private:
 	void ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
 		CellStruct cell, bool consumeReady);
 	void ApplyGrantTechs(const SkillStageData& stage);
+	void ApplyRemoveEffect(const std::string& effect);
+	void ApplyRemoveEffectsEnd(const SkillStageData& stage);
 	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell);
 	void QueueNext(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target);
 	SkillRuntime* EnsureRuntime(const SkillTypeData* data);

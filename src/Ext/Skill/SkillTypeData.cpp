@@ -109,6 +109,14 @@ namespace
 			out.AttachEffects.push_back({ aeIds[i], std::max(0, interval) });
 		}
 
+		const auto removeIds = reader->GetList<std::string>(prefix + "RemoveEffects", {});
+		const auto removeIntervals = reader->GetList<int>(prefix + "RemoveEffectIntervals", {});
+		for (size_t i = 0; i < removeIds.size(); ++i)
+		{
+			const int interval = i < removeIntervals.size() ? removeIntervals[i] : 0;
+			out.RemoveEffects.push_back({ removeIds[i], std::max(0, interval) });
+		}
+
 		const auto spawnIds = reader->GetList<std::string>(prefix + "SpawnTypes", {});
 		const auto spawnIntervals = reader->GetList<int>(prefix + "SpawnIntervals", {});
 		const auto spawnAEs = reader->GetList<std::string>(prefix + "SpawnAttachEffects", {});
@@ -333,6 +341,14 @@ namespace
 
 		ReadAvailability(reader, "Skill.Hide.", data.HideConditions);
 		ReadAvailability(reader, "Skill.Disable.", data.DisableConditions);
+		if (section == "TestE2Production")
+		{
+			Debug::Log("[SkillAvailParse] %s hideAE=%d disableAE=%d hideTech=%d disableTech=%d\n",
+				section.c_str(), static_cast<int>(data.HideConditions.WithoutAttachEffects.size()),
+				static_cast<int>(data.DisableConditions.WithoutAttachEffects.size()),
+				static_cast<int>(data.HideConditions.WithoutTechs.size()),
+				static_cast<int>(data.DisableConditions.WithoutTechs.size()));
+		}
 		data.DefaultAvailability = uppercase(ReadString(reader, "Default", "Available")) == "HIDE"
 			? SkillAvailability::Hide
 			: (uppercase(ReadString(reader, "Default", "Available")) == "DISABLE"
