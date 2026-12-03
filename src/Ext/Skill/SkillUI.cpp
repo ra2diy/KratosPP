@@ -338,6 +338,10 @@ bool SkillButton::Draw(bool forced)
 				continue;
 			}
 			totalOrders += unitStatus->GetProductionOrderCount(skillId);
+			if (unitStatus->IsProductionActive(skillId))
+			{
+				++totalOrders;
+			}
 			totalReady += unitStatus->GetProductionReadyCount(skillId);
 		}
 	}
@@ -533,19 +537,23 @@ bool SkillButton::Draw(bool forced)
 
 	if (isProduction)
 	{
+		const int total = totalOrders;
 		RectangleStruct fullBounds = surface->GetRect();
-		if (totalOrders > 0)
+		if (total > 1)
 		{
-			std::wstring orders = L"Q" + std::to_wstring(totalOrders);
-			Point2D ordersPos{ this->X + 4, this->Y + 2 };
-			surface->DrawText(orders.c_str(), &fullBounds, &ordersPos,
-				Drawing::RGB_To_Int(180, 220, 255), 0,
+			std::wstring count = std::to_wstring(total);
+			Point2D countPos{ this->X + this->Width - 14, this->Y + 2 };
+			surface->DrawText(count.c_str(), &fullBounds, &countPos,
+				Drawing::RGB_To_Int(255, 255, 0), 0,
 				TextPrintType::Point8 | TextPrintType::FullShadow);
 		}
 		if (totalReady > 0)
 		{
-			std::wstring ready = L"R" + std::to_wstring(totalReady);
-			Point2D readyPos{ this->X + this->Width - 20, this->Y + 2 };
+			std::wstring ready = std::to_wstring(totalReady);
+			const int boxWidth = 6 * static_cast<int>(ready.size()) + 4;
+			RectangleStruct bg{ this->X + 2, this->Y + 1, boxWidth, 12 };
+			surface->FillRect(&bg, Drawing::RGB_To_Int(0, 0, 0));
+			Point2D readyPos{ bg.X + 2, bg.Y + 1 };
 			surface->DrawText(ready.c_str(), &fullBounds, &readyPos,
 				Drawing::RGB_To_Int(80, 255, 80), 0,
 				TextPrintType::Point8 | TextPrintType::FullShadow);
@@ -1779,6 +1787,19 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind)
 
 	this->Targeting = true;
 	this->TargetingSkill = skillId;
+	this->RepeatRemaining = 0;
+	if (!data->SpawnType.empty())
+	{
+		for (TechnoClass* unit : this->TargetingUnits)
+		{
+			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (unitStatus)
+			{
+				this->RepeatRemaining += unitStatus->GetReadyNextCount(skillId);
+			}
+		}
+	}
 	this->TargetingKind = targetKind;
 	this->TargetingWaitRelease = true;
 	this->SuppressNextClick = false;
@@ -1859,6 +1880,7 @@ void SkillUIManager::CancelTargeting()
 	this->Targeting = false;
 	this->TargetingSkill = 0;
 	this->TargetingKind = 0;
+	this->RepeatRemaining = 0;
 	this->TargetingUnits.clear();
 	this->TargetingWaitRelease = true;
 	this->TargetClickCellValid = false;
@@ -1873,6 +1895,7 @@ void SkillUIManager::EndTargeting()
 	this->Targeting = false;
 	this->TargetingSkill = 0;
 	this->TargetingKind = 0;
+	this->RepeatRemaining = 0;
 	this->TargetingUnits.clear();
 	this->TargetingWaitRelease = true;
 	this->TargetClickCellValid = false;
@@ -2500,7 +2523,17 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 
 		this->SuppressNextClick = true;
-		if (!data || !data->Repeat)
+		bool keepTargeting = data && data->Repeat;
+		if (keepTargeting && data && !data->SpawnType.empty())
+		{
+			if (this->RepeatRemaining > 0)
+			{
+				--this->RepeatRemaining;
+			}
+			keepTargeting = this->RepeatRemaining > 0;
+		}
+
+		if (!keepTargeting)
 		{
 			this->EndTargeting();
 		}
