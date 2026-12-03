@@ -561,10 +561,44 @@ bool SkillStatus::IsProducing(uint64_t skillId) const
 SkillProductionState SkillStatus::GetProductionState(uint64_t skillId) const
 {
 	auto it = this->Productions.find(skillId);
-	return it == this->Productions.end()
-		? SkillProductionState::Idle : it->second.State;
+	if (it == this->Productions.end())
+	{
+		return SkillProductionState::Idle;
+	}
+	if (it->second.ReadyCount > 0)
+	{
+		return SkillProductionState::Ready;
+	}
+	if (it->second.State == SkillProductionState::OnHoldManual
+		|| it->second.State == SkillProductionState::OnHoldNoFunds)
+	{
+		return it->second.State;
+	}
+	return it->second.ProducingActive
+		? SkillProductionState::Producing : SkillProductionState::Idle;
 }
 
+int SkillStatus::GetProductionReadyCount(uint64_t skillId) const
+{
+	auto it = this->Productions.find(skillId);
+	return it == this->Productions.end() ? 0 : it->second.ReadyCount;
+}
+
+bool SkillStatus::IsProductionActive(uint64_t skillId) const
+{
+	auto it = this->Productions.find(skillId);
+	return it != this->Productions.end() && it->second.ProducingActive;
+}
+int SkillStatus::GetProductionOrderCount(uint64_t skillId) const
+{
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data)
+	{
+		return 0;
+	}
+	auto it = this->ProductionQueues.find(data->QueueName);
+	return it == this->ProductionQueues.end() ? 0 : static_cast<int>(it->second.size());
+}
 int SkillStatus::GetProductionProgress(uint64_t skillId) const
 {
 	auto it = this->Productions.find(skillId);
@@ -611,7 +645,8 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	}
 
 	auto& prod = this->Productions[skillId];
-	if (prod.State != SkillProductionState::Idle)
+	if (prod.State != SkillProductionState::Idle
+		&& prod.State != SkillProductionState::Ready)
 	{
 		return;
 	}
@@ -678,6 +713,7 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	}
 
 	prod.State = SkillProductionState::Producing;
+	prod.ProducingActive = true;
 	this->PlayEVA("EVA_Building");
 	Debug::Log("[SkillProduction] [%s] start duration=%d totalSteps=%d global=%d mult=%.2f cost=%d\n",
 		data->ID.c_str(), data->ProductionDuration, prod.TotalSteps,
@@ -721,6 +757,7 @@ void SkillStatus::SuspendProduction(uint64_t skillId, bool manual)
 	auto& prod = it->second;
 	if (prod.State == SkillProductionState::Producing)
 	{
+		prod.ProducingActive = false;
 		prod.State = manual ? SkillProductionState::OnHoldManual
 			: SkillProductionState::OnHoldNoFunds;
 		if (manual)
@@ -745,6 +782,7 @@ void SkillStatus::ResumeProduction(uint64_t skillId)
 		|| it->second.State == SkillProductionState::OnHoldNoFunds)
 	{
 		it->second.State = SkillProductionState::Producing;
+		it->second.ProducingActive = true;
 	}
 }
 
@@ -778,7 +816,7 @@ bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cel
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	auto it = this->Productions.find(skillId);
 	if (!data || it == this->Productions.end()
-		|| it->second.State != SkillProductionState::Ready)
+		|| it->second.ReadyCount <= 0)
 	{
 		return false;
 	}
@@ -826,7 +864,7 @@ uint64_t SkillStatus::TakeReadyNextSkill(uint64_t productionSkillId)
 {
 	auto it = this->Productions.find(productionSkillId);
 	if (it == this->Productions.end()
-		|| it->second.State != SkillProductionState::Ready
+		|| it->second.ReadyCount <= 0
 		|| it->second.ReadyNextSkill == 0)
 	{
 		return 0;
@@ -839,30 +877,25 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 {
 	for (auto& [productionId, prod] : this->Productions)
 	{
-		if (prod.ReadyNextSkill == nextSkillId)
+		if (prod.ReadyNextSkill != nextSkillId || prod.ReadyCount <= 0)
+		{
+			continue;
+		}
+
+		--prod.ReadyCount;
+		if (prod.ReadyCount <= 0 && !prod.ProducingActive)
 		{
 			prod.ReadyNextSkill = 0;
 			prod.State = SkillProductionState::Idle;
-			SkillTypeData* productionData = SkillTypeRegistry::Get(productionId);
-			if (productionData)
-			{
-				auto& queue = this->ProductionQueues[productionData->QueueName];
-				if (!queue.empty())
-				{
-					const uint64_t nextSkill = queue.front();
-					queue.pop_front();
-					this->StartProduction(nextSkill);
-				}
-			}
-			break;
 		}
+		break;
 	}
 }
 bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 {
 	auto it = this->Productions.find(skillId);
 	if (it == this->Productions.end()
-		|| it->second.State != SkillProductionState::Ready
+		|| it->second.ReadyCount <= 0
 		|| !this->pTechno || !this->pTechno->Owner)
 	{
 		return false;
@@ -1038,11 +1071,12 @@ void SkillStatus::UpdateProductions()
 			if (step <= 0 || (this->pTechno->Owner && this->pTechno->Owner->CanTransactMoney(-step)))
 			{
 				prod.State = SkillProductionState::Producing;
+				prod.ProducingActive = true;
 			}
 			continue;
 		}
 
-		if (prod.State != SkillProductionState::Producing)
+		if (!prod.ProducingActive)
 		{
 			continue;
 		}
@@ -1079,11 +1113,20 @@ void SkillStatus::UpdateProductions()
 			if (next && data->NextMode == SkillNextMode::Ready)
 			{
 				this->EnsureRuntime(next);
+				prod.ProducingActive = false;
 				prod.State = SkillProductionState::Ready;
 				prod.ReadyNextSkill = nextId;
+				++prod.ReadyCount;
 				this->PlayEVA("EVA_ConstructionComplete");
-				Debug::Log("[SkillProduction] [%s] ready next [%s]\n",
-					data->ID.c_str(), next->ID.c_str());
+				Debug::Log("[SkillProduction] [%s] ready next [%s] count=%d\n",
+					data->ID.c_str(), next->ID.c_str(), prod.ReadyCount);
+				auto& queue = this->ProductionQueues[data->QueueName];
+				if (!queue.empty())
+				{
+					const uint64_t nextProduction = queue.front();
+					queue.pop_front();
+					this->StartProduction(nextProduction);
+				}
 				continue;
 			}
 

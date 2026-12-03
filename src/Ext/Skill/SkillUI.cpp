@@ -323,6 +323,25 @@ bool SkillButton::Draw(bool forced)
 	const SkillProductionState prodState = isProduction
 		? status->GetProductionState(skillId) : SkillProductionState::Idle;
 
+	int totalOrders = 0;
+	int totalReady = 0;
+	if (isProduction)
+	{
+		const std::vector<TechnoClass*>& units = SkillUIManager::Instance.SelectedUnits.empty()
+			? SkillUIManager::Instance.ActiveUnits : SkillUIManager::Instance.SelectedUnits;
+		for (TechnoClass* unit : units)
+		{
+			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (!unitStatus || !unitStatus->HasSkill(skillId))
+			{
+				continue;
+			}
+			totalOrders += unitStatus->GetProductionOrderCount(skillId);
+			totalReady += unitStatus->GetProductionReadyCount(skillId);
+		}
+	}
+
 	DSurface* surface = DSurface::Composite;
 	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
 	surface->FillRect(&rect, Drawing::RGB_To_Int(32, 32, 32));
@@ -392,10 +411,7 @@ bool SkillButton::Draw(bool forced)
 
 	int productionRemain = -1;
 	int productionDuration = 0;
-	if (isProduction
-		&& (prodState == SkillProductionState::Producing
-			|| prodState == SkillProductionState::OnHoldManual
-			|| prodState == SkillProductionState::OnHoldNoFunds))
+	if (isProduction && status->IsProductionActive(skillId))
 	{
 		productionDuration = std::max(1, skill->ProductionDuration);
 		productionRemain = std::clamp(productionDuration - status->GetProductionProgress(skillId),
@@ -515,6 +531,26 @@ bool SkillButton::Draw(bool forced)
 			TextPrintType::Point8 | TextPrintType::FullShadow);
 	}
 
+	if (isProduction)
+	{
+		RectangleStruct fullBounds = surface->GetRect();
+		if (totalOrders > 0)
+		{
+			std::wstring orders = L"Q" + std::to_wstring(totalOrders);
+			Point2D ordersPos{ this->X + 4, this->Y + 2 };
+			surface->DrawText(orders.c_str(), &fullBounds, &ordersPos,
+				Drawing::RGB_To_Int(180, 220, 255), 0,
+				TextPrintType::Point8 | TextPrintType::FullShadow);
+		}
+		if (totalReady > 0)
+		{
+			std::wstring ready = L"R" + std::to_wstring(totalReady);
+			Point2D readyPos{ this->X + this->Width - 20, this->Y + 2 };
+			surface->DrawText(ready.c_str(), &fullBounds, &readyPos,
+				Drawing::RGB_To_Int(80, 255, 80), 0,
+				TextPrintType::Point8 | TextPrintType::FullShadow);
+		}
+	}
 	if (cast && skill->AutoCast && runtime->AutoCastEnabled)
 	{
 		RectangleStruct dot{ this->X + 4, this->Y + this->Height - 8, 4, 4 };

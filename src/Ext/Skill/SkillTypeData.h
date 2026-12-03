@@ -144,6 +144,7 @@ struct SkillTypeData
 	SkillProductionMode ProductionMode = SkillProductionMode::Effect;
 	SkillProductionPayment ProductionPayment = SkillProductionPayment::Upfront;
 	std::string ProductionBuildingType{};
+	std::string QueueName{};
 	Mission ProductionForceMission = Mission::Construction;
 	std::vector<std::string> ProductionAttachEffects{};
 	int InitialCooldown = 0;
