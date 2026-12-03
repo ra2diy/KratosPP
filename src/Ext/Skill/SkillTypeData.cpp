@@ -138,6 +138,8 @@ namespace
 		out.WithoutAttachEffects = reader->GetList<std::string>(prefix + "WithoutAttachEffects", {});
 		out.WithMarks = reader->GetList<std::string>(prefix + "WithMarks", {});
 		out.WithoutMarks = reader->GetList<std::string>(prefix + "WithoutMarks", {});
+		out.BelowVeteran = reader->Get(prefix + "BelowVeteran", false);
+		out.BelowElite = reader->Get(prefix + "BelowElite", false);
 	}
 
 	SkillEffectTargetType ParseEffectTarget(const std::string& value)

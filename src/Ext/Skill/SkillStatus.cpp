@@ -256,6 +256,7 @@ void SkillStatus::QueueNext(const SkillTypeData* data, uint8_t targetKind,
 	this->ChainNextSkill = nextId;
 	this->ChainRemaining = remaining;
 	this->ChainDelay = std::max(0, data->NextDelay);
+	this->ChainNextTargetMode = data->NextTarget;
 	this->ChainKind = targetKind;
 	this->ChainCell = cell;
 	this->ChainTarget = target;
@@ -310,6 +311,13 @@ void SkillStatus::ProcessNext()
 
 	if (next->Type == SkillType::Target)
 	{
+		if (nextTargetMode == SkillNextTarget::Self)
+		{
+			this->RequestCast(nextId, 2,
+				CellClass::Coord2Cell(this->pTechno->GetCoords()),
+				TargetClass(this->pTechno), true);
+			return;
+		}
 		if (nextTargetMode == SkillNextTarget::Retarget)
 		{
 			SkillUIManager::Instance.BeginTargeting(
@@ -1560,6 +1568,7 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 		ae->GetMarks(marks);
 	}
 
+	const int rank = static_cast<int>(this->pTechno->Veterancy.GetRemainingLevel());
 	std::vector<std::string> techs{};
 	if (HouseTech* tech = HouseTech::Get(house))
 	{
@@ -1630,7 +1639,8 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 		const bool any = !cond.WithTechs.empty() || !cond.WithoutTechs.empty()
 			|| !cond.WithPrerequisites.empty() || !cond.WithoutPrerequisites.empty()
 			|| !cond.WithAttachEffects.empty() || !cond.WithoutAttachEffects.empty()
-			|| !cond.WithMarks.empty() || !cond.WithoutMarks.empty();
+			|| !cond.WithMarks.empty() || !cond.WithoutMarks.empty()
+			|| cond.BelowVeteran || cond.BelowElite;
 		if (!any)
 		{
 			return false;
@@ -1644,6 +1654,8 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 		if (!cond.WithoutAttachEffects.empty()) result = result || nonePresent(cond.WithoutAttachEffects, names);
 		if (!cond.WithMarks.empty()) result = result || allPresent(cond.WithMarks, marks);
 		if (!cond.WithoutMarks.empty()) result = result || nonePresent(cond.WithoutMarks, marks);
+		if (cond.BelowVeteran && rank >= 0 && rank > static_cast<int>(Rank::Veteran)) result = true;
+		if (cond.BelowElite && rank >= 0 && rank > static_cast<int>(Rank::Elite)) result = true;
 		return result;
 	};
 
