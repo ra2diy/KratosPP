@@ -1607,21 +1607,35 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 		{
 			return false;
 		}
-		return allPresent(cond.WithTechs, techs)
-			&& nonePresent(cond.WithoutTechs, techs)
-			&& prereq(cond.WithPrerequisites, true)
-			&& prereq(cond.WithoutPrerequisites, false)
-			&& allPresent(cond.WithAttachEffects, names)
-			&& nonePresent(cond.WithoutAttachEffects, names)
-			&& allPresent(cond.WithMarks, marks)
-			&& nonePresent(cond.WithoutMarks, marks);
+		bool result = false;
+		if (!cond.WithTechs.empty()) result = result || allPresent(cond.WithTechs, techs);
+		if (!cond.WithoutTechs.empty()) result = result || nonePresent(cond.WithoutTechs, techs);
+		if (!cond.WithPrerequisites.empty()) result = result || prereq(cond.WithPrerequisites, true);
+		if (!cond.WithoutPrerequisites.empty()) result = result || prereq(cond.WithoutPrerequisites, false);
+		if (!cond.WithAttachEffects.empty()) result = result || allPresent(cond.WithAttachEffects, names);
+		if (!cond.WithoutAttachEffects.empty()) result = result || nonePresent(cond.WithoutAttachEffects, names);
+		if (!cond.WithMarks.empty()) result = result || allPresent(cond.WithMarks, marks);
+		if (!cond.WithoutMarks.empty()) result = result || nonePresent(cond.WithoutMarks, marks);
+		return result;
 	};
 
-	if (matches(data->HideConditions))
+	const bool hideMatch = matches(data->HideConditions);
+	const bool disableMatch = matches(data->DisableConditions);
+	if (data->ID == "TestE2Production")
+	{
+		Debug::Log("[SkillAvail] %s ae=%d names=%d marks=%d hide=%d disable=%d default=%d dAE=%d dTech=%d dPre=%d\n",
+			data->ID.c_str(), ae ? 1 : 0, static_cast<int>(names.size()),
+			static_cast<int>(marks.size()), hideMatch ? 1 : 0,
+			disableMatch ? 1 : 0, static_cast<int>(data->DefaultAvailability),
+			static_cast<int>(data->DisableConditions.WithoutAttachEffects.size()),
+			static_cast<int>(data->DisableConditions.WithoutTechs.size()),
+			static_cast<int>(data->DisableConditions.WithoutPrerequisites.size()));
+	}
+	if (hideMatch)
 	{
 		return SkillAvailability::Hide;
 	}
-	if (matches(data->DisableConditions))
+	if (disableMatch)
 	{
 		return SkillAvailability::Disable;
 	}
@@ -1897,6 +1911,30 @@ void SkillStatus::TickSpawnTimers(const SkillTypeData* data, const std::vector<S
 	}
 }
 
+void SkillStatus::ApplyRemoveEffect(const std::string& effect)
+{
+	if (effect.empty())
+	{
+		return;
+	}
+	if (AttachEffect* ae = this->GetAE())
+	{
+		ae->DetachByName({ effect }, false);
+		Debug::Log("[Skill] removed AE [%s]\n", effect.c_str());
+	}
+}
+
+void SkillStatus::ApplyRemoveEffectsEnd(const SkillStageData& stage)
+{
+	for (const SkillChannelAttachData& effect : stage.RemoveEffects)
+	{
+		if (effect.Interval <= 0)
+		{
+			this->ApplyRemoveEffect(effect.Effect);
+		}
+	}
+}
+
 void SkillStatus::ApplyGrantTechs(const SkillStageData& stage)
 {
 	if (!this->pTechno || !this->pTechno->Owner || stage.GrantTechs.empty())
@@ -1945,6 +1983,11 @@ void SkillStatus::InitStageRuntime(const SkillTypeData* data, const SkillStageDa
 			this->ApplyAttachEffect(data, { stage.AttachEffects[i].Effect }, target, cell, &stage.Settings);
 		}
 	}
+	runtime.RemoveTimers.resize(stage.RemoveEffects.size());
+	for (size_t i = 0; i < stage.RemoveEffects.size(); ++i)
+	{
+		runtime.RemoveTimers[i] = stage.RemoveEffects[i].Interval;
+	}
 	this->InitSpawnTimers(stage.Spawns, runtime.SpawnTimers);
 }
 
@@ -1975,6 +2018,19 @@ void SkillStatus::TickStageRuntime(const SkillTypeData* data, const SkillStageDa
 		{
 			this->ApplyAttachEffect(data, { stage.AttachEffects[i].Effect }, target, cell, &stage.Settings);
 			runtime.AttachTimers[i] = interval;
+		}
+	}
+	for (size_t i = 0; i < stage.RemoveEffects.size() && i < runtime.RemoveTimers.size(); ++i)
+	{
+		const int interval = stage.RemoveEffects[i].Interval;
+		if (interval <= 0)
+		{
+			continue;
+		}
+		if (--runtime.RemoveTimers[i] <= 0)
+		{
+			this->ApplyRemoveEffect(stage.RemoveEffects[i].Effect);
+			runtime.RemoveTimers[i] = interval;
 		}
 	}
 	this->TickSpawnTimers(data, stage.Spawns, runtime.SpawnTimers, cell, consumeReady);
@@ -2562,6 +2618,7 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 		}
 		this->ApplyStageHooks(data, data->Cast.Hooks, false, target, cell, &data->Cast.Settings);
 		this->ApplySpawnEnd(data, data->Cast.Spawns, cell, true);
+		this->ApplyRemoveEffectsEnd(data->Cast);
 		this->ApplyGrantTechs(data->Cast);
 		this->QueueNext(data, targetKind, cell, target);
 		return;
@@ -2600,6 +2657,7 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 	{
 		this->ApplyStageHooks(data, data->Channel.Hooks, true, target, cell, &data->Channel.Settings);
 		this->ApplySpawnEnd(data, data->Channel.Spawns, cell, false);
+		this->ApplyRemoveEffectsEnd(data->Channel);
 		this->ApplyGrantTechs(data->Channel);
 		this->ApplyStageHooks(data, data->Channel.Hooks, false, target, cell, &data->Channel.Settings);
 		this->StartCast(data, targetKind, cell, target, autoCast);
@@ -2843,7 +2901,8 @@ void SkillStatus::ProcessPendingCast()
 		{
 			this->ApplyStageHooks(data, data->Cast.Hooks, false, this->Pending.Target, this->Pending.Cell, &data->Cast.Settings);
 			this->ApplySpawnEnd(data, data->Cast.Spawns, this->Pending.Cell, true);
-			this->ApplyGrantTechs(data->Cast);
+			this->ApplyRemoveEffectsEnd(data->Cast);
+		this->ApplyGrantTechs(data->Cast);
 			this->QueueNext(data, this->Pending.Kind, this->Pending.Cell, this->Pending.Target);
 			this->CancelPendingCast();
 		}
@@ -2859,7 +2918,8 @@ void SkillStatus::ProcessPendingCast()
 		{
 			const PendingCastData pending = this->Pending;
 			this->ApplySpawnEnd(data, data->Channel.Spawns, pending.Cell, false);
-			this->ApplyGrantTechs(data->Channel);
+			this->ApplyRemoveEffectsEnd(data->Channel);
+		this->ApplyGrantTechs(data->Channel);
 			this->ApplyStageHooks(data, data->Channel.Hooks, false, pending.Target, pending.Cell, &data->Channel.Settings);
 			this->CancelPendingCast();
 			this->StartCast(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
@@ -2878,6 +2938,7 @@ void SkillStatus::ProcessPendingCast()
 		const PendingCastData pending = this->Pending;
 		this->ApplyStageHooks(data, data->Windup.Hooks, false, pending.Target, pending.Cell, &data->Windup.Settings);
 		this->ApplySpawnEnd(data, data->Windup.Spawns, pending.Cell, false);
+		this->ApplyRemoveEffectsEnd(data->Windup);
 		this->ApplyGrantTechs(data->Windup);
 		this->CancelPendingCast();
 		if (!this->CanCast(pending.SkillId) || !this->Pay(data))

@@ -160,6 +160,7 @@ struct SkillStageData
 	SkillStageHooks Hooks{};
 	std::vector<SkillChannelWeaponData> Weapons{};
 	std::vector<SkillChannelAttachData> AttachEffects{};
+	std::vector<SkillChannelAttachData> RemoveEffects{};
 	std::vector<SkillSpawnData> Spawns{};
 	std::vector<std::string> GrantTechs{};
 	SkillEffectSettings Settings{};
