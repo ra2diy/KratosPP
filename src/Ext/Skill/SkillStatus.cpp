@@ -437,6 +437,24 @@ void SkillStatus::PlayEVA(const char* name)
 		VoxClass::Play(name);
 	}
 }
+static int GetGlobalBuildingBuildTime(BuildingTypeClass* type, HouseClass* owner)
+{
+	if (!type || !owner)
+	{
+		return 0;
+	}
+
+	TechnoClass* temp = static_cast<TechnoClass*>(type->CreateObject(owner));
+	if (!temp)
+	{
+		return 0;
+	}
+
+	using GetBuildTimeFn = int(__thiscall*)(TechnoClass*);
+	const int frames = reinterpret_cast<GetBuildTimeFn>(0x6F47A0)(temp);
+	temp->UnInit();
+	return std::max(0, frames);
+}
 void SkillStatus::StartProduction(uint64_t skillId)
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
@@ -458,7 +476,19 @@ void SkillStatus::StartProduction(uint64_t skillId)
 
 	prod.Mode = data->ProductionMode;
 	prod.Payment = data->ProductionPayment;
-	prod.TotalSteps = std::max(1, data->ProductionDuration);
+	int totalSteps = data->ProductionDuration;
+	if (data->ProductionDurationGlobal && !data->ProductionBuildingType.empty())
+	{
+		BuildingTypeClass* type = BuildingTypeClass::Find(
+			data->ProductionBuildingType.c_str());
+		totalSteps = GetGlobalBuildingBuildTime(type, this->pTechno->Owner);
+	}
+	if (data->ProductionBuildTimeMultiplier > 0.0f)
+	{
+		totalSteps = static_cast<int>(std::lround(
+			totalSteps * data->ProductionBuildTimeMultiplier));
+	}
+	prod.TotalSteps = std::max(1, totalSteps);
 	prod.TotalCost = std::max(0, data->CostMoney);
 	prod.Progress = 0;
 	prod.Paid = 0;
@@ -581,6 +611,26 @@ bool SkillStatus::IsProductionConstruction(const BuildingClass* building)
 	return building && ProductionBuildings.find(const_cast<BuildingClass*>(building)) != ProductionBuildings.end();
 }
 
+static bool IsProductionFootprintFree(
+	BuildingTypeClass* type, const CellStruct& topLeft, HouseClass* owner)
+{
+	if (!type || !owner)
+	{
+		return false;
+	}
+
+	const CellStruct end{ 0x7FFF, 0x7FFF };
+	for (const CellStruct* offset = type->GetFoundationData(true);
+		*offset != end; ++offset)
+	{
+		CellClass* cell = MapClass::Instance->TryGetCellAt(topLeft + *offset);
+		if (!cell || !cell->CanThisExistHere(type->SpeedType, type, owner))
+		{
+			return false;
+		}
+	}
+	return true;
+}
 bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 {
 	auto it = this->Productions.find(skillId);
@@ -638,6 +688,13 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	Debug::Log("[SkillProduction] place type=%s cell=%d,%d pcell=%d,%d owner=%s\n",
 		type->ID, cell.X, cell.Y, pCell->MapCoords.X, pCell->MapCoords.Y,
 		this->pTechno->Owner->get_ID());
+	if (!IsProductionFootprintFree(type, cell, this->pTechno->Owner))
+	{
+		this->PlayEVA("EVA_CannotDeployHere");
+		Debug::Log("[SkillProduction] [%s] footprint occupied at %d,%d\n",
+			data->ID.c_str(), cell.X, cell.Y);
+		return false;
+	}
 	TechnoClass* created = CreateAndPutTechno(
 		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell);
 	BuildingClass* building = abstract_cast<BuildingClass*>(created);

@@ -195,7 +195,12 @@ namespace
 		data.ApproachTarget = reader->Get("Skill.ApproachTarget", false);
 		data.OpportunityFire = reader->Get("Skill.OpportunityFire", false);
 
-		data.ProductionDuration = ReadInt(reader, "Production.Duration", 0);
+		const std::string productionDuration = uppercase(ReadString(reader, "Production.Duration", "0"));
+		data.ProductionDurationGlobal = productionDuration == "GLOBAL";
+		data.ProductionDuration = data.ProductionDurationGlobal
+			? 0 : ReadInt(reader, "Production.Duration", 0);
+		data.ProductionBuildTimeMultiplier = reader->Get(
+			"Skill.Production.BuildTimeMultiplier", 1.0f);
 		const std::string prodMode = uppercase(ReadString(reader, "Production.Mode", "Effect"));
 		data.ProductionMode = prodMode == "BUILDING"
 			? SkillProductionMode::Building : SkillProductionMode::Effect;
