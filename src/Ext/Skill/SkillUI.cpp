@@ -257,7 +257,7 @@ static void FilterCasterUnits(const SkillTypeData* skill,
 		}
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status || !status->CanExecuteReadyNext(skill->Id))
+		if (!status || !status->CanExecuteReadyNext(skill->Id) || status->HasPendingCast())
 		{
 			continue;
 		}
@@ -278,6 +278,114 @@ static void FilterCasterUnits(const SkillTypeData* skill,
 		units.push_back(nearest);
 	}
 }
+namespace
+{
+	bool IsCommandButtonVisible(CommandButtonData* button, SkillStatus* ownerStatus, bool hasParentSet)
+	{
+		if (!button || !ownerStatus)
+		{
+			return false;
+		}
+
+		if (button->Action == CommandAction::CastSkill)
+		{
+			if (button->SkillId == 0
+				|| !ownerStatus->HasSkill(button->SkillId)
+				|| !ownerStatus->IsVisible(button->SkillId))
+			{
+				return false;
+			}
+		}
+		else if (button->Action == CommandAction::OpenSet)
+		{
+			if (button->CommandSet.empty())
+			{
+				return false;
+			}
+		}
+		else if (button->Action == CommandAction::Back || button->Action == CommandAction::Cancel)
+		{
+			if (!hasParentSet)
+			{
+				return false;
+			}
+		}
+		else
+		{
+			return false;
+		}
+
+		const bool requirementsOk = ownerStatus->CheckRequirements(
+			button->RequireAE, button->RequireMark, button->RequireMode);
+		return requirementsOk || button->OnFail != SkillOnFail::Hide;
+	}
+
+		CommandButtonData* PickSlotButton(const std::vector<std::string>& ids, SkillStatus* status, bool hasParentSet)
+	{
+		if (!status)
+		{
+			return nullptr;
+		}
+		CommandButtonData* fallback = nullptr;
+		for (const std::string& id : ids)
+		{
+			CommandButtonData* button = CommandSetRegistry::GetButton(id);
+			if (!button || !IsCommandButtonVisible(button, status, hasParentSet))
+			{
+				continue;
+			}
+			if (button->Action == CommandAction::CastSkill)
+			{
+				SkillTypeData* skill = SkillTypeRegistry::Get(button->SkillId);
+				if (!skill)
+				{
+					continue;
+				}
+				const SkillAvailability availability = status->EvaluateAvailability(skill);
+				if (availability == SkillAvailability::Hide)
+				{
+					continue;
+				}
+				if (availability == SkillAvailability::Disable)
+				{
+					if (!fallback)
+					{
+						fallback = button;
+					}
+					continue;
+				}
+			}
+			return button;
+		}
+		return fallback;
+	}
+
+bool AnyUnitCanCast(const std::vector<TechnoClass*>& units, CommandButtonData* data)
+	{
+		if (!data || data->SkillId == 0)
+		{
+			return false;
+		}
+		for (TechnoClass* unit : units)
+		{
+			if (!unit)
+			{
+				continue;
+			}
+			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (status
+				&& status->HasSkill(data->SkillId)
+				&& status->CheckRequirements(data->RequireAE, data->RequireMark, data->RequireMode)
+				&& status->CanCast(data->SkillId))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+}
+
 SkillButton::SkillButton(int slot, int x, int y, int width, int height)
 	: GadgetClass(x, y, width, height, static_cast<GadgetFlag>(static_cast<int>(GadgetFlag::LeftPress) | static_cast<int>(GadgetFlag::RightPress)), false)
 	, Slot(slot)
@@ -332,9 +440,9 @@ bool SkillButton::Draw(bool forced)
 	int totalCharges = runtime ? runtime->ChargeCount : 0;
 	std::vector<TechnoClass*> localUnits{};
 	const std::vector<TechnoClass*>* unitList = nullptr;
-	if (this->GlobalPanel && !SkillUIManager::Instance.GlobalUnits.empty())
+	if (this->GlobalPanel && !this->Units.empty())
 	{
-		unitList = &SkillUIManager::Instance.GlobalUnits;
+		unitList = &this->Units;
 	}
 	else
 	{
@@ -694,21 +802,12 @@ bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 	{
 		if (!this->CastDisabled)
 		{
-			if (this->GlobalPanel)
-			{
-				Debug::Log("[SkillUI] global action slot=%d subject=%p disabled=%d\n",
-					this->Slot, this->Subject, this->Disabled ? 1 : 0);
-				SkillUIManager::Instance.OnGlobalButtonClick(this->Slot);
-			}
-			else
-			{
-				SkillUIManager::Instance.OnButtonClick(this->Slot);
-			}
+			SkillUIManager::Instance.OnButtonClick(this);
 		}
 	}
 	else if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::RightPress))
 	{
-		SkillUIManager::Instance.OnButtonRightClick(this->Slot);
+		SkillUIManager::Instance.OnButtonRightClick(this);
 	}
 	return this->GadgetClass::Action(flags, pKey, modifier);
 }
@@ -930,28 +1029,51 @@ void SkillUIManager::UpdateGlobalPanel()
 		this->GlobalSetsRegistered = true;
 	}
 
-	CommandSetData* globalSet = nullptr;
-	TechnoClass* caster = nullptr;
-	SkillStatus* casterStatus = nullptr;
-	this->GlobalUnits.clear();
-
-	for (const auto& [id, set] : CommandSetRegistry::GetAllSets())
+	if (!this->GlobalDirty)
 	{
-		if (!set.IsGlobal)
+		for (SkillButton* button : this->GlobalButtons)
 		{
-			continue;
+			if (!button || !button->Button)
+			{
+				continue;
+			}
+			const bool anyCanCast = button->Button->Action != CommandAction::CastSkill
+				|| AnyUnitCanCast(button->Units, button->Button);
+			button->CastDisabled = button->Button->Action == CommandAction::CastSkill && !anyCanCast;
 		}
-		if (!globalSet || set.Priority > globalSet->Priority)
-		{
-			globalSet = const_cast<CommandSetData*>(&set);
-		}
+		return;
 	}
 
-	if (globalSet)
+	struct GlobalPanelData
 	{
+		CommandSetData* Set = nullptr;
+		std::vector<TechnoClass*> Units{};
+		std::vector<CommandButtonData*> Buttons{};
+		int Columns = 1;
+		int Rows = 1;
+		int GridWidth = 0;
+		int GridHeight = 0;
+	};
+
+	std::vector<CommandSetData*> sets{};
+	for (const auto& [id, set] : CommandSetRegistry::GetAllSets())
+	{
+		if (set.IsGlobal)
+		{
+			sets.push_back(const_cast<CommandSetData*>(&set));
+		}
+	}
+	std::sort(sets.begin(), sets.end(), [](CommandSetData* a, CommandSetData* b)
+	{
+		return a->Priority > b->Priority;
+	});
+
+	auto collectUnits = [&](CommandSetData* set) -> std::vector<TechnoClass*>
+	{
+		std::vector<TechnoClass*> units{};
 		auto scanArray = [&](auto* array)
 		{
-			if (!array || caster)
+			if (!array)
 			{
 				return;
 			}
@@ -968,85 +1090,133 @@ void SkillUIManager::UpdateGlobalPanel()
 				{
 					continue;
 				}
+				bool belongs = false;
 				for (const std::string& setId : typeData->CommandSets)
 				{
-					if (CommandSetRegistry::GetOrRegister(setId) == globalSet)
+					if (CommandSetRegistry::GetOrRegister(setId) == set)
 					{
-						TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-						if (!ext)
-						{
-							ext = TechnoExt::ExtMap.TryAllocate(unit);
-						}
-						SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-						if (!status && ext)
-						{
-							status = ext->FindOrAttach<SkillStatus>();
-						}
-						if (status)
-						{
-							if (!caster)
-							{
-								caster = unit;
-								casterStatus = status;
-							}
-							if (std::find(this->GlobalUnits.begin(), this->GlobalUnits.end(), unit)
-								== this->GlobalUnits.end())
-							{
-								this->GlobalUnits.push_back(unit);
-							}
-						}
+						belongs = true;
 						break;
 					}
 				}
+				if (!belongs)
+				{
+					continue;
+				}
+				TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+				if (!ext)
+				{
+					ext = TechnoExt::ExtMap.TryAllocate(unit);
+				}
+				SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+				if (!status && ext)
+				{
+					status = ext->FindOrAttach<SkillStatus>();
+				}
+				if (status && std::find(units.begin(), units.end(), unit) == units.end())
+				{
+					units.push_back(unit);
+				}
 			}
 		};
-
 		scanArray(TechnoClass::Array.get());
 		scanArray(InfantryClass::Array.get());
 		scanArray(UnitClass::Array.get());
 		scanArray(BuildingClass::Array.get());
 		scanArray(AircraftClass::Array.get());
-	}
+		return units;
+	};
 
-	static CommandSetData* lastGlobalSet = nullptr;
-	static TechnoClass* lastGlobalCaster = nullptr;
-	if (globalSet != lastGlobalSet || caster != lastGlobalCaster)
+	std::vector<GlobalPanelData> panels{};
+	for (CommandSetData* set : sets)
 	{
-		Debug::Log("[SkillUI] global set=%s caster=%p type=%s\n",
-			globalSet ? globalSet->ID.c_str() : "none", caster,
-			caster ? caster->GetTechnoType()->ID : "none");
-		lastGlobalSet = globalSet;
-		lastGlobalCaster = caster;
-	}
-
-	if (!GlobalDirty && globalSet && caster && caster->IsAlive && !caster->InLimbo)
-	{
-		for (SkillButton* button : this->GlobalButtons)
+		GlobalPanelData panel{};
+		panel.Set = set;
+		panel.Units = collectUnits(set);
+		if (panel.Units.empty())
 		{
-			if (!button || !button->Button)
+			continue;
+		}
+
+		auto addButton = [&](CommandButtonData* button)
+		{
+			if (!button)
 			{
-				continue;
+				return;
 			}
-			bool anyCanCast = false;
-			if (button->Button->Action == CommandAction::CastSkill)
+			TechnoClass* rep = nullptr;
+			for (TechnoClass* unit : panel.Units)
 			{
-				for (TechnoClass* unit : this->GlobalUnits)
+				TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+				SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+				if (!status)
 				{
-					TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-					SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-					if (status && status->CanCast(button->Button->SkillId))
+					continue;
+				}
+				if (!IsCommandButtonVisible(button, status, true))
+				{
+					continue;
+				}
+				if (button->Action == CommandAction::CastSkill)
+				{
+					SkillTypeData* skill = SkillTypeRegistry::Get(button->SkillId);
+					if (!skill || status->EvaluateAvailability(skill) != SkillAvailability::Available)
 					{
-						anyCanCast = true;
-						break;
+						continue;
 					}
 				}
+				rep = unit;
+				break;
 			}
-			button->CastDisabled = button->Button->Action == CommandAction::CastSkill && !anyCanCast;
+			if (rep)
+			{
+				panel.Buttons.push_back(button);
+			}
+		};
+
+		if (!set->SlotButtons.empty())
+		{
+			SkillStatus* repStatus = nullptr;
+			for (TechnoClass* unit : panel.Units)
+			{
+				TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+				repStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+				if (repStatus)
+				{
+					break;
+				}
+			}
+			for (const auto& [slotNumber, ids] : set->SlotButtons)
+			{
+				CommandButtonData* button = PickSlotButton(ids, repStatus, true);
+				if (button)
+				{
+					panel.Buttons.push_back(button);
+				}
+			}
 		}
-		return;
+		else
+		{
+			for (const std::string& id : set->Buttons)
+			{
+				addButton(CommandSetRegistry::GetButton(id));
+			}
+		}
+
+		if (panel.Buttons.empty())
+		{
+			continue;
+		}
+		panel.Columns = set->Columns > 0 ? set->Columns : std::max(1, static_cast<int>(panel.Buttons.size()));
+		panel.Rows = set->Rows > 0 ? set->Rows
+			: (static_cast<int>(panel.Buttons.size()) + panel.Columns - 1) / panel.Columns;
+		const int spacing = ClampInt(set->Spacing, 0, 32);
+		panel.GridWidth = panel.Columns * this->ButtonWidth + (panel.Columns - 1) * spacing;
+		panel.GridHeight = panel.Rows * this->ButtonHeight + (panel.Rows - 1) * spacing;
+		panels.push_back(panel);
 	}
 
-	if (!globalSet || !caster || !casterStatus)
+	if (panels.empty())
 	{
 		for (SkillButton* button : this->GlobalButtons)
 		{
@@ -1054,6 +1224,7 @@ void SkillUIManager::UpdateGlobalPanel()
 			{
 				button->Button = nullptr;
 				button->Subject = nullptr;
+				button->Units.clear();
 				button->Disabled = true;
 			}
 		}
@@ -1061,118 +1232,72 @@ void SkillUIManager::UpdateGlobalPanel()
 		{
 			this->GlobalBar->Disabled = true;
 		}
+		this->GlobalDirty = false;
 		return;
 	}
 
-	const std::vector<TechnoClass*>& units = this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
-	std::vector<CommandButtonData*> chosen{};
-	if (!globalSet->SlotButtons.empty())
+	int totalHeight = 0;
+	for (const GlobalPanelData& panel : panels)
 	{
-		for (const auto& [slotNumber, ids] : globalSet->SlotButtons)
-		{
-			CommandButtonData* picked = nullptr;
-			for (const std::string& id : ids)
-			{
-				CommandButtonData* button = CommandSetRegistry::GetButton(id);
-				if (!button)
-				{
-					continue;
-				}
-				if (button->Action == CommandAction::CastSkill)
-				{
-					SkillTypeData* skill = SkillTypeRegistry::Get(button->SkillId);
-					if (!skill || !casterStatus->HasSkill(button->SkillId)
-						|| casterStatus->EvaluateAvailability(skill) != SkillAvailability::Available)
-					{
-						continue;
-					}
-				}
-				picked = button;
-				break;
-			}
-			if (picked)
-			{
-				chosen.push_back(picked);
-			}
-		}
+		totalHeight += panel.GridHeight;
 	}
-	else
+	totalHeight += static_cast<int>(panels.size() - 1) * this->Spacing;
+	const RectangleStruct& view = DSurface::ViewBounds.get();
+	int cursorY = view.Y + 10;
+	int barX = view.X;
+	int barY = cursorY;
+	int maxX = view.X;
+	int index = 0;
+	bool firstPanel = true;
+	for (const GlobalPanelData& panel : panels)
 	{
-		for (const std::string& id : globalSet->Buttons)
+		const int x = view.X + (view.Width - panel.GridWidth) / 2 + panel.Set->X;
+		if (firstPanel)
 		{
-			CommandButtonData* button = CommandSetRegistry::GetButton(id);
+			barX = x;
+			barY = cursorY;
+			maxX = x + panel.GridWidth;
+			firstPanel = false;
+		}
+		for (size_t i = 0; i < panel.Buttons.size() && index < static_cast<int>(this->GlobalButtons.size()); ++i, ++index)
+		{
+			SkillButton* button = this->GlobalButtons[index];
 			if (!button)
 			{
 				continue;
 			}
-			if (button->Action == CommandAction::CastSkill)
-			{
-				SkillTypeData* skill = SkillTypeRegistry::Get(button->SkillId);
-				if (!skill || !casterStatus->HasSkill(button->SkillId)
-					|| casterStatus->EvaluateAvailability(skill) != SkillAvailability::Available)
-				{
-					continue;
-				}
-			}
-			chosen.push_back(button);
+			const int column = static_cast<int>(i) % std::max(1, panel.Columns);
+			const int row = static_cast<int>(i) / std::max(1, panel.Columns);
+			button->Button = panel.Buttons[i];
+			button->Subject = panel.Units.front();
+			button->Units = panel.Units;
+			button->GlobalPanel = true;
+			button->SetPosition(x + column * (this->ButtonWidth + this->Spacing),
+				cursorY + row * (this->ButtonHeight + this->Spacing));
+			button->SetDimension(this->ButtonWidth, this->ButtonHeight);
+			const bool anyCanCast = button->Button->Action != CommandAction::CastSkill
+				|| AnyUnitCanCast(panel.Units, button->Button);
+			button->CastDisabled = button->Button->Action == CommandAction::CastSkill && !anyCanCast;
+			button->Disabled = false;
+			maxX = std::max(maxX, x + panel.GridWidth);
 		}
+		cursorY += panel.GridHeight + this->Spacing;
 	}
-
-	const int count = static_cast<int>(chosen.size());
-	const int columns = globalSet->Columns > 0 ? globalSet->Columns : std::max(1, count);
-	const int rows = globalSet->Rows > 0 ? globalSet->Rows
-		: (count + columns - 1) / std::max(1, columns);
-	const int spacing = ClampInt(globalSet->Spacing, 0, 32);
-	const int gridWidth = columns * this->ButtonWidth + (columns - 1) * spacing;
-	const int gridHeight = rows * this->ButtonHeight + (rows - 1) * spacing;
-	const RectangleStruct& view = DSurface::ViewBounds.get();
-	const int x = view.X + (view.Width - gridWidth) / 2 + globalSet->X;
-	const int y = view.Y + globalSet->Y + 10;
-
-	for (int i = 0; i < static_cast<int>(this->GlobalButtons.size()); ++i)
+	for (int i = index; i < static_cast<int>(this->GlobalButtons.size()); ++i)
 	{
-		SkillButton* button = this->GlobalButtons[i];
-		if (!button)
+		if (this->GlobalButtons[i])
 		{
-			continue;
+			this->GlobalButtons[i]->Button = nullptr;
+			this->GlobalButtons[i]->Subject = nullptr;
+			this->GlobalButtons[i]->Units.clear();
+			this->GlobalButtons[i]->Disabled = true;
 		}
-		if (i >= count)
-		{
-			button->Button = nullptr;
-			button->Subject = nullptr;
-			button->Disabled = true;
-			continue;
-		}
-		button->Button = chosen[i];
-		button->Subject = caster;
-		button->GlobalPanel = true;
-		const int column = i % std::max(1, columns);
-		const int row = i / std::max(1, columns);
-		button->SetPosition(x + column * (this->ButtonWidth + spacing),
-			y + row * (this->ButtonHeight + spacing));
-		button->SetDimension(this->ButtonWidth, this->ButtonHeight);
-		bool anyCanCast = false;
-		if (button->Button->Action == CommandAction::CastSkill)
-		{
-			for (TechnoClass* unit : this->GlobalUnits)
-			{
-				TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-				SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-				if (status && status->CanCast(button->Button->SkillId))
-				{
-					anyCanCast = true;
-					break;
-				}
-			}
-		}
-		button->CastDisabled = button->Button->Action == CommandAction::CastSkill && !anyCanCast;
-		button->Disabled = false;
 	}
 
 	if (this->GlobalBar)
 	{
-		this->GlobalBar->SetPosition(x - 4, y - 4);
-		this->GlobalBar->SetDimension(gridWidth + 8, gridHeight + 8);
+		this->GlobalBar->SetPosition(barX - 4, barY - 4);
+		this->GlobalBar->SetDimension(std::max(1, maxX - barX) + 8, totalHeight + 8);
 		this->GlobalBar->GlobalPanel = true;
 		this->GlobalBar->Disabled = false;
 	}
@@ -1453,42 +1578,7 @@ void SkillUIManager::Update()
 
 	auto isVisibleButton = [&](CommandButtonData* button, SkillStatus* ownerStatus) -> bool
 	{
-		if (!button || !ownerStatus)
-		{
-			return false;
-		}
-
-		if (button->Action == CommandAction::CastSkill)
-		{
-			if (button->SkillId == 0
-				|| !ownerStatus->HasSkill(button->SkillId)
-				|| !ownerStatus->IsVisible(button->SkillId))
-			{
-				return false;
-			}
-		}
-		else if (button->Action == CommandAction::OpenSet)
-		{
-			if (button->CommandSet.empty())
-			{
-				return false;
-			}
-		}
-		else if (button->Action == CommandAction::Back || button->Action == CommandAction::Cancel)
-		{
-			if (this->SetStack.empty())
-			{
-				return false;
-			}
-		}
-		else
-		{
-			return false;
-		}
-
-		const bool requirementsOk = ownerStatus->CheckRequirements(
-			button->RequireAE, button->RequireMark, button->RequireMode);
-		return requirementsOk || button->OnFail != SkillOnFail::Hide;
+		return IsCommandButtonVisible(button, ownerStatus, !this->SetStack.empty());
 	};
 
 	auto fillBase = [&](CommandSetData* source, SkillStatus* ownerStatus, TechnoClass* owner)
@@ -1509,49 +1599,17 @@ void SkillUIManager::Update()
 			}
 		};
 
-		auto addSlot = [&](int slot, const std::vector<std::string>& ids)
+				auto addSlot = [&](int slot, const std::vector<std::string>& ids)
 		{
 			if (slot < 0 || slot >= this->MaxSlots || occupied[slot])
 			{
 				return;
 			}
-			CommandButtonData* fallback = nullptr;
-			for (const std::string& id : ids)
+			CommandButtonData* button = PickSlotButton(ids, ownerStatus, !this->SetStack.empty());
+			if (button)
 			{
-				CommandButtonData* button = CommandSetRegistry::GetButton(id);
-				if (!button || !isVisibleButton(button, ownerStatus))
-				{
-					continue;
-				}
-				if (button->Action == CommandAction::CastSkill)
-				{
-					SkillTypeData* skill = SkillTypeRegistry::Get(button->SkillId);
-					if (!skill)
-					{
-						continue;
-					}
-					const SkillAvailability availability = ownerStatus->EvaluateAvailability(skill);
-					if (availability == SkillAvailability::Hide)
-					{
-						continue;
-					}
-					if (availability == SkillAvailability::Disable)
-					{
-						if (!fallback)
-						{
-							fallback = button;
-						}
-						continue;
-					}
-				}
-				entries.push_back(SlotEntry{ button, slot, owner });
 				occupied[slot] = true;
-				return;
-			}
-			occupied[slot] = true;
-			if (fallback)
-			{
-				entries.push_back(SlotEntry{ fallback, slot, owner });
+				entries.push_back(SlotEntry{ button, slot, owner });
 			}
 		};
 
@@ -1585,49 +1643,17 @@ void SkillUIManager::Update()
 			entries.push_back(SlotEntry{ button, slot, owner });
 		};
 
-		auto addSlot = [&](int slot, const std::vector<std::string>& ids)
+				auto addSlot = [&](int slot, const std::vector<std::string>& ids)
 		{
 			if (slot < 0 || slot >= this->MaxSlots || occupied[slot])
 			{
 				return;
 			}
-			CommandButtonData* fallback = nullptr;
-			for (const std::string& id : ids)
+			CommandButtonData* button = PickSlotButton(ids, ownerStatus, !this->SetStack.empty());
+			if (button)
 			{
-				CommandButtonData* button = CommandSetRegistry::GetButton(id);
-				if (!button || !isVisibleButton(button, ownerStatus))
-				{
-					continue;
-				}
-				if (button->Action == CommandAction::CastSkill)
-				{
-					SkillTypeData* skill = SkillTypeRegistry::Get(button->SkillId);
-					if (!skill)
-					{
-						continue;
-					}
-					const SkillAvailability availability = ownerStatus->EvaluateAvailability(skill);
-					if (availability == SkillAvailability::Hide)
-					{
-						continue;
-					}
-					if (availability == SkillAvailability::Disable)
-					{
-						if (!fallback)
-						{
-							fallback = button;
-						}
-						continue;
-					}
-				}
-				entries.push_back(SlotEntry{ button, slot, owner });
 				occupied[slot] = true;
-				return;
-			}
-			occupied[slot] = true;
-			if (fallback)
-			{
-				entries.push_back(SlotEntry{ fallback, slot, owner });
+				entries.push_back(SlotEntry{ button, slot, owner });
 			}
 		};
 
@@ -1829,30 +1855,9 @@ void SkillUIManager::Update()
 
 	auto anySelectedCanCast = [&](CommandButtonData* data) -> bool
 	{
-		if (!data || data->SkillId == 0)
-		{
-			return false;
-		}
-
 		const std::vector<TechnoClass*>& units =
 			this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
-		for (TechnoClass* unit : units)
-		{
-			if (!unit)
-			{
-				continue;
-			}
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (status
-				&& status->HasSkill(data->SkillId)
-				&& status->CheckRequirements(data->RequireAE, data->RequireMark, data->RequireMode)
-				&& status->CanCast(data->SkillId))
-			{
-				return true;
-			}
-		}
-		return false;
+		return AnyUnitCanCast(units, data);
 	};
 
 	for (int i = 0; i < static_cast<int>(this->Buttons.size()); ++i)
@@ -1909,14 +1914,13 @@ void SkillUIManager::Update()
 	this->Visible = true;
 }
 
-void SkillUIManager::OnButtonClick(int slot)
+void SkillUIManager::OnButtonClick(SkillButton* button)
 {
-	const std::vector<SkillButton*>& panelButtons = this->GlobalClick ? this->GlobalButtons : this->Buttons;
-	if (slot < 0 || slot >= static_cast<int>(panelButtons.size()))
+	if (!button || !button->Button || !button->Subject)
 	{
 		return;
 	}
-	if (!this->GlobalClick && !this->Visible)
+	if (!this->Visible && button->Units.empty())
 	{
 		return;
 	}
@@ -1926,11 +1930,29 @@ void SkillUIManager::OnButtonClick(int slot)
 		this->CancelTargeting();
 	}
 
-	SkillButton* button = this->GlobalClick ? this->GlobalButtons[slot] : this->Buttons[slot];
-	if (!button || !button->Button || !button->Subject)
+	const bool overrideUnits = !button->Units.empty();
+	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
+	const std::vector<TechnoClass*> savedActive = this->ActiveUnits;
+	if (overrideUnits)
 	{
-		return;
+		this->SelectedUnits = button->Units;
+		this->ActiveUnits = button->Units;
 	}
+	struct UnitRestore
+	{
+		SkillUIManager* Manager;
+		bool Active;
+		std::vector<TechnoClass*> Selected;
+		std::vector<TechnoClass*> Units;
+		~UnitRestore()
+		{
+			if (Active)
+			{
+				Manager->SelectedUnits = Selected;
+				Manager->ActiveUnits = Units;
+			}
+		}
+	} restore{ this, overrideUnits, savedSelected, savedActive };
 
 	switch (button->Button->Action)
 	{
@@ -1986,7 +2008,7 @@ void SkillUIManager::OnButtonClick(int slot)
 		for (SkillStatus* status : statuses)
 		{
 			if (status->GetProductionState(button->Button->SkillId)
-				!= SkillProductionState::Ready)
+				!= SkillProductionState::Ready || status->HasPendingCast())
 			{
 				continue;
 			}
@@ -1996,7 +2018,17 @@ void SkillUIManager::OnButtonClick(int slot)
 				const SkillTypeData* next = SkillTypeRegistry::Get(nextSkill);
 				if (next)
 				{
+					const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
+					const std::vector<TechnoClass*> savedActive = this->ActiveUnits;
+					this->SelectedUnits.clear();
+					this->ActiveUnits.clear();
+					if (status->pTechno)
+					{
+						this->ActiveUnits.push_back(status->pTechno);
+					}
 					this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2);
+					this->SelectedUnits = savedSelected;
+					this->ActiveUnits = savedActive;
 					return;
 				}
 			}
@@ -2085,43 +2117,41 @@ void SkillUIManager::OnButtonClick(int slot)
 	}
 }
 
-void SkillUIManager::OnGlobalButtonClick(int slot)
+void SkillUIManager::OnButtonRightClick(SkillButton* button)
 {
-	if (slot < 0 || slot >= static_cast<int>(this->GlobalButtons.size()))
-	{
-		return;
-	}
-	SkillButton* button = this->GlobalButtons[slot];
-	if (!button || !button->Subject)
-	{
-		Debug::Log("[SkillUI] global click rejected slot=%d button=%p subject=%p\n",
-			slot, button, button ? button->Subject : nullptr);
-		return;
-	}
-
-	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
-	const std::vector<TechnoClass*> savedActive = this->ActiveUnits;
-	this->SelectedUnits = this->GlobalUnits;
-	this->ActiveUnits = this->GlobalUnits;
-	this->GlobalClick = true;
-	this->OnButtonClick(slot);
-	this->GlobalClick = false;
-	this->SelectedUnits = savedSelected;
-	this->ActiveUnits = savedActive;
-	SkillUIManager::InvalidateGlobalPanel();
-}
-void SkillUIManager::OnButtonRightClick(int slot)
-{
-	if (!this->Visible || slot < 0 || slot >= static_cast<int>(this->Buttons.size()))
-	{
-		return;
-	}
-
-	SkillButton* button = this->Buttons[slot];
 	if (!button || !button->Button || button->Button->Action != CommandAction::CastSkill)
 	{
 		return;
 	}
+	if (!this->Visible && button->Units.empty())
+	{
+		return;
+	}
+	SkillUIManager::InvalidateGlobalPanel();
+
+	const bool overrideUnits = !button->Units.empty();
+	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
+	const std::vector<TechnoClass*> savedActive = this->ActiveUnits;
+	if (overrideUnits)
+	{
+		this->SelectedUnits = button->Units;
+		this->ActiveUnits = button->Units;
+	}
+	struct UnitRestore
+	{
+		SkillUIManager* Manager;
+		bool Active;
+		std::vector<TechnoClass*> Selected;
+		std::vector<TechnoClass*> Units;
+		~UnitRestore()
+		{
+			if (Active)
+			{
+				Manager->SelectedUnits = Selected;
+				Manager->ActiveUnits = Units;
+			}
+		}
+	} restore{ this, overrideUnits, savedSelected, savedActive };
 
 	const SkillTypeData* skill = SkillTypeRegistry::Get(button->Button->SkillId);
 	if (skill && skill->Type == SkillType::Production)
@@ -2171,31 +2201,52 @@ void SkillUIManager::OnButtonRightClick(int slot)
 			return;
 		}
 
+		std::vector<SkillStatus*> ready{};
+		std::vector<SkillStatus*> active{};
 		for (SkillStatus* status : statuses)
 		{
 			const SkillProductionState state = status->GetProductionState(button->Button->SkillId);
+			if (state == SkillProductionState::Ready)
+			{
+				ready.push_back(status);
+			}
+			else if (state != SkillProductionState::Idle)
+			{
+				active.push_back(status);
+			}
+		}
+
+		if (!ready.empty())
+		{
+			SkillStatus* target = ready[static_cast<size_t>(std::rand()) % ready.size()];
+			target->CancelProduction(button->Button->SkillId);
+			return;
+		}
+
+		if (!active.empty())
+		{
+			SkillStatus* target = active[static_cast<size_t>(std::rand()) % active.size()];
+			const SkillProductionState state = target->GetProductionState(button->Button->SkillId);
 			switch (state)
 			{
 			case SkillProductionState::Producing:
-				status->SuspendProduction(button->Button->SkillId, true);
+			case SkillProductionState::OnHoldNoFunds:
+				target->SuspendProduction(button->Button->SkillId, true);
 				break;
 			case SkillProductionState::OnHoldManual:
-				status->CancelProduction(button->Button->SkillId);
-				break;
-			case SkillProductionState::OnHoldNoFunds:
-				status->SuspendProduction(button->Button->SkillId, true);
-				break;
-			case SkillProductionState::Ready:
-				status->CancelProduction(button->Button->SkillId);
-				break;
-			case SkillProductionState::Idle:
-				if (skill->AutoCast)
-				{
-					status->SetAutoCastEnabled(button->Button->SkillId, true);
-				}
+				target->CancelProduction(button->Button->SkillId);
 				break;
 			default:
 				break;
+			}
+			return;
+		}
+
+		for (SkillStatus* status : statuses)
+		{
+			if (skill->AutoCast)
+			{
+				status->SetAutoCastEnabled(button->Button->SkillId, true);
 			}
 		}
 		return;
@@ -2381,6 +2432,63 @@ void SkillUIManager::BeginPlacement(uint64_t skillId)
 	if (this->TargetingUnits.empty())
 	{
 		return;
+	}
+
+	if (this->TargetingUnits.size() > 1)
+	{
+		std::vector<TechnoClass*> available{};
+		for (TechnoClass* unit : this->TargetingUnits)
+		{
+			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (status && !status->HasPendingCast())
+			{
+				available.push_back(unit);
+			}
+		}
+		if (available.empty())
+		{
+			return;
+		}
+		TechnoClass* chosen = nullptr;
+		if (data->SelectCaster == SkillSelectCaster::Nearest)
+		{
+			CellStruct anchor{};
+			if (this->Subject)
+			{
+				anchor = CellClass::Coord2Cell(this->Subject->GetCoords());
+			}
+			if (WWMouseClass* mouse = WWMouseClass::Instance)
+			{
+				if (CellClass* cell = MapClass::Instance->GetTargetCell(mouse->XY1))
+				{
+					anchor = cell->MapCoords;
+				}
+			}
+			const CoordStruct anchorPos = CellClass::Cell2Coord(anchor);
+			double nearestDistance = 0.0;
+			for (TechnoClass* unit : available)
+			{
+				const CoordStruct pos = unit->GetCoords();
+				const double dx = static_cast<double>(pos.X - anchorPos.X);
+				const double dy = static_cast<double>(pos.Y - anchorPos.Y);
+				const double distance = dx * dx + dy * dy;
+				if (!chosen || distance < nearestDistance)
+				{
+					chosen = unit;
+					nearestDistance = distance;
+				}
+			}
+		}
+		else
+		{
+			chosen = available[static_cast<size_t>(std::rand()) % available.size()];
+		}
+		this->TargetingUnits.clear();
+		if (chosen)
+		{
+			this->TargetingUnits.push_back(chosen);
+		}
 	}
 
 	this->Targeting = false;

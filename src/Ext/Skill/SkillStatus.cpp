@@ -895,10 +895,28 @@ void SkillStatus::CancelProduction(uint64_t skillId)
 		return;
 	}
 	auto& prod = it->second;
+	if (prod.State == SkillProductionState::Ready)
+	{
+		if (prod.ReadyCount > 0)
+		{
+			--prod.ReadyCount;
+			if (prod.TotalCost > 0 && this->pTechno && this->pTechno->Owner)
+			{
+				this->pTechno->Owner->GiveMoney(prod.TotalCost);
+			}
+		}
+		if (prod.ReadyCount <= 0)
+		{
+			prod.ReadyNextSkill = 0;
+			prod.State = SkillProductionState::Idle;
+		}
+		this->PlayEVA("EVA_Canceled");
+		return;
+	}
+
 	if (prod.State == SkillProductionState::Producing
 		|| prod.State == SkillProductionState::OnHoldManual
-		|| prod.State == SkillProductionState::OnHoldNoFunds
-		|| prod.State == SkillProductionState::Ready)
+		|| prod.State == SkillProductionState::OnHoldNoFunds)
 	{
 		if (prod.Paid > 0 && this->pTechno && this->pTechno->Owner)
 		{
@@ -908,6 +926,7 @@ void SkillStatus::CancelProduction(uint64_t skillId)
 		prod.Progress = 0;
 		prod.Paid = 0;
 		prod.Balance = prod.TotalCost;
+		prod.ProducingActive = false;
 		this->PlayEVA("EVA_Canceled");
 	}
 }
