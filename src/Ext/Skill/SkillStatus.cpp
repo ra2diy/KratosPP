@@ -586,6 +586,23 @@ int SkillStatus::GetProductionReadyCount(uint64_t skillId) const
 	return it == this->Productions.end() ? 0 : it->second.ReadyCount;
 }
 
+bool SkillStatus::CanExecuteReadyNext(uint64_t nextSkillId) const
+{
+	bool linked = false;
+	for (const auto& [productionId, prod] : this->Productions)
+	{
+		if (prod.ReadyNextSkill == nextSkillId)
+		{
+			linked = true;
+			if (prod.ReadyCount > 0)
+			{
+				return true;
+			}
+		}
+	}
+	return !linked;
+}
+
 int SkillStatus::GetReadyNextCount(uint64_t nextSkillId) const
 {
 	int count = 0;
@@ -967,7 +984,6 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 		}
 		if (prod.ReadyCount <= 0 && !prod.ProducingActive)
 		{
-			prod.ReadyNextSkill = 0;
 			prod.State = SkillProductionState::Idle;
 		}
 		break;
@@ -1079,6 +1095,10 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 				this->pTechno, this->pTechno->Owner);
 		}
 	}
+	if (it->second.ReadyCount > 0)
+	{
+		--it->second.ReadyCount;
+	}
 	if (data->MaxCharges > 0)
 	{
 		SkillRuntime* runtime = this->GetRuntime(skillId);
@@ -1087,7 +1107,15 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 			--runtime->ChargeCount;
 		}
 	}
-	it->second.State = SkillProductionState::Idle;
+	if (it->second.ReadyCount > 0)
+	{
+		it->second.State = SkillProductionState::Ready;
+	}
+	else
+	{
+		it->second.ReadyNextSkill = 0;
+		it->second.State = SkillProductionState::Idle;
+	}
 	it->second.Progress = 0;
 	it->second.Paid = 0;
 	it->second.Balance = it->second.TotalCost;
@@ -1814,6 +1842,12 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 {
 	if (!data || spawnType.empty() || !this->pTechno || !this->pTechno->Owner)
 	{
+		return;
+	}
+
+	if (this->IsReadyNextBlocked(data->Id))
+	{
+		this->PlayEVA("EVA_CannotDeployHere");
 		return;
 	}
 

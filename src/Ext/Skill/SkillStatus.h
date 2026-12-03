@@ -82,6 +82,7 @@ public:
 	bool IsProductionActive(uint64_t skillId) const;
 	bool IsReadyNextBlocked(uint64_t nextSkillId) const;
 	bool HasReadyNext(uint64_t nextSkillId) const;
+	bool CanExecuteReadyNext(uint64_t nextSkillId) const;
 	int GetReadyNextCount(uint64_t nextSkillId) const;
 	int GetSHPBodyFrame(TechnoClass* unit) const;
 	int GetInfantryActionFrame(InfantryClass* infantry) const;
