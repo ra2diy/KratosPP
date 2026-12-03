@@ -255,6 +255,12 @@ static void FilterCasterUnits(const SkillTypeData* skill,
 		{
 			continue;
 		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (!status || !status->CanExecuteReadyNext(skill->Id))
+		{
+			continue;
+		}
 		const CoordStruct pos = unit->GetCoords();
 		const double dx = static_cast<double>(pos.X - target.X);
 		const double dy = static_cast<double>(pos.Y - target.Y);
@@ -323,7 +329,25 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
-	const bool noCharges = cast && skill && skill->MaxCharges > 0 && runtime->ChargeCount <= 0;
+	int totalCharges = runtime ? runtime->ChargeCount : 0;
+	if (cast && skill && skill->MaxCharges > 0)
+	{
+		const std::vector<TechnoClass*>& chargeUnits = SkillUIManager::Instance.SelectedUnits.empty()
+			? SkillUIManager::Instance.ActiveUnits : SkillUIManager::Instance.SelectedUnits;
+		int sum = 0;
+		for (TechnoClass* unit : chargeUnits)
+		{
+			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(skillId) : nullptr;
+			if (unitRuntime)
+			{
+				sum += unitRuntime->ChargeCount;
+			}
+		}
+		totalCharges = sum;
+	}
+	const bool noCharges = cast && skill && skill->MaxCharges > 0 && totalCharges <= 0;
 	const bool isProduction = cast && skill && skill->Type == SkillType::Production;
 	const SkillProductionState prodState = isProduction
 		? status->GetProductionState(skillId) : SkillProductionState::Idle;
@@ -530,7 +554,7 @@ bool SkillButton::Draw(bool forced)
 
 	if (cast && skill->MaxCharges > 0)
 	{
-		std::wstring charges = L"x" + std::to_wstring(runtime->ChargeCount);
+		std::wstring charges = L"x" + std::to_wstring(totalCharges);
 		const int boxWidth = 6 * static_cast<int>(charges.size()) + 4;
 		RectangleStruct bg{ this->X + this->Width - boxWidth - 2, this->Y + this->Height - 14, boxWidth, 12 };
 		surface->FillRect(&bg, Drawing::RGB_To_Int(0, 0, 0));
