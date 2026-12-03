@@ -685,6 +685,32 @@ void SkillStatus::StartProduction(uint64_t skillId)
 		data->ProductionBuildTimeMultiplier, data->CostMoney);
 }
 
+void SkillStatus::AddProductionOrder(uint64_t skillId)
+{
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data)
+	{
+		return;
+	}
+
+	auto it = this->Productions.find(skillId);
+	if (it == this->Productions.end())
+	{
+		this->StartProduction(skillId);
+		return;
+	}
+
+	if (it->second.State == SkillProductionState::Idle)
+	{
+		this->StartProduction(skillId);
+		return;
+	}
+
+	this->ProductionQueues[data->QueueName].push_back(skillId);
+	Debug::Log("[SkillProduction] [%s] queued in [%s] size=%d\n",
+		data->ID.c_str(), data->QueueName.c_str(),
+		static_cast<int>(this->ProductionQueues[data->QueueName].size()));
+}
 void SkillStatus::SuspendProduction(uint64_t skillId, bool manual)
 {
 	auto it = this->Productions.find(skillId);
@@ -817,6 +843,17 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 		{
 			prod.ReadyNextSkill = 0;
 			prod.State = SkillProductionState::Idle;
+			SkillTypeData* productionData = SkillTypeRegistry::Get(productionId);
+			if (productionData)
+			{
+				auto& queue = this->ProductionQueues[productionData->QueueName];
+				if (!queue.empty())
+				{
+					const uint64_t nextSkill = queue.front();
+					queue.pop_front();
+					this->StartProduction(nextSkill);
+				}
+			}
 			break;
 		}
 	}
