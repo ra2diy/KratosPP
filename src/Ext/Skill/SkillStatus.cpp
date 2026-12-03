@@ -1,6 +1,7 @@
 #include <GameClasses.h>
 #include "SkillStatus.h"
 #include <Ext/Skill/SkillUI.h>
+#include <Ext/Skill/CommandUI.h>
 
 #include <algorithm>
 #include <cstring>
@@ -520,10 +521,11 @@ void SkillStatus::Clean()
 
 void SkillStatus::RebuildRuntimes()
 {
-	if (this->Runtimes.size() > 0)
+	if (this->RuntimesInitialized)
 	{
 		return;
 	}
+	this->RuntimesInitialized = true;
 
 	if (!this->pTechno || !this->pTechno->GetTechnoType())
 	{
@@ -1319,6 +1321,111 @@ void SkillStatus::UpdateProductions()
 bool SkillStatus::HasSkill(uint64_t skillId) const
 {
 	return this->Runtimes.find(skillId) != this->Runtimes.end();
+}
+
+bool SkillStatus::GrantSkill(const std::string& skill)
+{
+	SkillTypeData* data = SkillTypeRegistry::GetOrRegister(skill);
+	if (!data)
+	{
+		return false;
+	}
+	if (this->Runtimes.find(data->Id) == this->Runtimes.end())
+	{
+		SkillRuntime runtime{};
+		runtime.SkillId = data->Id;
+		runtime.Order = static_cast<int>(this->Runtimes.size());
+		runtime.Cooldown = std::max(0, data->InitialCooldown);
+		runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
+		if (data->MaxCharges > 0)
+		{
+			runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
+			runtime.RechargeTimer = data->ChargeTime;
+		}
+		this->Runtimes[data->Id] = runtime;
+	}
+	SkillUIManager::InvalidateGlobalPanel();
+	return true;
+}
+
+bool SkillStatus::GrantCommandSet(const std::string& commandSet)
+{
+	if (commandSet.empty())
+	{
+		return false;
+	}
+	CommandSetRegistry::GetOrRegister(commandSet);
+	if (std::find(this->GrantedCommandSets.begin(), this->GrantedCommandSets.end(), commandSet)
+		== this->GrantedCommandSets.end())
+	{
+		this->GrantedCommandSets.push_back(commandSet);
+	}
+	SkillUIManager::InvalidateGlobalPanel();
+	return true;
+}
+
+bool SkillStatus::RevokeCommandSet(const std::string& commandSet)
+{
+	const auto it = std::find(this->GrantedCommandSets.begin(), this->GrantedCommandSets.end(), commandSet);
+	if (it == this->GrantedCommandSets.end())
+	{
+		return false;
+	}
+	this->GrantedCommandSets.erase(it);
+	SkillUIManager::InvalidateGlobalPanel();
+	return true;
+}
+
+bool SkillStatus::RevokeSkill(uint64_t skillId)
+{
+	const bool existed = this->Runtimes.erase(skillId) > 0;
+	this->Productions.erase(skillId);
+	for (auto it = this->ProductionQueues.begin(); it != this->ProductionQueues.end();)
+	{
+		auto& queue = it->second;
+		queue.erase(std::remove(queue.begin(), queue.end(), skillId), queue.end());
+		it = queue.empty() ? this->ProductionQueues.erase(it) : std::next(it);
+	}
+	if (this->Pending.Active && this->Pending.SkillId == skillId)
+	{
+		this->CancelPendingCast();
+	}
+	SkillUIManager::InvalidateGlobalPanel();
+	return existed;
+}
+
+bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
+{
+	this->Runtimes[skillId] = runtime;
+	SkillUIManager::InvalidateGlobalPanel();
+	return true;
+}
+
+void SkillStatus::SetSkillCooldown(uint64_t skillId, int cooldown)
+{
+	SkillRuntime* runtime = this->GetRuntime(skillId);
+	if (runtime)
+	{
+		runtime->Cooldown = std::max(0, cooldown);
+		SkillUIManager::InvalidateGlobalPanel();
+	}
+}
+
+void SkillStatus::SetSkillCharges(uint64_t skillId, int charges)
+{
+	SkillRuntime* runtime = this->GetRuntime(skillId);
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (runtime && data)
+	{
+		const int maxCharges = std::max(0, data->MaxCharges);
+		runtime->ChargeCount = std::clamp(charges, 0, maxCharges);
+		SkillUIManager::InvalidateGlobalPanel();
+	}
+}
+
+std::vector<std::string> SkillStatus::GetGrantedCommandSets() const
+{
+	return this->GrantedCommandSets;
 }
 
 SkillRuntime* SkillStatus::GetRuntime(uint64_t skillId)

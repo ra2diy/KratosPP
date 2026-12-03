@@ -49,6 +49,7 @@ public:
 
 	bool IsHovering = false;
 	bool GlobalPanel = false;
+	bool ExtraPanel = false;
 };
 
 class SkillUIManager
@@ -60,6 +61,7 @@ public:
 	void InitIO();
 	void Update();
 	void UpdateGlobalPanel();
+	void UpdateExtraPanel(SkillStatus* status, TechnoClass* subject);
 	static void InvalidateGlobalPanel();
 
 	void OnButtonClick(SkillButton* button);
@@ -86,6 +88,8 @@ public:
 	SkillButton* CurrentButton = nullptr;
 	SkillBar* Bar = nullptr;
 	SkillBar* GlobalBar = nullptr;
+	SkillBar* ExtraBar = nullptr;
+	std::vector<SkillButton*> ExtraButtons{};
 	std::vector<SkillButton*> GlobalButtons{};
 	bool GlobalSetsRegistered = false;
 	bool GlobalDirty = true;

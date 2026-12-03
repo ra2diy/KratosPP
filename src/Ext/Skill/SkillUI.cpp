@@ -888,7 +888,8 @@ bool SkillBar::Draw(bool forced)
 	surface->DrawRect(&rect, Drawing::RGB_To_Int(80, 80, 80));
 
 	const std::vector<SkillButton*>& buttons = this->GlobalPanel
-		? SkillUIManager::Instance.GlobalButtons : SkillUIManager::Instance.Buttons;
+		? SkillUIManager::Instance.GlobalButtons
+		: (this->ExtraPanel ? SkillUIManager::Instance.ExtraButtons : SkillUIManager::Instance.Buttons);
 	for (SkillButton* button : buttons)
 	{
 		if (button)
@@ -934,6 +935,22 @@ void SkillUIManager::InitClear()
 		GScreenRemoveButton(GScreenClass::Instance.get(), this->Bar);
 		GameDelete(this->Bar);
 		this->Bar = nullptr;
+	}
+
+	for (SkillButton* button : this->ExtraButtons)
+	{
+		if (button)
+		{
+			GScreenRemoveButton(GScreenClass::Instance.get(), button);
+			GameDelete(button);
+		}
+	}
+	this->ExtraButtons.clear();
+	if (this->ExtraBar)
+	{
+		GScreenRemoveButton(GScreenClass::Instance.get(), this->ExtraBar);
+		GameDelete(this->ExtraBar);
+		this->ExtraBar = nullptr;
 	}
 
 	for (SkillButton* button : this->GlobalButtons)
@@ -1012,6 +1029,27 @@ void SkillUIManager::InitIO()
 		this->GlobalBar->Disabled = true;
 		GScreenAddButton(GScreenClass::Instance.get(), this->GlobalBar);
 	}
+	this->ExtraBar = GameCreate<SkillBar>(0, 0, 10, 10);
+	if (this->ExtraBar)
+	{
+		this->ExtraBar->Zap();
+		this->ExtraBar->ExtraPanel = true;
+		this->ExtraBar->Disabled = true;
+		GScreenAddButton(GScreenClass::Instance.get(), this->ExtraBar);
+	}
+	for (int i = 0; i < this->MaxSlots; ++i)
+	{
+		SkillButton* button = GameCreate<SkillButton>(i, 0, 0, this->ButtonWidth, this->ButtonHeight);
+		if (!button)
+		{
+			continue;
+		}
+		button->Zap();
+		button->Button = nullptr;
+		button->Disabled = true;
+		GScreenAddButton(GScreenClass::Instance.get(), button);
+		this->ExtraButtons.push_back(button);
+	}
 	for (int i = 0; i < this->MaxSlots; ++i)
 	{
 		SkillButton* button = GameCreate<SkillButton>(i, 0, 0, this->ButtonWidth, this->ButtonHeight);
@@ -1041,6 +1079,20 @@ void SkillUIManager::Hide()
 	{
 		this->Bar->Disabled = true;
 	}
+	if (this->ExtraBar)
+	{
+		this->ExtraBar->Disabled = true;
+	}
+	for (SkillButton* button : this->ExtraButtons)
+	{
+		if (button)
+		{
+			button->Button = nullptr;
+			button->Subject = nullptr;
+			button->Units.clear();
+			button->Disabled = true;
+		}
+	}
 	for (SkillButton* button : this->Buttons)
 	{
 		if (button)
@@ -1055,6 +1107,129 @@ void SkillUIManager::Hide()
 void SkillUIManager::InvalidateGlobalPanel()
 {
 	SkillUIManager::Instance.GlobalDirty = true;
+}
+
+void SkillUIManager::UpdateExtraPanel(SkillStatus* status, TechnoClass* subject)
+{
+	Debug::Log("[SkillAE] extra update status=%p subject=%p\n", status, subject);
+	if (this->ExtraBar)
+	{
+		this->ExtraBar->Disabled = true;
+	}
+	for (SkillButton* button : this->ExtraButtons)
+	{
+		if (button)
+		{
+			button->Button = nullptr;
+			button->Subject = nullptr;
+			button->Units.clear();
+			button->Disabled = true;
+		}
+	}
+	if (!status || !subject)
+	{
+		return;
+	}
+	const std::vector<std::string> grantedSets = status->GetGrantedCommandSets();
+	Debug::Log("[SkillAE] extra panel subject=%p grantedSets=%d\n",
+		subject, static_cast<int>(grantedSets.size()));
+
+	CommandSetData* set = nullptr;
+	for (const std::string& id : status->GetGrantedCommandSets())
+	{
+		CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
+		if (!candidate || candidate->Scope != CommandScope::Unit || candidate->IsGlobal)
+		{
+			continue;
+		}
+		if (!set || candidate->Priority > set->Priority)
+		{
+			set = candidate;
+		}
+	}
+	if (!set)
+	{
+		Debug::Log("[SkillAE] extra panel no valid set\n");
+		return;
+	}
+
+	std::vector<CommandButtonData*> chosen{};
+	if (!set->SlotButtons.empty())
+	{
+		for (const auto& [slotNumber, ids] : set->SlotButtons)
+		{
+			CommandButtonData* button = PickSlotButton(ids, status, true);
+			if (button)
+			{
+				chosen.push_back(button);
+			}
+		}
+	}
+	else
+	{
+		for (const std::string& id : set->Buttons)
+		{
+			CommandButtonData* button = CommandSetRegistry::GetButton(id);
+			if (button && IsCommandButtonVisible(button, status, true))
+			{
+				chosen.push_back(button);
+			}
+		}
+	}
+	Debug::Log("[SkillAE] extra panel set=%s chosen=%d\n",
+		set->ID.c_str(), static_cast<int>(chosen.size()));
+	if (chosen.empty())
+	{
+		return;
+	}
+
+	const int count = static_cast<int>(chosen.size());
+	const int columns = set->Columns > 0 ? set->Columns : std::max(1, count);
+	const int rows = set->Rows > 0 ? set->Rows : (count + columns - 1) / columns;
+	const int spacing = ClampInt(set->Spacing, 0, 32);
+	const int gridWidth = columns * this->ButtonWidth + (columns - 1) * spacing;
+	const int gridHeight = rows * this->ButtonHeight + (rows - 1) * spacing;
+	const RectangleStruct& view = DSurface::ViewBounds.get();
+	const int right = this->BarW > 0 ? this->BarX + this->BarW : view.X + view.Width - 8;
+	const int bottom = this->BarH > 0 ? this->BarY : view.Y + view.Height - 8;
+	const int x = right - gridWidth;
+	const int y = bottom - gridHeight - 6;
+
+	for (int i = 0; i < static_cast<int>(this->ExtraButtons.size()); ++i)
+	{
+		SkillButton* button = this->ExtraButtons[i];
+		if (!button)
+		{
+			continue;
+		}
+		if (i >= count)
+		{
+			button->Button = nullptr;
+			button->Subject = nullptr;
+			button->Units.clear();
+			button->Disabled = true;
+			continue;
+		}
+		const int column = i % std::max(1, columns);
+		const int row = i / std::max(1, columns);
+		button->Button = chosen[i];
+		button->Subject = subject;
+		button->Units = { subject };
+		button->SetPosition(x + column * (this->ButtonWidth + spacing),
+			y + row * (this->ButtonHeight + spacing));
+		button->SetDimension(this->ButtonWidth, this->ButtonHeight);
+		button->CastDisabled = chosen[i]->Action == CommandAction::CastSkill
+			&& !AnyUnitCanCast(button->Units, chosen[i]);
+		button->Disabled = false;
+	}
+
+	if (this->ExtraBar)
+	{
+		this->ExtraBar->SetPosition(x - 4, y - 4);
+		this->ExtraBar->SetDimension(gridWidth + 8, gridHeight + 8);
+		this->ExtraBar->ExtraPanel = true;
+		this->ExtraBar->Disabled = false;
+	}
 }
 
 void SkillUIManager::UpdateGlobalPanel()
@@ -1604,15 +1779,15 @@ void SkillUIManager::Update()
 	}
 
 	TechnoTypeExt::TypeData* typeData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(subject->GetTechnoType());
-	if (!typeData || typeData->CommandSets.empty())
+	const std::vector<std::string> grantedSets = status->GetGrantedCommandSets();
+	if ((!typeData || typeData->CommandSets.empty()) && grantedSets.empty())
 	{
 		this->Hide();
 		return;
 	}
 
-
 	CommandSetData* set = this->CurrentSet;
-	if (!set)
+	if (!set && typeData)
 	{
 		for (const auto& setId : typeData->CommandSets)
 		{
@@ -1630,8 +1805,22 @@ void SkillUIManager::Update()
 
 	if (!set)
 	{
-		this->Hide();
-		return;
+		static CommandSetData fallback{};
+		fallback.ID = "__DefaultUnitSet";
+		fallback.Scope = CommandScope::Unit;
+		fallback.Layout = CommandLayout::Grid;
+		fallback.ScreenAnchor = "BottomRight";
+		fallback.X = -8;
+		fallback.Y = -8;
+		fallback.ButtonWidth = 60;
+		fallback.ButtonHeight = 48;
+		fallback.Columns = 1;
+		fallback.Rows = 1;
+		fallback.Spacing = 4;
+		set = &fallback;
+		Debug::Log("[SkillAE] use default unit panel subject=%s granted=%d\n",
+			subject->GetTechnoType() ? subject->GetTechnoType()->ID : "none",
+			static_cast<int>(grantedSets.size()));
 	}
 
 	if (set->Scope == CommandScope::Unit
@@ -1837,7 +2026,7 @@ void SkillUIManager::Update()
 			fillLower(other.Set, other.Status, other.Subject);
 		}
 	}
-	if (entries.empty())
+	if (entries.empty() && grantedSets.empty())
 	{
 		this->Hide();
 		return;
@@ -1851,7 +2040,7 @@ void SkillUIManager::Update()
 			slotCount = i + 1;
 		}
 	}
-	if (slotCount <= 0)
+	if (slotCount <= 0 && grantedSets.empty())
 	{
 		this->Hide();
 		return;
@@ -1886,8 +2075,9 @@ void SkillUIManager::Update()
 	const int buttonWidth = ClampInt(set->ButtonWidth, 16, 128);
 	const int buttonHeight = ClampInt(set->ButtonHeight, 16, 128);
 	const int spacing = ClampInt(set->Spacing, 0, 32);
-	const int gridWidth = columns * buttonWidth + (columns - 1) * spacing;
-	const int gridHeight = rows * buttonHeight + (rows - 1) * spacing;
+	const bool noBasePanel = entries.empty() && set->ID == "__DefaultUnitSet";
+	const int gridWidth = noBasePanel ? 0 : columns * buttonWidth + (columns - 1) * spacing;
+	const int gridHeight = noBasePanel ? 0 : rows * buttonHeight + (rows - 1) * spacing;
 
 	const RectangleStruct& view = DSurface::ViewBounds.get();
 	int x = view.X + set->X;
@@ -1925,14 +2115,14 @@ void SkillUIManager::Update()
 
 	this->BarX = x - 4;
 	this->BarY = y - 4;
-	this->BarW = gridWidth + 8;
-	this->BarH = gridHeight + 8;
+	this->BarW = noBasePanel ? 0 : gridWidth + 8;
+	this->BarH = noBasePanel ? 0 : gridHeight + 8;
 
 	if (this->Bar)
 	{
 		this->Bar->SetPosition(this->BarX, this->BarY);
-		this->Bar->SetDimension(this->BarW, this->BarH);
-		this->Bar->Disabled = false;
+		this->Bar->SetDimension(std::max(0, this->BarW), std::max(0, this->BarH));
+		this->Bar->Disabled = noBasePanel;
 	}
 
 	auto anySelectedCanCast = [&](CommandButtonData* data) -> bool
@@ -1991,6 +2181,7 @@ void SkillUIManager::Update()
 		}
 	}
 
+	this->UpdateExtraPanel(status, subject);
 	this->Subject = subject;
 	this->CurrentSet = set;
 	this->Visible = true;
@@ -3395,6 +3586,15 @@ bool SkillUIManager::IsMouseOver() const
 	if (this->Visible && this->Bar
 		&& point.X >= this->BarX && point.X < this->BarX + this->BarW
 		&& point.Y >= this->BarY && point.Y < this->BarY + this->BarH)
+	{
+		return true;
+	}
+
+	if (this->ExtraBar && !this->ExtraBar->Disabled
+		&& point.X >= this->ExtraBar->X
+		&& point.X < this->ExtraBar->X + this->ExtraBar->Width
+		&& point.Y >= this->ExtraBar->Y
+		&& point.Y < this->ExtraBar->Y + this->ExtraBar->Height)
 	{
 		return true;
 	}

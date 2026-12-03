@@ -149,8 +149,9 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 		return nullptr;
 	}
 
-	Debug::Log("[CommandSet] auto-registered [%s] buttons=%d\n",
-		inserted->second.ID.c_str(), static_cast<int>(inserted->second.Buttons.size()));
+	Debug::Log("[CommandSet] auto-registered [%s] buttons=%d slots=%d\n",
+		inserted->second.ID.c_str(), static_cast<int>(inserted->second.Buttons.size()),
+		static_cast<int>(inserted->second.SlotButtons.size()));
 	return &inserted->second;
 }
 

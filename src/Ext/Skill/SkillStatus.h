@@ -37,6 +37,14 @@ public:
 	bool HasSkill(uint64_t skillId) const;
 	SkillAvailability EvaluateAvailability(const SkillTypeData* data);
 	SkillRuntime* GetRuntime(uint64_t skillId);
+	bool GrantSkill(const std::string& skill);
+	bool GrantCommandSet(const std::string& commandSet);
+	bool RevokeCommandSet(const std::string& commandSet);
+	bool RevokeSkill(uint64_t skillId);
+	bool RestoreSkill(uint64_t skillId, const SkillRuntime& runtime);
+	void SetSkillCooldown(uint64_t skillId, int cooldown);
+	void SetSkillCharges(uint64_t skillId, int charges);
+	std::vector<std::string> GetGrantedCommandSets() const;
 
 	/// <summary>UI/执行共用的可用性判定（冷却、充能、前置条件、当前可付代价）。</summary>
 	bool CanCast(uint64_t skillId);
@@ -145,6 +153,8 @@ public:
 	bool HasPreviousSequence = false;
 
 	std::map<uint64_t, SkillRuntime> Runtimes{};
+	bool RuntimesInitialized = false;
+	std::vector<std::string> GrantedCommandSets{};
 	std::map<uint64_t, ProductionRuntime> Productions{};
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
 	PendingCastData Pending{};
