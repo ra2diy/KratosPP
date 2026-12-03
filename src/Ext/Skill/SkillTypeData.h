@@ -112,6 +112,8 @@ struct SkillTypeData
 	bool OpportunityFire = false;
 
 	int ProductionDuration = 0;
+	bool ProductionDurationGlobal = false;
+	float ProductionBuildTimeMultiplier = 1.0f;
 	SkillProductionMode ProductionMode = SkillProductionMode::Effect;
 	SkillProductionPayment ProductionPayment = SkillProductionPayment::Upfront;
 	std::string ProductionBuildingType{};
