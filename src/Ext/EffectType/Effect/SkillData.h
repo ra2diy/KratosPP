@@ -56,6 +56,15 @@ public:
 	std::vector<std::string> Grants{};
 	std::vector<std::string> CommandSetGrants{};
 	std::vector<std::string> Removes{};
+	std::vector<std::string> GrantTechs{};
+	std::vector<std::string> RemoveTechs{};
+	std::vector<std::string> KillChannelingSkills{};
+	std::vector<std::string> KillChannelingMarks{};
+	std::vector<std::string> KillAffectTypes{};
+	std::vector<std::string> KillNotAffectTypes{};
+	std::vector<std::string> KillAffectMarks{};
+	std::vector<std::string> KillNotAffectMarks{};
+	bool KillAll = false;
 
 	virtual void Read(INIBufferReader* reader) override
 	{
@@ -71,6 +80,15 @@ public:
 		Grants = reader->GetList<std::string>(title + "Grant", std::vector<std::string>{});
 		CommandSetGrants = reader->GetList<std::string>(title + "CommandSetGrant", std::vector<std::string>{});
 		Removes = reader->GetList<std::string>(title + "Remove", std::vector<std::string>{});
+		KillChannelingSkills = reader->GetList<std::string>(title + "KillChanneling", std::vector<std::string>{});
+		KillChannelingMarks = reader->GetList<std::string>(title + "KillChannelingMarks", std::vector<std::string>{});
+		KillAffectTypes = reader->GetList<std::string>(title + "KillChanneling.AffectTypes", std::vector<std::string>{});
+		KillNotAffectTypes = reader->GetList<std::string>(title + "KillChanneling.NotAffectTypes", std::vector<std::string>{});
+		KillAffectMarks = reader->GetList<std::string>(title + "KillChanneling.AffectMarks", std::vector<std::string>{});
+		KillNotAffectMarks = reader->GetList<std::string>(title + "KillChanneling.NotAffectMarks", std::vector<std::string>{});
+		KillAll = reader->Get<bool>(title + "KillChanneling.KillAll", false);
+		GrantTechs = reader->GetList<std::string>(title + "GrantTech", std::vector<std::string>{});
+		RemoveTechs = reader->GetList<std::string>(title + "RemoveTech", std::vector<std::string>{});
 		for (std::string& skill : Grants) trim(skill);
 		for (std::string& set : CommandSetGrants) trim(set);
 		for (std::string& skill : Removes) trim(skill);
@@ -78,7 +96,11 @@ public:
 		CommandSetGrants.erase(std::remove(CommandSetGrants.begin(), CommandSetGrants.end(), ""), CommandSetGrants.end());
 		Removes.erase(std::remove(Removes.begin(), Removes.end(), ""), Removes.end());
 
-		Enable = !Cooldowns.empty() || !Charges.empty() || !Grants.empty() || !Removes.empty();
+		Enable = !Cooldowns.empty() || !Charges.empty() || !Grants.empty() || !Removes.empty()
+			|| !KillChannelingSkills.empty() || !KillChannelingMarks.empty()
+			|| !KillAffectTypes.empty() || !KillNotAffectTypes.empty()
+			|| !KillAffectMarks.empty() || !KillNotAffectMarks.empty() || KillAll
+			|| !GrantTechs.empty() || !RemoveTechs.empty();
 		Debug::Log("[SkillAE] read enable=%d cooldown=%d charge=%d grant=%d sets=%d remove=%d\n",
 			Enable ? 1 : 0, static_cast<int>(Cooldowns.size()), static_cast<int>(Charges.size()),
 			static_cast<int>(Grants.size()), static_cast<int>(CommandSetGrants.size()),
@@ -153,6 +175,15 @@ public:
 			.Process(this->Grants)
 			.Process(this->CommandSetGrants)
 			.Process(this->Removes)
+			.Process(this->KillChannelingSkills)
+			.Process(this->KillChannelingMarks)
+			.Process(this->KillAffectTypes)
+			.Process(this->KillNotAffectTypes)
+			.Process(this->KillAffectMarks)
+			.Process(this->KillNotAffectMarks)
+			.Process(this->KillAll)
+			.Process(this->GrantTechs)
+			.Process(this->RemoveTechs)
 			.Success();
 	}
 

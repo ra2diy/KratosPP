@@ -4,6 +4,7 @@
 #include <Ext/Skill/SkillStatus.h>
 #include <Ext/Skill/SkillTypeData.h>
 #include <Extension/TechnoExt.h>
+#include <Extension/HouseExt.h>
 
 namespace
 {
@@ -44,6 +45,8 @@ void SkillEffect::OnStart()
 	GrantSnapshots.clear();
 	RemoveSnapshots.clear();
 	AddedCommandSets.clear();
+	AddedTechs.clear();
+	RemovedTechs.clear();
 
 	SkillStatus* status = GetStatus(pObject);
 	Debug::Log("[SkillAE] start object=%p status=%p grants=%d sets=%d removes=%d\n",
@@ -126,6 +129,27 @@ void SkillEffect::OnStart()
 		}
 	}
 
+	if (Data->KillAll || !Data->KillAffectTypes.empty() || !Data->KillNotAffectTypes.empty()
+		|| !Data->KillAffectMarks.empty() || !Data->KillNotAffectMarks.empty()
+		|| !Data->KillChannelingSkills.empty() || !Data->KillChannelingMarks.empty())
+	{
+		SkillChannelingFilter filter{};
+		filter.KillAll = Data->KillAll;
+		filter.AffectTypes = Data->KillAffectTypes;
+		filter.NotAffectTypes = Data->KillNotAffectTypes;
+		filter.AffectMarks = Data->KillAffectMarks;
+		filter.NotAffectMarks = Data->KillNotAffectMarks;
+		if (!Data->KillChannelingSkills.empty() && filter.AffectTypes.empty())
+		{
+			filter.AffectTypes = Data->KillChannelingSkills;
+		}
+		if (!Data->KillChannelingMarks.empty() && filter.AffectMarks.empty())
+		{
+			filter.AffectMarks = Data->KillChannelingMarks;
+		}
+		status->KillChanneling(filter);
+	}
+
 	for (const std::string& name : Data->Removes)
 	{
 		SkillTypeData* data = ResolveSkill(name);
@@ -184,6 +208,13 @@ void SkillEffect::Revert()
 	for (const std::string& commandSet : AddedCommandSets)
 	{
 		status->RevokeCommandSet(commandSet);
+	}
+	TechnoClass* techno = abstract_cast<TechnoClass*, true>(pObject);
+	HouseTech* houseTech = techno && techno->Owner ? HouseTech::Get(techno->Owner) : nullptr;
+	if (houseTech)
+	{
+		for (const std::string& tech : AddedTechs) houseTech->Revoke(tech);
+		for (const std::string& tech : RemovedTechs) houseTech->Grant(tech);
 	}
 	for (const GrantSnapshot& snapshot : RemoveSnapshots)
 	{

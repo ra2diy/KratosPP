@@ -6,6 +6,7 @@
 #include <Common/INI/INI.h>
 #include <Ext/Helper/StringEx.h>
 #include <Utilities/Debug.h>
+#include <Extension/WarheadTypeExt.h>
 
 namespace
 {
@@ -205,6 +206,23 @@ namespace
 		data.ID = section;
 		data.Name = ReadString(reader, "Name", section.c_str());
 		data.Description = ReadString(reader, "Description", "");
+		data.Marks = reader->GetList<std::string>("Skill.Marks", {});
+		const std::vector<int> versus = reader->GetList<int>("Skill.Versus", {});
+		if (!versus.empty())
+		{
+			for (size_t i = 0; i < data.Versus.size() && i < versus.size(); ++i)
+			{
+				data.Versus[i] = versus[i] != 0 ? 1 : 0;
+			}
+		}
+		for (const std::string& armor : WarheadTypeExt::GetArmorNames())
+		{
+			int value = -1;
+			if (reader->TryGet("Skill.Versus." + armor, value))
+			{
+				data.VersusCustom[lowercase(armor)] = value != 0 ? 1 : 0;
+			}
+		}
 
 		const std::string target = uppercase(ReadString(reader, "Type", "Self"));
 		if (target == "PRODUCTION")

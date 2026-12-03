@@ -173,6 +173,9 @@ struct SkillTypeData
 	std::string ID{};
 	std::string Name{};
 	std::string Description{};
+	std::vector<std::string> Marks{};
+	std::vector<int> Versus{ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+	std::map<std::string, int> VersusCustom{};
 
 	SkillType Type = SkillType::Self;
 	bool AllowGround = false;

@@ -48,4 +48,16 @@ void HouseTech::Grant(const std::string& tech)
 	}
 }
 
+void HouseTech::Revoke(const std::string& tech)
+{
+	const auto it = std::find(this->Techs.begin(), this->Techs.end(), tech);
+	if (it != this->Techs.end())
+	{
+		this->Techs.erase(it);
+		SkillUIManager::InvalidateGlobalPanel();
+		Debug::Log("[HouseTech] revoke [%s] house=%p total=%d\n",
+			tech.c_str(), this->Owner, static_cast<int>(this->Techs.size()));
+	}
+}
+
 HouseExt::ExtContainer HouseExt::ExtMap{};
