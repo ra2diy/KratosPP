@@ -238,6 +238,40 @@ namespace
 
 }
 
+static void FilterCasterUnits(const SkillTypeData* skill,
+	std::vector<TechnoClass*>& units, const CellStruct& cell)
+{
+	if (!skill || skill->SelectCaster != SkillSelectCaster::Nearest || units.size() < 2)
+	{
+		return;
+	}
+
+	const CoordStruct target = CellClass::Cell2Coord(cell);
+	TechnoClass* nearest = nullptr;
+	double nearestDistance = 0.0;
+	for (TechnoClass* unit : units)
+	{
+		if (!unit)
+		{
+			continue;
+		}
+		const CoordStruct pos = unit->GetCoords();
+		const double dx = static_cast<double>(pos.X - target.X);
+		const double dy = static_cast<double>(pos.Y - target.Y);
+		const double distance = dx * dx + dy * dy;
+		if (!nearest || distance < nearestDistance)
+		{
+			nearest = unit;
+			nearestDistance = distance;
+		}
+	}
+
+	units.clear();
+	if (nearest)
+	{
+		units.push_back(nearest);
+	}
+}
 SkillButton::SkillButton(int slot, int x, int y, int width, int height)
 	: GadgetClass(x, y, width, height, static_cast<GadgetFlag>(static_cast<int>(GadgetFlag::LeftPress) | static_cast<int>(GadgetFlag::RightPress)), false)
 	, Slot(slot)
@@ -1434,6 +1468,16 @@ void SkillUIManager::OnButtonClick(int slot)
 			case SkillProductionState::Ready:
 				if (status->GetProductionState(button->Button->SkillId) == SkillProductionState::Ready)
 				{
+					const uint64_t nextSkill = status->TakeReadyNextSkill(button->Button->SkillId);
+					if (nextSkill)
+					{
+						const SkillTypeData* next = SkillTypeRegistry::Get(nextSkill);
+						if (next)
+						{
+							this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2);
+							return;
+						}
+					}
 					this->BeginPlacement(button->Button->SkillId);
 					return;
 				}
@@ -1793,18 +1837,28 @@ void SkillUIManager::EndTargeting()
 }
 void SkillUIManager::DrawPlacementPreview()
 {
-	if (!this->PlacementMode)
+	if (!this->PlacementMode && !this->Targeting)
 	{
 		return;
 	}
 
-	const SkillTypeData* data = SkillTypeRegistry::Get(this->PlacementSkill);
-	if (!data || data->ProductionBuildingType.empty())
+	const uint64_t skillId = this->PlacementMode
+		? this->PlacementSkill : this->TargetingSkill;
+	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	std::string buildingType = !data ? std::string() :
+		(!data->ProductionBuildingType.empty()
+			? data->ProductionBuildingType : data->SpawnType);
+	if (!data || buildingType.empty())
 	{
 		return;
 	}
 
-	BuildingTypeClass* type = BuildingTypeClass::Find(data->ProductionBuildingType.c_str());
+	if (!this->PlacementMode && data->SpawnType.empty())
+	{
+		return;
+	}
+
+	BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
 	if (!type)
 	{
 		return;
@@ -2261,7 +2315,11 @@ void SkillUIManager::ProcessTargetingInput()
 			}
 			if (haveCell)
 			{
-				for (TechnoClass* unit : this->TargetingUnits)
+				const SkillTypeData* placementSkill =
+					SkillTypeRegistry::Get(this->PlacementSkill);
+				std::vector<TechnoClass*> casters = this->TargetingUnits;
+				FilterCasterUnits(placementSkill, casters, cell);
+				for (TechnoClass* unit : casters)
 				{
 					if (!unit)
 					{
@@ -2378,8 +2436,10 @@ void SkillUIManager::ProcessTargetingInput()
 			target = TargetClass(cell);
 		}
 
-		for (TechnoClass* unit : this->TargetingUnits)
-		{
+		const SkillTypeData* data = SkillTypeRegistry::Get(this->TargetingSkill);
+		std::vector<TechnoClass*> casters = this->TargetingUnits;
+		FilterCasterUnits(data, casters, cell);
+		for (TechnoClass* unit : casters)		{
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 			if (!status || !status->HasSkill(this->TargetingSkill)
@@ -2394,7 +2454,6 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 
 		this->SuppressNextClick = true;
-		const SkillTypeData* data = SkillTypeRegistry::Get(this->TargetingSkill);
 		if (!data || !data->Repeat)
 		{
 			this->EndTargeting();

@@ -60,6 +60,8 @@ public:
 	void CancelProduction(uint64_t skillId);
 	bool PlaceProductionAt(uint64_t skillId, const CellStruct& cell);
 	bool RequestPlaceProduction(uint64_t skillId, const CellStruct& cell);
+	uint64_t TakeReadyNextSkill(uint64_t productionSkillId);
+	void MarkReadyNextConsumed(uint64_t nextSkillId);
 	static bool IsProductionConstruction(const BuildingClass* building);
 	SkillProductionState GetProductionState(uint64_t skillId) const;
 	int GetProductionProgress(uint64_t skillId) const;
@@ -80,6 +82,7 @@ public:
 		BuildingClass* PlacedBuilding = nullptr;
 		CellStruct PendingPlaceCell{};
 		bool PendingPlace = false;
+		uint64_t ReadyNextSkill = 0;
 	};
 
 	struct PendingCastData
@@ -128,6 +131,15 @@ public:
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	std::map<uint64_t, ProductionRuntime> Productions{};
 	PendingCastData Pending{};
+	uint64_t ChainNextSkill = 0;
+	int ChainRemaining = 0;
+	int ChainDelay = 0;
+	int ChainDepth = 0;
+	bool ChainActive = false;
+	uint8_t ChainKind = 0;
+	CellStruct ChainCell{};
+	TargetClass ChainTarget{};
+	SkillNextTarget ChainNextTargetMode = SkillNextTarget::Keep;
 
 #pragma region save/load
 	template <typename T>
@@ -163,6 +175,11 @@ private:
 	AbstractClass* ResolveEffectTarget(const SkillTypeData* data, TargetClass target, CellStruct cell);
 	void ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* weapon, TargetClass target, CellStruct cell);
 	void ApplyAttachEffect(const SkillTypeData* data, const std::vector<std::string>& effects, TargetClass target, CellStruct cell);
+	void ApplySpawn(const SkillTypeData* data, CellStruct cell);
+	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell);
+	void QueueNext(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target);
+	SkillRuntime* EnsureRuntime(const SkillTypeData* data);
+	void ProcessNext();
 	void ApplyStageHooks(const SkillTypeData* data, const SkillStageHooks& hooks, bool start, TargetClass target, CellStruct cell);
 	void PlayEVA(const char* name);
 	void ProcessPendingCast();

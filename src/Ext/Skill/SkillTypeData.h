@@ -29,6 +29,25 @@ enum class SkillEffectTargetType : int
 	Target = 2
 };
 
+enum class SkillNextMode
+{
+	Auto,
+	Ready
+};
+
+enum class SkillNextTarget
+{
+	Keep,
+	Retarget,
+	Self
+};
+
+enum class SkillSelectCaster
+{
+	All,
+	Nearest
+};
+
 enum class SkillProductionMode : int
 {
 	Effect = 0,
@@ -110,6 +129,14 @@ struct SkillTypeData
 	bool GlobalRange = false;
 	bool ApproachTarget = false;
 	bool OpportunityFire = false;
+	SkillSelectCaster SelectCaster = SkillSelectCaster::All;
+	std::string NextSkill{};
+	int NextCount = 1;
+	int NextDelay = 0;
+	SkillNextTarget NextTarget = SkillNextTarget::Keep;
+	SkillNextMode NextMode = SkillNextMode::Auto;
+	std::string SpawnType{};
+	std::vector<std::string> SpawnAttachEffects{};
 
 	int ProductionDuration = 0;
 	bool ProductionDurationGlobal = false;
