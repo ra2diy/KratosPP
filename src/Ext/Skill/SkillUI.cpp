@@ -1655,8 +1655,41 @@ void SkillUIManager::OnButtonClick(int slot)
 
 		if (skill->SelectCaster == SkillSelectCaster::Nearest)
 		{
-			const size_t index = static_cast<size_t>(std::rand()) % statuses.size();
-			statuses[index]->AddProductionOrder(button->Button->SkillId);
+			CellStruct anchor{};
+			if (this->Subject)
+			{
+				anchor = CellClass::Coord2Cell(this->Subject->GetCoords());
+			}
+			if (WWMouseClass* mouse = WWMouseClass::Instance)
+			{
+				if (CellClass* cell = MapClass::Instance->GetTargetCell(mouse->XY1))
+				{
+					anchor = cell->MapCoords;
+					}
+			}
+			const CoordStruct anchorPos = CellClass::Cell2Coord(anchor);
+			SkillStatus* nearest = nullptr;
+			double nearestDistance = 0.0;
+			for (SkillStatus* status : statuses)
+			{
+				if (!status || !status->pTechno)
+				{
+					continue;
+				}
+				const CoordStruct pos = status->pTechno->GetCoords();
+				const double dx = static_cast<double>(pos.X - anchorPos.X);
+				const double dy = static_cast<double>(pos.Y - anchorPos.Y);
+				const double distance = dx * dx + dy * dy;
+				if (!nearest || distance < nearestDistance)
+				{
+					nearest = status;
+					nearestDistance = distance;
+				}
+			}
+			if (nearest)
+			{
+				nearest->AddProductionOrder(button->Button->SkillId);
+			}
 		}
 		else
 		{

@@ -152,6 +152,8 @@ struct SkillAvailabilityConditions
 	std::vector<std::string> WithoutAttachEffects{};
 	std::vector<std::string> WithMarks{};
 	std::vector<std::string> WithoutMarks{};
+	bool BelowVeteran = false;
+	bool BelowElite = false;
 };
 struct SkillStageData
 {
