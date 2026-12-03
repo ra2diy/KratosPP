@@ -31,6 +31,7 @@ public:
 	TechnoClass* Subject = nullptr;
 	bool IsHovering = false;
 	bool CastDisabled = false;
+	bool GlobalPanel = false;
 	bool LeftPressed = false;
 };
 
@@ -46,6 +47,7 @@ public:
 	virtual void OnMouseLeave() override;
 
 	bool IsHovering = false;
+	bool GlobalPanel = false;
 };
 
 class SkillUIManager
@@ -56,8 +58,10 @@ public:
 	void InitClear();
 	void InitIO();
 	void Update();
+	void UpdateGlobalPanel();
 
 	void OnButtonClick(int slot);
+	void OnGlobalButtonClick(int slot);
 	void OnButtonRightClick(int slot);
 	void OpenSet(const std::string& id);
 	void Back();
@@ -80,6 +84,10 @@ public:
 	std::vector<SkillButton*> Buttons{};
 	SkillButton* CurrentButton = nullptr;
 	SkillBar* Bar = nullptr;
+	SkillBar* GlobalBar = nullptr;
+	std::vector<SkillButton*> GlobalButtons{};
+	bool GlobalClick = false;
+	bool GlobalSetsRegistered = false;
 
 	bool Visible = false;
 	TechnoClass* Subject = nullptr;
