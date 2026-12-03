@@ -70,6 +70,7 @@ public:
 	void SuspendProduction(uint64_t skillId, bool manual);
 	void ResumeProduction(uint64_t skillId);
 	void CancelProduction(uint64_t skillId);
+	void LogProductionState(const char* tag, uint64_t skillId);
 	bool PlaceProductionAt(uint64_t skillId, const CellStruct& cell);
 	bool RequestPlaceProduction(uint64_t skillId, const CellStruct& cell);
 	uint64_t TakeReadyNextSkill(uint64_t productionSkillId);

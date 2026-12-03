@@ -848,6 +848,21 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 		data->ID.c_str(), data->QueueName.c_str(),
 		static_cast<int>(this->ProductionQueues[data->QueueName].size()));
 }
+void SkillStatus::LogProductionState(const char* tag, uint64_t skillId)
+{
+	auto it = this->Productions.find(skillId);
+	if (it == this->Productions.end())
+	{
+		return;
+	}
+	const auto& prod = it->second;
+	Debug::Log("[SkillProdState] [%s] %s state=%d ready=%d next=%llu active=%d pending=%d progress=%d\n",
+		this->pTechno && this->pTechno->GetTechnoType() ? this->pTechno->GetTechnoType()->ID : "none",
+		tag, static_cast<int>(prod.State), prod.ReadyCount,
+		static_cast<unsigned long long>(prod.ReadyNextSkill),
+		prod.ProducingActive ? 1 : 0, this->HasPendingCast() ? 1 : 0, prod.Progress);
+}
+
 void SkillStatus::SuspendProduction(uint64_t skillId, bool manual)
 {
 	auto it = this->Productions.find(skillId);
@@ -856,6 +871,7 @@ void SkillStatus::SuspendProduction(uint64_t skillId, bool manual)
 		return;
 	}
 	auto& prod = it->second;
+	this->LogProductionState("suspend", skillId);
 	if (prod.State == SkillProductionState::Producing)
 	{
 		prod.ProducingActive = false;
@@ -879,6 +895,7 @@ void SkillStatus::ResumeProduction(uint64_t skillId)
 	{
 		return;
 	}
+	this->LogProductionState("resume", skillId);
 	if (it->second.State == SkillProductionState::OnHoldManual
 		|| it->second.State == SkillProductionState::OnHoldNoFunds)
 	{
@@ -895,6 +912,7 @@ void SkillStatus::CancelProduction(uint64_t skillId)
 		return;
 	}
 	auto& prod = it->second;
+	this->LogProductionState("cancel", skillId);
 	if (prod.State == SkillProductionState::Ready)
 	{
 		if (prod.ReadyCount > 0)
@@ -927,6 +945,7 @@ void SkillStatus::CancelProduction(uint64_t skillId)
 		prod.Paid = 0;
 		prod.Balance = prod.TotalCost;
 		prod.ProducingActive = false;
+		this->LogProductionState("cancel-done", skillId);
 		this->PlayEVA("EVA_Canceled");
 	}
 }
@@ -968,17 +987,7 @@ static bool IsProductionFootprintFree(
 		return false;
 	}
 
-	const CellStruct end{ 0x7FFF, 0x7FFF };
-	for (const CellStruct* offset = type->GetFoundationData(true);
-		*offset != end; ++offset)
-	{
-		CellClass* cell = MapClass::Instance->TryGetCellAt(topLeft + *offset);
-		if (!cell || !cell->CanThisExistHere(type->SpeedType, type, owner))
-		{
-			return false;
-		}
-	}
-	return true;
+	return type->CanCreateHere(topLeft, owner);
 }
 uint64_t SkillStatus::TakeReadyNextSkill(uint64_t productionSkillId)
 {
@@ -1017,6 +1026,7 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 		{
 			prod.State = SkillProductionState::Idle;
 		}
+		this->LogProductionState("consume-ready", productionId);
 		break;
 	}
 }
@@ -1080,8 +1090,10 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	if (!IsProductionFootprintFree(type, cell, this->pTechno->Owner))
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[SkillProduction] [%s] footprint occupied at %d,%d\n",
-			data->ID.c_str(), cell.X, cell.Y);
+		Debug::Log("[SkillPlacement] cannot deploy [%s] at %d,%d owner=%s canCreate=%d\n",
+			data->ID.c_str(), cell.X, cell.Y,
+			this->pTechno->Owner->get_ID(),
+			type->CanCreateHere(cell, this->pTechno->Owner) ? 1 : 0);
 		return false;
 	}
 	TechnoClass* created = CreateAndPutTechno(
@@ -1266,6 +1278,7 @@ void SkillStatus::UpdateProductions()
 				prod.State = SkillProductionState::Ready;
 				prod.ReadyNextSkill = nextId;
 				++prod.ReadyCount;
+				this->LogProductionState("ready", skillId);
 				this->PlayEVA("EVA_ConstructionComplete");
 				Debug::Log("[SkillProduction] [%s] ready next [%s] count=%d\n",
 					data->ID.c_str(), next->ID.c_str(), prod.ReadyCount);
@@ -1897,8 +1910,10 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 			static_cast<BuildingTypeClass*>(type), cell, this->pTechno->Owner))
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[Skill] [%s] SpawnType footprint occupied at %d,%d\n",
-			data->ID.c_str(), cell.X, cell.Y);
+		Debug::Log("[SkillPlacement] cannot spawn [%s] at %d,%d owner=%s canCreate=%d\n",
+			data->ID.c_str(), cell.X, cell.Y,
+			this->pTechno->Owner->get_ID(),
+			static_cast<BuildingTypeClass*>(type)->CanCreateHere(cell, this->pTechno->Owner) ? 1 : 0);
 		return;
 	}
 
@@ -2242,8 +2257,14 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	if (!this->CanSpawnAt(data, cell))
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[Skill] [%s] spawn rejected at %d,%d\n",
-			data->ID.c_str(), cell.X, cell.Y);
+		TechnoTypeClass* spawnType = TechnoTypeClass::Find(data->SpawnType.c_str());
+		const bool canCreate = spawnType && this->pTechno && this->pTechno->Owner
+			&& spawnType->WhatAmI() == AbstractType::BuildingType
+			? static_cast<BuildingTypeClass*>(spawnType)->CanCreateHere(cell, this->pTechno->Owner) : false;
+		Debug::Log("[SkillPlacement] cannot spawn [%s] at %d,%d owner=%s type=%s canCreate=%d\n",
+			data->ID.c_str(), cell.X, cell.Y,
+			this->pTechno && this->pTechno->Owner ? this->pTechno->Owner->get_ID() : "none",
+			data->SpawnType.c_str(), canCreate ? 1 : 0);
 		return;
 	}
 
@@ -2251,6 +2272,8 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		&& this->IsReadyNextBlocked(data->Id))
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
+		Debug::Log("[SkillPlacement] spawn blocked by ready link [%s] at %d,%d\n",
+			data->ID.c_str(), cell.X, cell.Y);
 		return;
 	}
 
@@ -2422,14 +2445,34 @@ bool SkillStatus::HasPendingCast() const
 
 void SkillStatus::CancelPendingCast()
 {
+	if (this->Pending.Active)
+	{
+		Debug::Log("[SkillPending] cancel pending skill=%llu kind=%d issuing=%d\n",
+			static_cast<unsigned long long>(this->Pending.SkillId),
+			static_cast<int>(this->Pending.Kind), this->Pending.IssuingCommand ? 1 : 0);
+	}
 	this->StopActionAnim();
 	this->Pending = {};
 }
 
 void SkillStatus::OnNewOrder()
 {
-	// Player orders do not cancel skill pending.
-	// Channel is handled by LockChannel; explicit cancel uses CancelPendingCast.
+	if (this->Pending.Active && !this->Pending.IssuingCommand)
+	{
+		Debug::Log("[SkillPending] player order cancels pending skill=%llu kind=%d\n",
+			static_cast<unsigned long long>(this->Pending.SkillId),
+			static_cast<int>(this->Pending.Kind));
+		this->CancelPendingCast();
+	}
+	for (auto& [skillId, prod] : this->Productions)
+	{
+		if (prod.PendingPlace)
+		{
+			prod.PendingPlace = false;
+			Debug::Log("[SkillPending] player order cancels placement approach skill=%llu\n",
+				static_cast<unsigned long long>(skillId));
+		}
+	}
 }
 
 void SkillStatus::LockChannel()
