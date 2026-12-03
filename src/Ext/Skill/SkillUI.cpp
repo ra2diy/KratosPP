@@ -330,10 +330,20 @@ bool SkillButton::Draw(bool forced)
 	}
 
 	int totalCharges = runtime ? runtime->ChargeCount : 0;
+	std::vector<TechnoClass*> localUnits{};
+	const std::vector<TechnoClass*>* unitList = nullptr;
+	if (this->GlobalPanel && !SkillUIManager::Instance.GlobalUnits.empty())
+	{
+		unitList = &SkillUIManager::Instance.GlobalUnits;
+	}
+	else
+	{
+		unitList = &(SkillUIManager::Instance.SelectedUnits.empty()
+			? SkillUIManager::Instance.ActiveUnits : SkillUIManager::Instance.SelectedUnits);
+	}
 	if (cast && skill && skill->MaxCharges > 0)
 	{
-		const std::vector<TechnoClass*>& chargeUnits = SkillUIManager::Instance.SelectedUnits.empty()
-			? SkillUIManager::Instance.ActiveUnits : SkillUIManager::Instance.SelectedUnits;
+		const std::vector<TechnoClass*>& chargeUnits = *unitList;
 		int sum = 0;
 		for (TechnoClass* unit : chargeUnits)
 		{
@@ -356,8 +366,7 @@ bool SkillButton::Draw(bool forced)
 	int totalReady = 0;
 	if (isProduction)
 	{
-		const std::vector<TechnoClass*>& units = SkillUIManager::Instance.SelectedUnits.empty()
-			? SkillUIManager::Instance.ActiveUnits : SkillUIManager::Instance.SelectedUnits;
+		const std::vector<TechnoClass*>& units = *unitList;
 		for (TechnoClass* unit : units)
 		{
 			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
@@ -792,6 +801,8 @@ void SkillUIManager::InitClear()
 	this->CurrentSet = nullptr;
 	this->SetStack.clear();
 	this->GlobalSetsRegistered = false;
+	this->GlobalDirty = true;
+	this->GlobalUnitCount = -1;
 }
 
 void SkillUIManager::InitIO()
@@ -885,8 +896,21 @@ void SkillUIManager::Hide()
 	}
 }
 
+void SkillUIManager::InvalidateGlobalPanel()
+{
+	SkillUIManager::Instance.GlobalDirty = true;
+}
+
 void SkillUIManager::UpdateGlobalPanel()
 {
+	const int unitCount = TechnoClass::Array->Count + InfantryClass::Array->Count
+		+ UnitClass::Array->Count + BuildingClass::Array->Count + AircraftClass::Array->Count;
+	if (unitCount != this->GlobalUnitCount)
+	{
+		this->GlobalUnitCount = unitCount;
+		this->GlobalDirty = true;
+	}
+
 	if (!this->GlobalSetsRegistered)
 	{
 		for (int i = 0; i < TechnoTypeClass::Array->Count; ++i)
@@ -909,6 +933,7 @@ void SkillUIManager::UpdateGlobalPanel()
 	CommandSetData* globalSet = nullptr;
 	TechnoClass* caster = nullptr;
 	SkillStatus* casterStatus = nullptr;
+	this->GlobalUnits.clear();
 
 	for (const auto& [id, set] : CommandSetRegistry::GetAllSets())
 	{
@@ -959,8 +984,16 @@ void SkillUIManager::UpdateGlobalPanel()
 						}
 						if (status)
 						{
-							caster = unit;
-							casterStatus = status;
+							if (!caster)
+							{
+								caster = unit;
+								casterStatus = status;
+							}
+							if (std::find(this->GlobalUnits.begin(), this->GlobalUnits.end(), unit)
+								== this->GlobalUnits.end())
+							{
+								this->GlobalUnits.push_back(unit);
+							}
 						}
 						break;
 					}
@@ -984,6 +1017,33 @@ void SkillUIManager::UpdateGlobalPanel()
 			caster ? caster->GetTechnoType()->ID : "none");
 		lastGlobalSet = globalSet;
 		lastGlobalCaster = caster;
+	}
+
+	if (!GlobalDirty && globalSet && caster && caster->IsAlive && !caster->InLimbo)
+	{
+		for (SkillButton* button : this->GlobalButtons)
+		{
+			if (!button || !button->Button)
+			{
+				continue;
+			}
+			bool anyCanCast = false;
+			if (button->Button->Action == CommandAction::CastSkill)
+			{
+				for (TechnoClass* unit : this->GlobalUnits)
+				{
+					TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+					SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+					if (status && status->CanCast(button->Button->SkillId))
+					{
+						anyCanCast = true;
+						break;
+					}
+				}
+			}
+			button->CastDisabled = button->Button->Action == CommandAction::CastSkill && !anyCanCast;
+		}
+		return;
 	}
 
 	if (!globalSet || !caster || !casterStatus)
@@ -1091,7 +1151,21 @@ void SkillUIManager::UpdateGlobalPanel()
 		button->SetPosition(x + column * (this->ButtonWidth + spacing),
 			y + row * (this->ButtonHeight + spacing));
 		button->SetDimension(this->ButtonWidth, this->ButtonHeight);
-		button->CastDisabled = false;
+		bool anyCanCast = false;
+		if (button->Button->Action == CommandAction::CastSkill)
+		{
+			for (TechnoClass* unit : this->GlobalUnits)
+			{
+				TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+				SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+				if (status && status->CanCast(button->Button->SkillId))
+				{
+					anyCanCast = true;
+					break;
+				}
+			}
+		}
+		button->CastDisabled = button->Button->Action == CommandAction::CastSkill && !anyCanCast;
 		button->Disabled = false;
 	}
 
@@ -1102,6 +1176,7 @@ void SkillUIManager::UpdateGlobalPanel()
 		this->GlobalBar->GlobalPanel = true;
 		this->GlobalBar->Disabled = false;
 	}
+	this->GlobalDirty = false;
 }
 
 void SkillUIManager::Update()
@@ -2026,13 +2101,14 @@ void SkillUIManager::OnGlobalButtonClick(int slot)
 
 	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
 	const std::vector<TechnoClass*> savedActive = this->ActiveUnits;
-	this->SelectedUnits.clear();
-	this->ActiveUnits = { button->Subject };
+	this->SelectedUnits = this->GlobalUnits;
+	this->ActiveUnits = this->GlobalUnits;
 	this->GlobalClick = true;
 	this->OnButtonClick(slot);
 	this->GlobalClick = false;
 	this->SelectedUnits = savedSelected;
 	this->ActiveUnits = savedActive;
+	SkillUIManager::InvalidateGlobalPanel();
 }
 void SkillUIManager::OnButtonRightClick(int slot)
 {

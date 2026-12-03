@@ -137,6 +137,7 @@ namespace
 void SkillStatus::Awake()
 {
 	RebuildRuntimes();
+	SkillUIManager::InvalidateGlobalPanel();
 }
 
 void SkillStatus::OnUpdate()
@@ -187,6 +188,7 @@ void SkillStatus::OnUpdate()
 			{
 				++runtime.ChargeCount;
 				runtime.RechargeTimer = data->ChargeTime;
+				SkillUIManager::InvalidateGlobalPanel();
 			}
 		}
 	}
@@ -513,6 +515,7 @@ void SkillStatus::Clean()
 	TechnoScript::Clean();
 	this->CancelPendingCast();
 	this->Runtimes.clear();
+	SkillUIManager::InvalidateGlobalPanel();
 }
 
 void SkillStatus::RebuildRuntimes()
@@ -990,6 +993,7 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 				--runtime->ChargeCount;
 			}
 		}
+		SkillUIManager::InvalidateGlobalPanel();
 		if (prod.ReadyCount <= 0 && !prod.ProducingActive)
 		{
 			prod.State = SkillProductionState::Idle;
