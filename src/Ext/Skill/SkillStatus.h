@@ -56,7 +56,7 @@ public:
 	void LockChannel();
 	bool IsProducing(uint64_t skillId) const;
 	void StartProduction(uint64_t skillId);
-	void AddProductionOrder(uint64_t skillId);
+	void AddProductionOrder(uint64_t skillId, bool announce = true);
 	void SuspendProduction(uint64_t skillId, bool manual);
 	void ResumeProduction(uint64_t skillId);
 	void CancelProduction(uint64_t skillId);

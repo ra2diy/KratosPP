@@ -355,9 +355,10 @@ void SkillStatus::ProcessAutoCast()
 
 		if (data->Type == SkillType::Production)
 		{
-			if (this->GetProductionState(skillId) == SkillProductionState::Idle)
+			if (runtime.AutoCastTimer <= 0)
 			{
-				this->StartProduction(skillId);
+				runtime.AutoCastTimer = std::max(1, data->AutoCastInterval);
+				this->AddProductionOrder(skillId, false);
 			}
 			continue;
 		}
@@ -761,7 +762,7 @@ void SkillStatus::StartProduction(uint64_t skillId)
 		data->ProductionBuildTimeMultiplier, data->CostMoney);
 }
 
-void SkillStatus::AddProductionOrder(uint64_t skillId)
+void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (!data)
@@ -782,7 +783,10 @@ void SkillStatus::AddProductionOrder(uint64_t skillId)
 		if (!runtime || runtime->ChargeCount <= 0
 			|| outstanding >= runtime->ChargeCount)
 		{
-			this->PlayEVA("EVA_UnableToComply");
+			if (announce)
+			{
+				this->PlayEVA("EVA_UnableToComply");
+			}
 			return;
 		}
 	}
@@ -794,7 +798,8 @@ void SkillStatus::AddProductionOrder(uint64_t skillId)
 		return;
 	}
 
-	if (it->second.State == SkillProductionState::Idle)
+	if (it->second.State == SkillProductionState::Idle
+		|| (it->second.State == SkillProductionState::Ready && !it->second.ProducingActive))
 	{
 		this->StartProduction(skillId);
 		return;
