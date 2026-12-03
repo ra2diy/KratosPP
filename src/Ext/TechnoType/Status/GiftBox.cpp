@@ -1,4 +1,4 @@
-﻿#include "../TechnoStatus.h"
+#include "../TechnoStatus.h"
 
 #include <FootClass.h>
 #include <JumpjetLocomotionClass.h>
@@ -135,6 +135,11 @@ bool TechnoStatus::IsOnMark_GiftBox()
 
 void TechnoStatus::ReleaseGift(std::vector<std::string> gifts, GiftBoxData data)
 {
+	Debug::Log("[GiftBoxRelease] source=%s gifts=%d remove=%d transform=%d forceMission=%d\n",
+		pTechno->GetTechnoType()->ID, static_cast<int>(gifts.size()),
+		data.Remove ? 1 : 0, data.IsTransform ? 1 : 0,
+		static_cast<int>(data.ForceMission));
+
 	HouseClass* pHouse = pTechno->Owner;
 	// AE ReceiverOwn
 	if (!GiftBox->ReceiverOwn && GiftBox->pAEHouse != nullptr)

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <functional>
 #include <string>
@@ -16,6 +16,9 @@
 #include <Ext/StateType/State/GiftBoxData.h>
 
 class AttachEffect;
+class BuildingClass;
+
+void BeginBuildingConstruction(BuildingClass* pBuilding);
 
 bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell = nullptr, bool virtualUnit = false);
 

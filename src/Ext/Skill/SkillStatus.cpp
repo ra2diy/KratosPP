@@ -4,7 +4,8 @@
 #include <algorithm>
 #include <cstring>
 #include <cmath>
-#include <unordered_set>`r`n#include <climits>
+#include <unordered_set>
+#include <unordered_map>`r`n#include <climits>
 
 #include <Helpers/Enumerators.h>
 
@@ -634,31 +635,43 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		return false;
 	}
 
-	BuildingClass* building = static_cast<BuildingClass*>(type->CreateObject(this->pTechno->Owner));
+	Debug::Log("[SkillProduction] place type=%s cell=%d,%d pcell=%d,%d owner=%s\n",
+		type->ID, cell.X, cell.Y, pCell->MapCoords.X, pCell->MapCoords.Y,
+		this->pTechno->Owner->get_ID());
+	TechnoClass* created = CreateAndPutTechno(
+		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell);
+	BuildingClass* building = abstract_cast<BuildingClass*>(created);
 	if (!building)
 	{
-		return false;
-	}
-
-	building->OnBridge = pCell->ContainsBridge();
-	building->IsReadyToCommence = false;
-	++Unsorted::IKnowWhatImDoing;
-	const bool placed = building->Unlimbo(pCell->GetCoordsWithBridge(), DirType::East);
-	--Unsorted::IKnowWhatImDoing;
-	if (!placed)
-	{
-		building->UnInit();
 		this->PlayEVA("EVA_CannotDeployHere");
+		Debug::Log("[SkillProduction] [%s] TryPutTechno failed at %d,%d\n",
+			data->ID.c_str(), pCell->MapCoords.X, pCell->MapCoords.Y);
 		return false;
 	}
 
-	building->QueueMission(Mission::Construction, false);
-	building->IsReadyToCommence = false;
-	building->BeginMode(BStateType::Construction);
-	building->DiscoveredBy(this->pTechno->Owner);
+	{
+		auto timer = reinterpret_cast<TransitionTimer*>(
+			reinterpret_cast<BYTE*>(building) + 0x350);
+		Debug::Log("[SkillProduction] placed type=%s ready=%d bstate=%d mission=%d timer=%d%d hasBuildUp=%d\n",
+			building->Type->ID, building->IsReadyToCommence ? 1 : 0,
+			static_cast<int>(building->BState),
+			static_cast<int>(building->CurrentMission),
+			timer->State1 ? 1 : 0, timer->State2 ? 1 : 0,
+			building->HasBuildUp ? 1 : 0);
+	}
+	BeginBuildingConstruction(building);
+
+	{
+		auto timer = reinterpret_cast<TransitionTimer*>(
+			reinterpret_cast<BYTE*>(building) + 0x350);
+		Debug::Log("[SkillProduction] forced type=%s ready=%d bstate=%d qbstate=%d mission=%d timer=%d%d\n",
+			building->Type->ID, building->IsReadyToCommence ? 1 : 0,
+			static_cast<int>(building->BState), static_cast<int>(building->QueueBState),
+			static_cast<int>(building->CurrentMission),
+			timer->State1 ? 1 : 0, timer->State2 ? 1 : 0);
+	}
 	it->second.PlacedBuilding = building;
 	ProductionBuildings.insert(building);
-
 	if (!data->ProductionAttachEffects.empty())
 	{
 		if (AttachEffect* ae = GetAEManager<TechnoExt>(building))
@@ -700,11 +713,33 @@ void SkillStatus::UpdateProductions()
 			continue;
 		}
 
+		if (prod.PlacedBuilding && !prod.PlacedBuilding->IsReadyToCommence)
+		{
+			static std::unordered_map<BuildingClass*, int> seen{};
+			int& count = seen[prod.PlacedBuilding];
+			if (count < 5)
+			{
+				auto timer = reinterpret_cast<TransitionTimer*>(
+					reinterpret_cast<BYTE*>(prod.PlacedBuilding) + 0x350);
+				Debug::Log("[SkillProduction] tick%d type=%s ready=%d bstate=%d qbstate=%d mission=%d timer=%d%d\n",
+					count, prod.PlacedBuilding->Type->ID,
+					prod.PlacedBuilding->IsReadyToCommence ? 1 : 0,
+					static_cast<int>(prod.PlacedBuilding->BState),
+					static_cast<int>(prod.PlacedBuilding->QueueBState),
+					static_cast<int>(prod.PlacedBuilding->CurrentMission),
+					timer->State1 ? 1 : 0, timer->State2 ? 1 : 0);
+				++count;
+			}
+		}
 		if (prod.PlacedBuilding)
 		{
 			if (!prod.PlacedBuilding->IsAlive || prod.PlacedBuilding->InLimbo
 				|| prod.PlacedBuilding->IsReadyToCommence)
 			{
+				if (prod.PlacedBuilding->IsAlive)
+				{
+					prod.PlacedBuilding->EnableStuff();
+				}
 				ProductionBuildings.erase(prod.PlacedBuilding);
 				prod.PlacedBuilding = nullptr;
 			}
