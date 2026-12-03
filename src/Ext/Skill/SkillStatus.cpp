@@ -439,21 +439,26 @@ void SkillStatus::PlayEVA(const char* name)
 }
 static int GetGlobalBuildingBuildTime(BuildingTypeClass* type, HouseClass* owner)
 {
-	if (!type || !owner)
+	(void)owner;
+	if (!type)
 	{
 		return 0;
 	}
 
-	TechnoClass* temp = static_cast<TechnoClass*>(type->CreateObject(owner));
-	if (!temp)
-	{
-		return 0;
-	}
+	// Do not call into HouseClass::CalcProductionSpeed here; that method walks
+	// live virtual production state and crashed when called outside the normal
+	// factory update. Use the global build-time/speed rules instead.
+	const double buildTime = RulesClass::Instance->Normal.BuildTime;
+	const double buildSpeed = RulesClass::Instance->BuildSpeed;
+	// BuildSpeed is game minutes per 1000 credits.
+	const double minutes = (type->Cost / 1000.0) * buildSpeed * buildTime;
+	const double raw = minutes * 60.0 * 15.0;
 
-	using GetBuildTimeFn = int(__thiscall*)(TechnoClass*);
-	const int frames = reinterpret_cast<GetBuildTimeFn>(0x6F47A0)(temp);
-	temp->UnInit();
-	return std::max(0, frames);
+	const int frames = static_cast<int>(std::lround(raw));
+	Debug::Log("[SkillProduction] global build time type=%s cost=%d buildTime=%.3f buildSpeed=%.3f frames=%d\n",
+		type->ID, type->Cost, buildTime, buildSpeed, frames);
+
+	return std::max(1, frames);
 }
 void SkillStatus::StartProduction(uint64_t skillId)
 {
@@ -489,6 +494,8 @@ void SkillStatus::StartProduction(uint64_t skillId)
 			totalSteps * data->ProductionBuildTimeMultiplier));
 	}
 	prod.TotalSteps = std::max(1, totalSteps);
+	// Keep the UI clock in sync with the resolved global duration.
+	data->ProductionDuration = prod.TotalSteps;
 	prod.TotalCost = std::max(0, data->CostMoney);
 	prod.Progress = 0;
 	prod.Paid = 0;
@@ -516,8 +523,10 @@ void SkillStatus::StartProduction(uint64_t skillId)
 
 	prod.State = SkillProductionState::Producing;
 	this->PlayEVA("EVA_Building");
-	Debug::Log("[SkillProduction] [%s] start duration=%d cost=%d\n",
-		data->ID.c_str(), data->ProductionDuration, data->CostMoney);
+	Debug::Log("[SkillProduction] [%s] start duration=%d totalSteps=%d global=%d mult=%.2f cost=%d\n",
+		data->ID.c_str(), data->ProductionDuration, prod.TotalSteps,
+		data->ProductionDurationGlobal ? 1 : 0,
+		data->ProductionBuildTimeMultiplier, data->CostMoney);
 }
 
 void SkillStatus::SuspendProduction(uint64_t skillId, bool manual)
