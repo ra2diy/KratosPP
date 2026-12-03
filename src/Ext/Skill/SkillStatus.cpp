@@ -1,11 +1,13 @@
 #include <GameClasses.h>
 #include "SkillStatus.h"
+#include <Ext/Skill/SkillUI.h>
 
 #include <algorithm>
 #include <cstring>
 #include <cmath>
 #include <unordered_set>
-#include <unordered_map>`r`n#include <climits>
+#include <unordered_map>
+#include <climits>
 
 #include <Helpers/Enumerators.h>
 
@@ -188,11 +190,151 @@ void SkillStatus::OnUpdate()
 		}
 	}
 
+	ProcessNext();
 	UpdateProductions();
 	ProcessPendingCast();
 	ProcessAutoCast();
 }
 
+SkillRuntime* SkillStatus::EnsureRuntime(const SkillTypeData* data)
+{
+	if (!data)
+	{
+		return nullptr;
+	}
+	auto it = this->Runtimes.find(data->Id);
+	if (it != this->Runtimes.end())
+	{
+		return &it->second;
+	}
+
+	SkillRuntime runtime{};
+	runtime.SkillId = data->Id;
+	runtime.Order = static_cast<int>(this->Runtimes.size());
+	runtime.Cooldown = std::max(0, data->InitialCooldown);
+	runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
+	if (data->MaxCharges > 0)
+	{
+		runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
+		runtime.RechargeTimer = data->ChargeTime;
+	}
+	auto inserted = this->Runtimes.emplace(data->Id, runtime);
+	return &inserted.first->second;
+}
+void SkillStatus::QueueNext(const SkillTypeData* data, uint8_t targetKind,
+	CellStruct cell, TargetClass target)
+{
+	if (!data || data->NextSkill.empty())
+	{
+		return;
+	}
+
+	const uint64_t nextId = SkillTypeRegistry::GetId(data->NextSkill);
+	SkillTypeData* next = SkillTypeRegistry::Get(nextId);
+	if (!next)
+	{
+		return;
+	}
+
+	int remaining = data->NextCount - 1;
+	if (this->ChainActive && this->ChainNextSkill == nextId && data->Id == nextId)
+	{
+		remaining = --this->ChainRemaining;
+	}
+	else
+	{
+		this->ChainActive = true;
+	}
+
+	if (nextId == data->Id && remaining <= 0)
+	{
+		this->ChainActive = false;
+		return;
+	}
+
+	this->ChainNextSkill = nextId;
+	this->ChainRemaining = remaining;
+	this->ChainDelay = std::max(0, data->NextDelay);
+	this->ChainKind = targetKind;
+	this->ChainCell = cell;
+	this->ChainTarget = target;
+
+	Debug::Log("[SkillNext] [%s] -> [%s] remaining=%d delay=%d\n",
+		data->ID.c_str(), next->ID.c_str(), remaining, this->ChainDelay);
+}
+
+void SkillStatus::ProcessNext()
+{
+	if (!this->ChainNextSkill)
+	{
+		return;
+	}
+	if (this->ChainDelay > 0)
+	{
+		--this->ChainDelay;
+		return;
+	}
+
+	const uint64_t nextId = this->ChainNextSkill;
+	SkillTypeData* next = SkillTypeRegistry::Get(nextId);
+	const uint8_t targetKind = this->ChainKind;
+	const CellStruct cell = this->ChainCell;
+	const TargetClass target = this->ChainTarget;
+	const SkillNextTarget nextTargetMode = this->ChainNextTargetMode;
+	this->ChainNextSkill = 0;
+
+	if (!next || !this->pTechno)
+	{
+		return;
+	}
+
+	this->EnsureRuntime(next);
+
+	if (next->Type == SkillType::Production)
+	{
+		if (this->GetProductionState(nextId) == SkillProductionState::Idle)
+		{
+			this->StartProduction(nextId);
+		}
+		return;
+	}
+
+	if (next->Type == SkillType::Self)
+	{
+		this->RequestCast(nextId, 0,
+			CellClass::Coord2Cell(this->pTechno->GetCoords()),
+			TargetClass(this->pTechno), true);
+		return;
+	}
+
+	if (next->Type == SkillType::Target)
+	{
+		if (nextTargetMode == SkillNextTarget::Retarget)
+		{
+			SkillUIManager::Instance.BeginTargeting(
+				nextId, next->AllowGround ? 3 : 2);
+			return;
+		}
+		if (targetKind == 0)
+		{
+			return;
+		}
+		auto rtIt = this->Runtimes.find(nextId);
+		const int cooldown = rtIt != this->Runtimes.end() ? rtIt->second.Cooldown : -1;
+		const int charges = rtIt != this->Runtimes.end() ? rtIt->second.ChargeCount : -1;
+		Debug::Log("[SkillNext] execute [%s] kind=%d canCast=%d runtime=%d cooldown=%d charges=%d pre=%d pay=%d target=%p cell=%d,%d\n",
+			next->ID.c_str(), static_cast<int>(targetKind),
+			this->CanCast(nextId) ? 1 : 0, rtIt != this->Runtimes.end() ? 1 : 0,
+			cooldown, charges,
+			this->CheckPreconditions(next) ? 1 : 0,
+			this->CanPay(next) ? 1 : 0,
+			const_cast<TargetClass&>(target).As_Object(), cell.X, cell.Y);
+		this->RequestCast(nextId, targetKind, cell, target, true);
+		Debug::Log("[SkillNext] after [%s] pending=%d mission=%d\n",
+			next->ID.c_str(), this->Pending.Active ? 1 : 0,
+			static_cast<int>(this->pTechno->CurrentMission));
+	}
+}
 void SkillStatus::ProcessAutoCast()
 {
 	if (!this->pTechno || this->Pending.Active)
@@ -482,11 +624,25 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	prod.Mode = data->ProductionMode;
 	prod.Payment = data->ProductionPayment;
 	int totalSteps = data->ProductionDuration;
-	if (data->ProductionDurationGlobal && !data->ProductionBuildingType.empty())
+	if (data->ProductionDurationGlobal)
 	{
-		BuildingTypeClass* type = BuildingTypeClass::Find(
-			data->ProductionBuildingType.c_str());
-		totalSteps = GetGlobalBuildingBuildTime(type, this->pTechno->Owner);
+		BuildingTypeClass* outputType = nullptr;
+		if (!data->ProductionBuildingType.empty())
+		{
+			outputType = BuildingTypeClass::Find(
+				data->ProductionBuildingType.c_str());
+		}
+		if (!outputType && !data->NextSkill.empty())
+		{
+			SkillTypeData* next = SkillTypeRegistry::Get(
+				SkillTypeRegistry::GetId(data->NextSkill));
+			if (next && !next->SpawnType.empty())
+			{
+				outputType = BuildingTypeClass::Find(
+					next->SpawnType.c_str());
+			}
+		}
+		totalSteps = GetGlobalBuildingBuildTime(outputType, this->pTechno->Owner);
 	}
 	if (data->ProductionBuildTimeMultiplier > 0.0f)
 	{
@@ -639,6 +795,31 @@ static bool IsProductionFootprintFree(
 		}
 	}
 	return true;
+}
+uint64_t SkillStatus::TakeReadyNextSkill(uint64_t productionSkillId)
+{
+	auto it = this->Productions.find(productionSkillId);
+	if (it == this->Productions.end()
+		|| it->second.State != SkillProductionState::Ready
+		|| it->second.ReadyNextSkill == 0)
+	{
+		return 0;
+	}
+
+	return it->second.ReadyNextSkill;
+}
+
+void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
+{
+	for (auto& [productionId, prod] : this->Productions)
+	{
+		if (prod.ReadyNextSkill == nextSkillId)
+		{
+			prod.ReadyNextSkill = 0;
+			prod.State = SkillProductionState::Idle;
+			break;
+		}
+	}
 }
 bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 {
@@ -854,6 +1035,29 @@ void SkillStatus::UpdateProductions()
 			continue;
 		}
 
+		if (!data->NextSkill.empty())
+		{
+			const uint64_t nextId = SkillTypeRegistry::GetId(data->NextSkill);
+			SkillTypeData* next = SkillTypeRegistry::Get(nextId);
+			if (next && data->NextMode == SkillNextMode::Ready)
+			{
+				this->EnsureRuntime(next);
+				prod.State = SkillProductionState::Ready;
+				prod.ReadyNextSkill = nextId;
+				this->PlayEVA("EVA_ConstructionComplete");
+				Debug::Log("[SkillProduction] [%s] ready next [%s]\n",
+					data->ID.c_str(), next->ID.c_str());
+				continue;
+			}
+
+			prod.State = SkillProductionState::Idle;
+			this->PlayEVA("EVA_ConstructionComplete");
+			this->QueueNext(data, 0,
+				CellClass::Coord2Cell(this->pTechno->GetCoords()),
+				TargetClass(this->pTechno));
+			Debug::Log("[SkillProduction] [%s] completed -> next\n", data->ID.c_str());
+			continue;
+		}
 		if (prod.Mode == SkillProductionMode::Building)
 		{
 			prod.State = SkillProductionState::Ready;
@@ -1285,6 +1489,80 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 	}
 }
 
+bool SkillStatus::CanSpawnAt(const SkillTypeData* data, const CellStruct& cell)
+{
+	if (!data || data->SpawnType.empty())
+	{
+		return true;
+	}
+
+	TechnoTypeClass* type = TechnoTypeClass::Find(data->SpawnType.c_str());
+	if (!type)
+	{
+		return false;
+	}
+
+	if (type->WhatAmI() == AbstractType::BuildingType)
+	{
+		return this->pTechno && this->pTechno->Owner
+			&& IsProductionFootprintFree(
+				static_cast<BuildingTypeClass*>(type), cell, this->pTechno->Owner);
+	}
+
+	return MapClass::Instance->TryGetCellAt(cell) != nullptr;
+}
+void SkillStatus::ApplySpawn(const SkillTypeData* data, CellStruct cell)
+{
+	if (!data || data->SpawnType.empty() || !this->pTechno || !this->pTechno->Owner)
+	{
+		return;
+	}
+
+	TechnoTypeClass* type = TechnoTypeClass::Find(data->SpawnType.c_str());
+	if (!type)
+	{
+		return;
+	}
+
+	if (type->WhatAmI() == AbstractType::BuildingType
+		&& !IsProductionFootprintFree(
+			static_cast<BuildingTypeClass*>(type), cell, this->pTechno->Owner))
+	{
+		this->PlayEVA("EVA_CannotDeployHere");
+		Debug::Log("[Skill] [%s] SpawnType footprint occupied at %d,%d\n",
+			data->ID.c_str(), cell.X, cell.Y);
+		return;
+	}
+
+	CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+	if (!pCell)
+	{
+		return;
+	}
+
+	TechnoClass* spawned = CreateAndPutTechno(
+		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell);
+	if (!spawned)
+	{
+		Debug::Log("[Skill] [%s] SpawnType %s failed at %d,%d\n",
+			data->ID.c_str(), data->SpawnType.c_str(), cell.X, cell.Y);
+		return;
+	}
+
+	if (!data->SpawnAttachEffects.empty())
+	{
+		if (AttachEffect* ae = GetAEManager<TechnoExt>(spawned))
+		{
+			ae->Attach(data->SpawnAttachEffects, {}, false,
+				this->pTechno, this->pTechno->Owner);
+		}
+	}
+
+	this->MarkReadyNextConsumed(data->Id);
+
+	Debug::Log("[Skill] [%s] spawned %s at %d,%d\n",
+		data->ID.c_str(), data->SpawnType.c_str(), cell.X, cell.Y);
+}
 void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector<std::string>& effects,
 	TargetClass target, CellStruct cell)
 {
@@ -1445,6 +1723,14 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		const bool shpOnly = this->pTechno->WhatAmI() == AbstractType::Unit
 			&& data->WindupAnim.StartFrame > 0;
 		this->StartActionAnim(data->WindupAnim, shpOnly);
+		return;
+	}
+
+	if (!this->CanSpawnAt(data, cell))
+	{
+		this->PlayEVA("EVA_CannotDeployHere");
+		Debug::Log("[Skill] [%s] spawn rejected at %d,%d\n",
+			data->ID.c_str(), cell.X, cell.Y);
 		return;
 	}
 
@@ -1870,6 +2156,8 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 			this->ApplyAttachEffect(data, { effect.Effect }, target, cell);
 		}
 		this->ApplyStageHooks(data, data->CastHooks, false, target, cell);
+		this->ApplySpawn(data, cell);
+		this->QueueNext(data, targetKind, cell, target);
 		return;
 	}
 
@@ -2222,6 +2510,8 @@ void SkillStatus::ProcessPendingCast()
 		if (this->Pending.CastTimer <= 0)
 		{
 			this->ApplyStageHooks(data, data->CastHooks, false, this->Pending.Target, this->Pending.Cell);
+			this->ApplySpawn(data, this->Pending.Cell);
+			this->QueueNext(data, this->Pending.Kind, this->Pending.Cell, this->Pending.Target);
 			this->CancelPendingCast();
 		}
 		return;

@@ -194,6 +194,20 @@ namespace
 		data.MinRange = ReadInt(reader, "MinRange", 0);
 		data.ApproachTarget = reader->Get("Skill.ApproachTarget", false);
 		data.OpportunityFire = reader->Get("Skill.OpportunityFire", false);
+		const std::string selectCaster = uppercase(ReadString(reader, "SelectCaster", "All"));
+		data.SelectCaster = selectCaster == "NEAREST"
+			? SkillSelectCaster::Nearest : SkillSelectCaster::All;
+		data.NextSkill = ReadString(reader, "Next", "");
+		data.NextCount = std::max(1, ReadInt(reader, "Next.Count", 1));
+		data.NextDelay = std::max(0, ReadInt(reader, "Next.Delay", 0));
+		const std::string nextTarget = uppercase(ReadString(reader, "Next.Target", "Keep"));
+		data.NextMode = uppercase(ReadString(reader, "Next.Mode", "Auto")) == "READY"
+			? SkillNextMode::Ready : SkillNextMode::Auto;
+		data.NextTarget = nextTarget == "RETARGET"
+			? SkillNextTarget::Retarget
+			: (nextTarget == "SELF" ? SkillNextTarget::Self : SkillNextTarget::Keep);
+		data.SpawnType = ReadString(reader, "Cast.SpawnType", "");
+		data.SpawnAttachEffects = reader->GetList<std::string>("Skill.Cast.SpawnAttachEffects", {});
 
 		const std::string productionDuration = uppercase(ReadString(reader, "Production.Duration", "0"));
 		data.ProductionDurationGlobal = productionDuration == "GLOBAL";
