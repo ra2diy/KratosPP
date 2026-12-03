@@ -209,10 +209,10 @@ namespace
 		data.SpawnType = ReadString(reader, "Cast.SpawnType", "");
 		data.SpawnAttachEffects = reader->GetList<std::string>("Skill.Cast.SpawnAttachEffects", {});
 
-		const std::string productionDuration = uppercase(ReadString(reader, "Production.Duration", "0"));
-		data.ProductionDurationGlobal = productionDuration == "GLOBAL";
+		const std::string productionDuration = ReadString(reader, "Production.Duration", "0");
+		data.ProductionDurationGlobal = uppercase(productionDuration) == "GLOBAL";
 		data.ProductionDuration = data.ProductionDurationGlobal
-			? 0 : ReadInt(reader, "Production.Duration", 0);
+			? 0 : std::max(0, std::atoi(productionDuration.c_str()));
 		data.ProductionBuildTimeMultiplier = reader->Get(
 			"Skill.Production.BuildTimeMultiplier", 1.0f);
 		const std::string prodMode = uppercase(ReadString(reader, "Production.Mode", "Effect"));
@@ -222,6 +222,11 @@ namespace
 		data.ProductionPayment = prodPay == "PERSTEP"
 			? SkillProductionPayment::PerStep : SkillProductionPayment::Upfront;
 		data.ProductionBuildingType = ReadString(reader, "Production.BuildingType", "");
+		data.QueueName = ReadString(reader, "QueueName", "");
+		if (data.QueueName.empty())
+		{
+			data.QueueName = data.ID;
+		}
 		data.ProductionForceMission = reader->Get("Skill.Production.ForceMission", Mission::Construction);
 		data.ProductionAttachEffects = reader->GetList<std::string>("Skill.Production.AttachEffects", {});
 		data.InitialCooldown = ReadInt(reader, "InitialCooldown", 0);

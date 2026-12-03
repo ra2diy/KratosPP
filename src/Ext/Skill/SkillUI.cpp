@@ -1444,6 +1444,7 @@ void SkillUIManager::OnButtonClick(int slot)
 	{
 		const std::vector<TechnoClass*>& prodUnits =
 			this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+		std::vector<SkillStatus*> statuses{};
 		for (TechnoClass* unit : prodUnits)
 		{
 			if (!unit)
@@ -1452,43 +1453,52 @@ void SkillUIManager::OnButtonClick(int slot)
 			}
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (!status || !status->HasSkill(button->Button->SkillId))
+			if (status && status->HasSkill(button->Button->SkillId))
+			{
+				statuses.push_back(status);
+			}
+		}
+		if (statuses.empty())
+		{
+			return;
+		}
+
+		// Ready has priority: placement never adds a new order.
+		for (SkillStatus* status : statuses)
+		{
+			if (status->GetProductionState(button->Button->SkillId)
+				!= SkillProductionState::Ready)
 			{
 				continue;
 			}
-			switch (status->GetProductionState(button->Button->SkillId))
+			const uint64_t nextSkill = status->TakeReadyNextSkill(button->Button->SkillId);
+			if (nextSkill)
 			{
-			case SkillProductionState::Idle:
-				status->StartProduction(button->Button->SkillId);
-				break;
-			case SkillProductionState::OnHoldManual:
-			case SkillProductionState::OnHoldNoFunds:
-				status->ResumeProduction(button->Button->SkillId);
-				break;
-			case SkillProductionState::Ready:
-				if (status->GetProductionState(button->Button->SkillId) == SkillProductionState::Ready)
+				const SkillTypeData* next = SkillTypeRegistry::Get(nextSkill);
+				if (next)
 				{
-					const uint64_t nextSkill = status->TakeReadyNextSkill(button->Button->SkillId);
-					if (nextSkill)
-					{
-						const SkillTypeData* next = SkillTypeRegistry::Get(nextSkill);
-						if (next)
-						{
-							this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2);
-							return;
-						}
-					}
-					this->BeginPlacement(button->Button->SkillId);
+					this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2);
 					return;
 				}
-				break;
-			default:
-				break;
+			}
+			this->BeginPlacement(button->Button->SkillId);
+			return;
+		}
+
+		if (skill->SelectCaster == SkillSelectCaster::Nearest)
+		{
+			const size_t index = static_cast<size_t>(std::rand()) % statuses.size();
+			statuses[index]->AddProductionOrder(button->Button->SkillId);
+		}
+		else
+		{
+			for (SkillStatus* status : statuses)
+			{
+				status->AddProductionOrder(button->Button->SkillId);
 			}
 		}
 		return;
 	}
-
 	if (skill && skill->Type != SkillType::Self)
 	{
 		this->BeginTargeting(button->Button->SkillId,

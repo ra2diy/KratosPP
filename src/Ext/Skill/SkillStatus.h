@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <deque>
 
 #include <TargetClass.h>
 
@@ -55,6 +56,7 @@ public:
 	void LockChannel();
 	bool IsProducing(uint64_t skillId) const;
 	void StartProduction(uint64_t skillId);
+	void AddProductionOrder(uint64_t skillId);
 	void SuspendProduction(uint64_t skillId, bool manual);
 	void ResumeProduction(uint64_t skillId);
 	void CancelProduction(uint64_t skillId);
@@ -130,6 +132,7 @@ public:
 
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	std::map<uint64_t, ProductionRuntime> Productions{};
+	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
 	PendingCastData Pending{};
 	uint64_t ChainNextSkill = 0;
 	int ChainRemaining = 0;
