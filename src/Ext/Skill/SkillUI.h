@@ -29,6 +29,7 @@ public:
 	int Slot = -1;
 	CommandButtonData* Button = nullptr;
 	TechnoClass* Subject = nullptr;
+	std::vector<TechnoClass*> Units{};
 	bool IsHovering = false;
 	bool CastDisabled = false;
 	bool GlobalPanel = false;
@@ -61,9 +62,8 @@ public:
 	void UpdateGlobalPanel();
 	static void InvalidateGlobalPanel();
 
-	void OnButtonClick(int slot);
-	void OnGlobalButtonClick(int slot);
-	void OnButtonRightClick(int slot);
+	void OnButtonClick(SkillButton* button);
+	void OnButtonRightClick(SkillButton* button);
 	void OpenSet(const std::string& id);
 	void Back();
 	void Cancel();
@@ -87,8 +87,6 @@ public:
 	SkillBar* Bar = nullptr;
 	SkillBar* GlobalBar = nullptr;
 	std::vector<SkillButton*> GlobalButtons{};
-	std::vector<TechnoClass*> GlobalUnits{};
-	bool GlobalClick = false;
 	bool GlobalSetsRegistered = false;
 	bool GlobalDirty = true;
 	int GlobalUnitCount = -1;
