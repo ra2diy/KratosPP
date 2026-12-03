@@ -1621,16 +1621,6 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 
 	const bool hideMatch = matches(data->HideConditions);
 	const bool disableMatch = matches(data->DisableConditions);
-	if (data->ID == "TestE2Production")
-	{
-		Debug::Log("[SkillAvail] %s ae=%d names=%d marks=%d hide=%d disable=%d default=%d dAE=%d dTech=%d dPre=%d\n",
-			data->ID.c_str(), ae ? 1 : 0, static_cast<int>(names.size()),
-			static_cast<int>(marks.size()), hideMatch ? 1 : 0,
-			disableMatch ? 1 : 0, static_cast<int>(data->DefaultAvailability),
-			static_cast<int>(data->DisableConditions.WithoutAttachEffects.size()),
-			static_cast<int>(data->DisableConditions.WithoutTechs.size()),
-			static_cast<int>(data->DisableConditions.WithoutPrerequisites.size()));
-	}
 	if (hideMatch)
 	{
 		return SkillAvailability::Hide;
