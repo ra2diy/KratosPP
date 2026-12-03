@@ -64,10 +64,7 @@ namespace
 	}
 
 	void ReadStageEffects(INIBufferReader* reader, const std::string& stage,
-		int defaultInterval,
-		std::vector<SkillChannelWeaponData>& weapons,
-		std::vector<SkillChannelAttachData>& attachEffects,
-		SkillStageHooks& hooks)
+		SkillStageData& out)
 	{
 		const std::string prefix = "Skill." + stage + ".";
 		const auto startWeaponIds = reader->GetList<std::string>(prefix + "StartWeapons", {});
@@ -75,19 +72,19 @@ namespace
 		{
 			if (WeaponTypeClass* weapon = WeaponTypeClass::Find(id.c_str()))
 			{
-				hooks.StartWeapons.push_back(weapon);
+				out.Hooks.StartWeapons.push_back(weapon);
 			}
 		}
-		hooks.StartAttachEffects = reader->GetList<std::string>(prefix + "StartAttachEffects", {});
+		out.Hooks.StartAttachEffects = reader->GetList<std::string>(prefix + "StartAttachEffects", {});
 		const auto endWeaponIds = reader->GetList<std::string>(prefix + "EndWeapons", {});
 		for (const std::string& id : endWeaponIds)
 		{
 			if (WeaponTypeClass* weapon = WeaponTypeClass::Find(id.c_str()))
 			{
-				hooks.EndWeapons.push_back(weapon);
+				out.Hooks.EndWeapons.push_back(weapon);
 			}
 		}
-		hooks.EndAttachEffects = reader->GetList<std::string>(prefix + "EndAttachEffects", {});
+		out.Hooks.EndAttachEffects = reader->GetList<std::string>(prefix + "EndAttachEffects", {});
 
 		const auto weaponIds = reader->GetList<std::string>(prefix + "Weapons", {});
 		const auto weaponIntervals = reader->GetList<int>(prefix + "WeaponIntervals", {});
@@ -95,9 +92,8 @@ namespace
 		{
 			if (WeaponTypeClass* weapon = WeaponTypeClass::Find(weaponIds[i].c_str()))
 			{
-				const int interval = i < weaponIntervals.size()
-					? weaponIntervals[i] : defaultInterval;
-				weapons.push_back({ weapon, std::max(0, interval) });
+				const int interval = i < weaponIntervals.size() ? weaponIntervals[i] : 0;
+				out.Weapons.push_back({ weapon, std::max(0, interval) });
 			}
 			else
 			{
@@ -109,9 +105,17 @@ namespace
 		const auto aeIntervals = reader->GetList<int>(prefix + "AttachEffectIntervals", {});
 		for (size_t i = 0; i < aeIds.size(); ++i)
 		{
-			const int interval = i < aeIntervals.size()
-				? aeIntervals[i] : defaultInterval;
-			attachEffects.push_back({ aeIds[i], std::max(0, interval) });
+			const int interval = i < aeIntervals.size() ? aeIntervals[i] : 0;
+			out.AttachEffects.push_back({ aeIds[i], std::max(0, interval) });
+		}
+
+		const auto spawnIds = reader->GetList<std::string>(prefix + "SpawnTypes", {});
+		const auto spawnIntervals = reader->GetList<int>(prefix + "SpawnIntervals", {});
+		const auto spawnAEs = reader->GetList<std::string>(prefix + "SpawnAttachEffects", {});
+		for (size_t i = 0; i < spawnIds.size(); ++i)
+		{
+			const int interval = i < spawnIntervals.size() ? spawnIntervals[i] : 0;
+			out.Spawns.push_back({ spawnIds[i], spawnAEs, std::max(0, interval) });
 		}
 	}
 	SkillEffectTargetType ParseEffectTarget(const std::string& value)
@@ -122,6 +126,21 @@ namespace
 		return SkillEffectTargetType::Auto;
 	}
 
+	SkillEffectSettings ReadStageSettings(INIBufferReader* reader, const std::string& stage)
+	{
+		const std::string prefix = "Skill." + stage + ".";
+		SkillEffectSettings settings{};
+		settings.Weapon.TargetType = ParseEffectTarget(
+			reader->Get<std::string>(prefix + "WeaponTargetType", "Auto"));
+		settings.Weapon.IsOnTurret = reader->Get(prefix + "Weapon.IsOnTurret", false);
+		settings.Weapon.OmniFire = reader->Get(prefix + "Weapon.OmniFire", false);
+		settings.Weapon.FireFLH = reader->Get(prefix + "Weapon.FireFLH", CoordStruct::Empty);
+		settings.Weapon.TargetFLH = reader->Get(prefix + "Weapon.TargetFLH", CoordStruct::Empty);
+		settings.Weapon.FireToTarget = reader->Get(prefix + "Weapon.FireToTarget", false);
+		settings.AttachEffectTargetType = ParseEffectTarget(
+			reader->Get<std::string>(prefix + "AttachEffectTargetType", "Auto"));
+		return settings;
+	}
 	std::string Canonical(const std::string& id)
 	{
 		std::string value = id;
@@ -256,24 +275,23 @@ namespace
 		}
 		data.CostCounterAmount = data.CostCounterAmounts.front();
 
-		data.Windup = ReadInt(reader, "Windup.Duration", 0);
-		data.Channel = ReadInt(reader, "Channel.Duration", 0);
-		data.Cast = ReadInt(reader, "Cast.Duration", 0);
+		data.Windup.Duration = ReadInt(reader, "Windup.Duration", 0);
+		data.Channel.Duration = ReadInt(reader, "Channel.Duration", 0);
+		data.Cast.Duration = ReadInt(reader, "Cast.Duration", 0);
 
-		ReadStageEffects(reader, "Windup", 0, data.WindupWeapons, data.WindupAttachEffects, data.WindupHooks);
-		ReadStageEffects(reader, "Channel", 0, data.ChannelWeapons, data.ChannelAttachEffects, data.ChannelHooks);
-		ReadStageEffects(reader, "Cast", 0, data.CastWeapons, data.CastAttachEffects, data.CastHooks);
-		data.WindupAnim = ReadActionAnim(reader, "Windup");
-		data.ChannelAnim = ReadActionAnim(reader, "Channel");
-		data.CastAnim = ReadActionAnim(reader, "Cast");
-
-		data.WeaponTargetType = ParseEffectTarget(ReadString(reader, "Cast.WeaponTargetType", "Auto"));
-		data.AttachEffectTargetType = ParseEffectTarget(ReadString(reader, "Cast.AttachEffectTargetType", "Auto"));
-		data.EffectWeaponIsOnTurret = reader->Get("Skill.Cast.Weapon.IsOnTurret", false);
-		data.OmniFire = reader->Get("Skill.Cast.Weapon.OmniFire", false);
-		data.EffectWeaponFLH = reader->Get("Skill.Cast.Weapon.FireFLH", CoordStruct::Empty);
-		data.EffectWeaponTargetFLH = reader->Get("Skill.Cast.Weapon.TargetFLH", CoordStruct::Empty);
-		data.EffectWeaponFireToTarget = reader->Get("Skill.Cast.Weapon.FireToTarget", false);		const std::string repeat = uppercase(ReadString(reader, "Repeat", "No"));
+		ReadStageEffects(reader, "Windup", data.Windup);
+		ReadStageEffects(reader, "Channel", data.Channel);
+		ReadStageEffects(reader, "Cast", data.Cast);
+		if (data.Cast.Spawns.empty() && !data.SpawnType.empty())
+		{
+			data.Cast.Spawns.push_back({ data.SpawnType, data.SpawnAttachEffects, 0 });
+		}
+		data.Windup.Anim = ReadActionAnim(reader, "Windup");
+		data.Channel.Anim = ReadActionAnim(reader, "Channel");
+		data.Cast.Anim = ReadActionAnim(reader, "Cast");
+		data.Windup.Settings = ReadStageSettings(reader, "Windup");
+		data.Channel.Settings = ReadStageSettings(reader, "Channel");
+		data.Cast.Settings = ReadStageSettings(reader, "Cast");		const std::string repeat = uppercase(ReadString(reader, "Repeat", "No"));
 		data.Repeat = repeat == "YES" || repeat == "TRUE" || repeat == "1";
 		data.CursorInRange = ReadString(reader, "Cursor.InRange", "Attack");
 		data.CursorOutOfRange = ReadString(reader, "Cursor.OutOfRange", "AttackOutOfRange");

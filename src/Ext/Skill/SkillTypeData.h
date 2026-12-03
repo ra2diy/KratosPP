@@ -106,12 +106,44 @@ struct SkillChannelAttachData
 	int Interval = 0;
 };
 
+struct SkillSpawnData
+{
+	std::string Type{};
+	std::vector<std::string> AttachEffects{};
+	int Interval = 0;
+};
+
+struct SkillWeaponSettings
+{
+	SkillEffectTargetType TargetType = SkillEffectTargetType::Auto;
+	bool IsOnTurret = false;
+	bool OmniFire = false;
+	CoordStruct FireFLH = CoordStruct::Empty;
+	CoordStruct TargetFLH = CoordStruct::Empty;
+	bool FireToTarget = false;
+};
+
+struct SkillEffectSettings
+{
+	SkillWeaponSettings Weapon{};
+	SkillEffectTargetType AttachEffectTargetType = SkillEffectTargetType::Auto;
+};
 struct SkillStageHooks
 {
 	std::vector<WeaponTypeClass*> StartWeapons{};
 	std::vector<std::string> StartAttachEffects{};
 	std::vector<WeaponTypeClass*> EndWeapons{};
 	std::vector<std::string> EndAttachEffects{};
+};
+struct SkillStageData
+{
+	int Duration = 0;
+	SkillActionAnimData Anim{};
+	SkillStageHooks Hooks{};
+	std::vector<SkillChannelWeaponData> Weapons{};
+	std::vector<SkillChannelAttachData> AttachEffects{};
+	std::vector<SkillSpawnData> Spawns{};
+	SkillEffectSettings Settings{};
 };
 struct SkillTypeData
 {
@@ -162,29 +194,10 @@ struct SkillTypeData
 	std::vector<int> CostCounterAmounts{};
 	bool CostCounterOr = false;
 
-	int Windup = 0;
-	int Channel = 0;
-	int Cast = 0;
-	std::vector<SkillChannelWeaponData> WindupWeapons{};
-	std::vector<SkillChannelAttachData> WindupAttachEffects{};
-	std::vector<SkillChannelWeaponData> ChannelWeapons{};
-	std::vector<SkillChannelAttachData> ChannelAttachEffects{};
-	std::vector<SkillChannelWeaponData> CastWeapons{};
-	std::vector<SkillChannelAttachData> CastAttachEffects{};
-	SkillActionAnimData WindupAnim{};
-	SkillActionAnimData ChannelAnim{};
-	SkillActionAnimData CastAnim{};
-	SkillStageHooks WindupHooks{};
-	SkillStageHooks ChannelHooks{};
-	SkillStageHooks CastHooks{};
+	SkillStageData Windup{};
+	SkillStageData Cast{};
+	SkillStageData Channel{};
 
-	bool EffectWeaponIsOnTurret = false;
-	bool OmniFire = false;
-	CoordStruct EffectWeaponFLH = CoordStruct::Empty;
-	CoordStruct EffectWeaponTargetFLH = CoordStruct::Empty;
-	bool EffectWeaponFireToTarget = false;
-	SkillEffectTargetType WeaponTargetType = SkillEffectTargetType::Auto;
-	SkillEffectTargetType AttachEffectTargetType = SkillEffectTargetType::Auto;
 	std::string CursorInRange = "Attack";
 	std::string CursorOutOfRange = "AttackOutOfRange";
 	std::string CursorNoCast = "NoMove";
