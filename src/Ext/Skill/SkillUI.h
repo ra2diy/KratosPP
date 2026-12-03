@@ -67,8 +67,8 @@ public:
 	void OpenSet(const std::string& id);
 	void Back();
 	void Cancel();
-	void BeginTargeting(uint64_t skillId, uint8_t targetKind);
-	void BeginPlacement(uint64_t skillId);
+	void BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster = false);
+	void BeginPlacement(uint64_t skillId, TechnoClass* exclude = nullptr);
 	void EndPlacement();
 	void CancelTargeting();
 	void CancelTargetingAndPending();
@@ -103,6 +103,8 @@ public:
 	uint8_t TargetingKind = 0;
 	int RepeatRemaining = 0;
 	std::vector<TechnoClass*> TargetingUnits{};
+	std::vector<TechnoClass*> TargetingPool{};
+	bool TargetingSingle = false;
 	bool TargetingWaitRelease = true;
 	bool SuppressNextClick = false;
 	CellStruct TargetClickCell{};

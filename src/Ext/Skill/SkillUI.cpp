@@ -238,6 +238,63 @@ namespace
 
 }
 
+static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
+	const std::vector<TechnoClass*>& pool, const CellStruct& cell, TechnoClass* exclude)
+{
+	std::vector<TechnoClass*> candidates{};
+	for (TechnoClass* unit : pool)
+	{
+		if (!unit || (exclude && unit == exclude))
+		{
+			continue;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (!status)
+		{
+			continue;
+		}
+		const bool hasSkill = status->HasSkill(skill->Id);
+		const bool canCast = status->CanCast(skill->Id);
+		const bool readyNext = status->CanExecuteReadyNext(skill->Id);
+		const bool pending = status->HasPendingCast();
+		const int prodState = static_cast<int>(status->GetProductionState(skill->Id));
+		const int readyCount = status->GetProductionReadyCount(skill->Id);
+		Debug::Log("[SkillPool] unit=%s skill=%llu has=%d cast=%d ready=%d pending=%d state=%d count=%d\n",
+			unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
+			static_cast<unsigned long long>(skill->Id), hasSkill ? 1 : 0, canCast ? 1 : 0,
+			readyNext ? 1 : 0, pending ? 1 : 0, prodState, readyCount);
+		if (hasSkill && canCast && readyNext && !pending)
+		{
+			candidates.push_back(unit);
+		}
+	}
+	if (candidates.empty())
+	{
+		return nullptr;
+	}
+	if (skill->SelectCaster == SkillSelectCaster::Nearest)
+	{
+		const CoordStruct target = CellClass::Cell2Coord(cell);
+		TechnoClass* nearest = nullptr;
+		double nearestDistance = 0.0;
+		for (TechnoClass* unit : candidates)
+		{
+			const CoordStruct pos = unit->GetCoords();
+			const double dx = static_cast<double>(pos.X - target.X);
+			const double dy = static_cast<double>(pos.Y - target.Y);
+			const double distance = dx * dx + dy * dy;
+			if (!nearest || distance < nearestDistance)
+			{
+				nearest = unit;
+				nearestDistance = distance;
+			}
+		}
+		return nearest;
+	}
+	return candidates[static_cast<size_t>(std::rand()) % candidates.size()];
+}
+
 static void FilterCasterUnits(const SkillTypeData* skill,
 	std::vector<TechnoClass*>& units, const CellStruct& cell)
 {
@@ -1306,6 +1363,14 @@ void SkillUIManager::UpdateGlobalPanel()
 
 void SkillUIManager::Update()
 {
+	static bool lastShiftDown = false;
+	const bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+	if (shiftDown != lastShiftDown)
+	{
+		Debug::Log("[SkillPlacement] shift %s\n", shiftDown ? "down" : "up");
+		lastShiftDown = shiftDown;
+	}
+
 	this->UpdateGlobalPanel();
 	ProcessTargetingInput();
 	if (this->PlacementMode)
@@ -1349,6 +1414,23 @@ void SkillUIManager::Update()
 		{
 			cursor = ResolveCursor(skill->CursorOutOfRange,
 				MouseCursorType::AttackOutOfRange);
+		}
+
+		if (haveCell && skill)
+		{
+			const std::string buildingType = !skill->ProductionBuildingType.empty()
+				? skill->ProductionBuildingType : skill->SpawnType;
+			BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
+			HouseClass* owner = HouseClass::CurrentPlayer;
+			const bool canPlace = type && owner && type->CanCreateHere(cell, owner);
+			static bool lastCanPlace = true;
+			if (canPlace != lastCanPlace)
+			{
+				Debug::Log("[SkillPlacement] cursor %s cell=%d,%d type=%s\n",
+					canPlace ? "can-place" : "cannot-place",
+					cell.X, cell.Y, buildingType.c_str());
+				lastCanPlace = canPlace;
+			}
 		}
 		if (MouseClass* mouse = MouseClass::Instance)
 		{
@@ -2001,7 +2083,22 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		}
 		if (statuses.empty())
 		{
+			Debug::Log("[SkillClick] production skill=%llu units=%d statuses=0\n",
+				static_cast<unsigned long long>(button->Button->SkillId),
+				static_cast<int>(prodUnits.size()));
 			return;
+		}
+		Debug::Log("[SkillClick] production skill=%llu units=%d statuses=%d\n",
+			static_cast<unsigned long long>(button->Button->SkillId),
+			static_cast<int>(prodUnits.size()), static_cast<int>(statuses.size()));
+		for (SkillStatus* status : statuses)
+		{
+			Debug::Log("[SkillClick] caster=%s state=%d ready=%d next=%llu pending=%d\n",
+				status->pTechno && status->pTechno->GetTechnoType() ? status->pTechno->GetTechnoType()->ID : "none",
+				static_cast<int>(status->GetProductionState(button->Button->SkillId)),
+				status->GetProductionReadyCount(button->Button->SkillId),
+				static_cast<unsigned long long>(status->TakeReadyNextSkill(button->Button->SkillId)),
+				status->HasPendingCast() ? 1 : 0);
 		}
 
 		// Ready has priority: placement never adds a new order.
@@ -2020,19 +2117,31 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				{
 					const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
 					const std::vector<TechnoClass*> savedActive = this->ActiveUnits;
+					const std::vector<TechnoClass*> allCasters = prodUnits;
 					this->SelectedUnits.clear();
-					this->ActiveUnits.clear();
-					if (status->pTechno)
-					{
-						this->ActiveUnits.push_back(status->pTechno);
-					}
-					this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2);
+					this->ActiveUnits = allCasters;
+					this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2, true);
 					this->SelectedUnits = savedSelected;
 					this->ActiveUnits = savedActive;
 					return;
 				}
 			}
 			this->BeginPlacement(button->Button->SkillId);
+			return;
+		}
+
+		bool hasAnyReady = false;
+		for (SkillStatus* status : statuses)
+		{
+			if (status->GetProductionState(button->Button->SkillId) == SkillProductionState::Ready)
+			{
+				hasAnyReady = true;
+				break;
+			}
+		}
+		if (hasAnyReady)
+		{
+			Debug::Log("[SkillClick] ready casters all pending, do not add new order\n");
 			return;
 		}
 
@@ -2332,7 +2441,7 @@ void SkillUIManager::Cancel()
 	this->SubMenuY = 0;
 }
 
-void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind)
+void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster)
 {
 	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (!data || data->Type == SkillType::Self)
@@ -2369,6 +2478,8 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind)
 		return;
 	}
 
+	this->TargetingPool = this->TargetingUnits;
+	this->TargetingSingle = singleCaster;
 	this->Targeting = true;
 	this->TargetingSkill = skillId;
 	this->RepeatRemaining = 0;
@@ -2394,7 +2505,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind)
 	}
 }
 
-void SkillUIManager::BeginPlacement(uint64_t skillId)
+void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 {
 	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (!data || data->Type != SkillType::Production
@@ -2403,8 +2514,15 @@ void SkillUIManager::BeginPlacement(uint64_t skillId)
 		return;
 	}
 	this->TargetingUnits.clear();
-	const std::vector<TechnoClass*>& candidates =
-		this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+	std::vector<TechnoClass*> candidates{};
+	if (exclude && !this->TargetingPool.empty())
+	{
+		candidates = this->TargetingPool;
+	}
+	else
+	{
+		candidates = this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+	}
 	for (TechnoClass* unit : candidates)
 	{
 		if (!unit)
@@ -2434,6 +2552,9 @@ void SkillUIManager::BeginPlacement(uint64_t skillId)
 		return;
 	}
 
+	this->TargetingPool = this->TargetingUnits;
+	this->TargetingSingle = true;
+
 	if (this->TargetingUnits.size() > 1)
 	{
 		std::vector<TechnoClass*> available{};
@@ -2445,6 +2566,10 @@ void SkillUIManager::BeginPlacement(uint64_t skillId)
 			{
 				available.push_back(unit);
 			}
+		}
+		if (exclude && available.size() > 1)
+		{
+			available.erase(std::remove(available.begin(), available.end(), exclude), available.end());
 		}
 		if (available.empty())
 		{
@@ -2523,6 +2648,8 @@ void SkillUIManager::CancelTargeting()
 	this->TargetingKind = 0;
 	this->RepeatRemaining = 0;
 	this->TargetingUnits.clear();
+	this->TargetingPool.clear();
+	this->TargetingSingle = false;
 	this->TargetingWaitRelease = true;
 	this->TargetClickCellValid = false;
 	if (MouseClass* mouse = MouseClass::Instance)
@@ -2538,6 +2665,8 @@ void SkillUIManager::EndTargeting()
 	this->TargetingKind = 0;
 	this->RepeatRemaining = 0;
 	this->TargetingUnits.clear();
+	this->TargetingPool.clear();
+	this->TargetingSingle = false;
 	this->TargetingWaitRelease = true;
 	this->TargetClickCellValid = false;
 	if (MouseClass* mouse = MouseClass::Instance)
@@ -3007,6 +3136,8 @@ void SkillUIManager::ProcessTargetingInput()
 
 		if (lmbDown && !leftWasDown)
 		{
+			const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+			TechnoClass* used = nullptr;
 			CellStruct cell{};
 			bool haveCell = false;
 			if (this->TargetClickCellValid)
@@ -3025,6 +3156,10 @@ void SkillUIManager::ProcessTargetingInput()
 			}
 			if (haveCell)
 			{
+				Debug::Log("[SkillPlacement] click release skill=%llu cell=%d,%d casters=%d shift=%d\n",
+					static_cast<unsigned long long>(this->PlacementSkill),
+					cell.X, cell.Y, static_cast<int>(this->TargetingUnits.size()),
+					(GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 ? 1 : 0);
 				const SkillTypeData* placementSkill =
 					SkillTypeRegistry::Get(this->PlacementSkill);
 				std::vector<TechnoClass*> casters = this->TargetingUnits;
@@ -3039,12 +3174,27 @@ void SkillUIManager::ProcessTargetingInput()
 					SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 					if (status)
 					{
+						if (!used)
+						{
+							used = unit;
+						}
 						status->RequestPlaceProduction(this->PlacementSkill, cell);
 					}
 				}
 			}
 			this->SuppressNextClick = true;
-			this->EndPlacement();
+			if (shiftHeld && used)
+			{
+				this->BeginPlacement(this->PlacementSkill, used);
+				if (this->TargetingUnits.empty())
+				{
+					this->EndPlacement();
+				}
+			}
+			else
+			{
+				this->EndPlacement();
+			}
 		}
 		leftWasDown = lmbDown;
 		return;
@@ -3147,8 +3297,26 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 
 		const SkillTypeData* data = SkillTypeRegistry::Get(this->TargetingSkill);
-		std::vector<TechnoClass*> casters = this->TargetingUnits;
-		FilterCasterUnits(data, casters, cell);
+		std::vector<TechnoClass*> casters{};
+		if (this->TargetingSingle)
+		{
+			TechnoClass* chosen = ChooseCasterFromPool(data, this->TargetingPool, cell, nullptr);
+			if (!chosen)
+			{
+				this->EndTargeting();
+				return;
+			}
+			casters.push_back(chosen);
+		}
+		else
+		{
+			casters = this->TargetingUnits;
+			FilterCasterUnits(data, casters, cell);
+		}
+		Debug::Log("[SkillPlacement] target click skill=%llu cell=%d,%d kind=%d casters=%d shift=%d\n",
+			static_cast<unsigned long long>(this->TargetingSkill), cell.X, cell.Y,
+			static_cast<int>(kind), static_cast<int>(casters.size()),
+			(GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 ? 1 : 0);
 		for (TechnoClass* unit : casters)		{
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
@@ -3164,8 +3332,15 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 
 		this->SuppressNextClick = true;
-		bool keepTargeting = data && data->Repeat;
-		if (keepTargeting && data && !data->SpawnType.empty())
+		const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+		bool keepTargeting = shiftHeld || (data && data->Repeat);
+		if (shiftHeld)
+		{
+			const SkillTypeData* shiftSkill = SkillTypeRegistry::Get(this->TargetingSkill);
+			keepTargeting = shiftSkill
+				&& ChooseCasterFromPool(shiftSkill, this->TargetingPool, cell, nullptr) != nullptr;
+		}
+		else if (keepTargeting && data && !data->SpawnType.empty())
 		{
 			if (this->RepeatRemaining > 0)
 			{
