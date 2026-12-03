@@ -341,14 +341,6 @@ namespace
 
 		ReadAvailability(reader, "Skill.Hide.", data.HideConditions);
 		ReadAvailability(reader, "Skill.Disable.", data.DisableConditions);
-		if (section == "TestE2Production")
-		{
-			Debug::Log("[SkillAvailParse] %s hideAE=%d disableAE=%d hideTech=%d disableTech=%d\n",
-				section.c_str(), static_cast<int>(data.HideConditions.WithoutAttachEffects.size()),
-				static_cast<int>(data.DisableConditions.WithoutAttachEffects.size()),
-				static_cast<int>(data.HideConditions.WithoutTechs.size()),
-				static_cast<int>(data.DisableConditions.WithoutTechs.size()));
-		}
 		data.DefaultAvailability = uppercase(ReadString(reader, "Default", "Available")) == "HIDE"
 			? SkillAvailability::Hide
 			: (uppercase(ReadString(reader, "Default", "Available")) == "DISABLE"
