@@ -566,6 +566,7 @@ bool SkillButton::Draw(bool forced)
 		? status->GetProductionState(skillId) : SkillProductionState::Idle;
 
 	int totalOrders = 0;
+	int totalActive = 0;
 	int totalReady = 0;
 	if (isProduction)
 	{
@@ -579,6 +580,10 @@ bool SkillButton::Draw(bool forced)
 				continue;
 			}
 			totalOrders += unitStatus->GetProductionOrderCount(skillId);
+			if (unitStatus->IsProductionActive(skillId))
+			{
+				++totalActive;
+			}
 			totalReady += unitStatus->GetProductionReadyCount(skillId);
 		}
 	}
@@ -777,9 +782,9 @@ bool SkillButton::Draw(bool forced)
 
 	if (isProduction)
 	{
-		const int total = totalOrders;
+		const int total = totalOrders + totalActive;
 		RectangleStruct fullBounds = surface->GetRect();
-		if (total > 0)
+		if (total > 1 || (total == 1 && totalActive == 0))
 		{
 			std::wstring count = std::to_wstring(total);
 			Point2D countPos{ this->X + this->Width - 14, this->Y + 2 };
@@ -2564,7 +2569,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			double nearestDistance = 0.0;
 			for (SkillStatus* status : statuses)
 			{
-				if (!status || !status->pTechno)
+				if (!status || !status->pTechno || !status->CanCast(button->Button->SkillId))
 				{
 					continue;
 				}
@@ -2584,25 +2589,15 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			}
 		}
 		else
-{
-	SkillStatus* chosen = nullptr;
-	for (SkillStatus* status : statuses)
-	{
-		if (status && status->CanCast(button->Button->SkillId))
 		{
-			chosen = status;
-			break;
+			for (SkillStatus* status : statuses)
+			{
+				if (status)
+				{
+					status->AddProductionOrder(button->Button->SkillId);
+				}
+			}
 		}
-	}
-	if (chosen)
-	{
-		chosen->AddProductionOrder(button->Button->SkillId);
-	}
-	else
-	{
-		Debug::Log("[SkillClick] production gateway has no available caster\n");
-	}
-}
 		return;
 	}
 	if (skill && skill->Type != SkillType::Self)
