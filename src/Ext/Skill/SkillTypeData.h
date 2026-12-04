@@ -157,6 +157,8 @@ struct SkillAvailabilityConditions
 struct SkillStageData
 {
 	int Duration = 0;
+	int TeleportDistance = -1;
+	bool TeleportEnabled = false;
 	SkillActionAnimData Anim{};
 	SkillStageHooks Hooks{};
 	std::vector<SkillChannelWeaponData> Weapons{};
@@ -219,8 +221,6 @@ struct SkillTypeData
 
 	SkillStageData Windup{};
 	SkillStageData Cast{};
-	int CastTeleportDistance = -1;
-	bool CastTeleportEnabled = false;
 	SkillStageData Channel{};
 	SkillAvailabilityConditions HideConditions{};
 	SkillAvailabilityConditions DisableConditions{};
@@ -244,6 +244,24 @@ struct SkillTypeData
 	std::vector<std::string> RequireMark{};
 	SkillRequireMode RequireMode = SkillRequireMode::All;
 	SkillOnFail OnFail = SkillOnFail::Hide;
+
+	const SkillStageData& GetAimStage() const
+	{
+		if (this->Windup.Duration > 0)
+		{
+			return this->Windup;
+		}
+		if (this->Channel.Duration > 0)
+		{
+			return this->Channel;
+		}
+		return this->Cast;
+	}
+
+	const SkillEffectSettings& GetAimSettings() const
+	{
+		return this->GetAimStage().Settings;
+	}
 };
 
 /// <summary>
