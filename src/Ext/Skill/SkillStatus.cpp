@@ -661,6 +661,36 @@ bool SkillStatus::IsProductionActive(uint64_t skillId) const
 	auto it = this->Productions.find(skillId);
 	return it != this->Productions.end() && it->second.ProducingActive;
 }
+bool SkillStatus::IsProductionQueueBusy(const std::string& queueName) const
+{
+	for (const auto& [skillId, prod] : this->Productions)
+	{
+		if (!prod.ProducingActive)
+		{
+			continue;
+		}
+		SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+		if (data && data->QueueName == queueName)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+void SkillStatus::StartNextInQueue(const std::string& queueName)
+{
+	auto it = this->ProductionQueues.find(queueName);
+	if (it == this->ProductionQueues.end() || it->second.empty())
+	{
+		return;
+	}
+	const uint64_t nextProduction = it->second.front();
+	it->second.pop_front();
+	Debug::Log("[SkillProduction] queue [%s] start next=%llu remaining=%d\n",
+		queueName.c_str(), static_cast<unsigned long long>(nextProduction),
+		static_cast<int>(it->second.size()));
+	this->StartProduction(nextProduction);
+}
 int SkillStatus::GetProductionOrderCount(uint64_t skillId) const
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
@@ -669,7 +699,19 @@ int SkillStatus::GetProductionOrderCount(uint64_t skillId) const
 		return 0;
 	}
 	auto it = this->ProductionQueues.find(data->QueueName);
-	return it == this->ProductionQueues.end() ? 0 : static_cast<int>(it->second.size());
+	if (it == this->ProductionQueues.end())
+	{
+		return 0;
+	}
+	int count = 0;
+	for (uint64_t queued : it->second)
+	{
+		if (queued == skillId)
+		{
+			++count;
+		}
+	}
+	return count;
 }
 int SkillStatus::GetProductionProgress(uint64_t skillId) const
 {
@@ -831,7 +873,16 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 		}
 	}
 
-	auto it = this->Productions.find(skillId);
+		auto& queue = this->ProductionQueues[data->QueueName];
+	if (!queue.empty() || this->IsProductionQueueBusy(data->QueueName))
+	{
+		queue.push_back(skillId);
+		Debug::Log("[SkillProduction] [%s] queued behind active queue [%s] size=%d\n",
+			data->ID.c_str(), data->QueueName.c_str(),
+			static_cast<int>(queue.size()));
+		return;
+	}
+auto it = this->Productions.find(skillId);
 	if (it == this->Productions.end())
 	{
 		this->StartProduction(skillId);
@@ -1536,13 +1587,7 @@ void SkillStatus::UpdateProductions()
 				this->PlayEVA("EVA_ConstructionComplete");
 				Debug::Log("[SkillProduction] [%s] ready next [%s] count=%d\n",
 					data->ID.c_str(), next->ID.c_str(), prod.ReadyCount);
-				auto& queue = this->ProductionQueues[data->QueueName];
-				if (!queue.empty())
-				{
-					const uint64_t nextProduction = queue.front();
-					queue.pop_front();
-					this->StartProduction(nextProduction);
-				}
+								this->StartNextInQueue(data->QueueName);
 				continue;
 			}
 
@@ -1553,6 +1598,7 @@ void SkillStatus::UpdateProductions()
 				CellClass::Coord2Cell(this->pTechno->GetCoords()),
 				TargetClass(this->pTechno));
 			Debug::Log("[SkillProduction] [%s] completed -> next\n", data->ID.c_str());
+						this->StartNextInQueue(data->QueueName);
 			continue;
 		}
 		if (prod.Mode == SkillProductionMode::Building)
@@ -1561,14 +1607,17 @@ void SkillStatus::UpdateProductions()
 			prod.State = SkillProductionState::Ready;
 			this->PlayEVA("EVA_ConstructionComplete");
 			Debug::Log("[SkillProduction] [%s] ready to place\n", data->ID.c_str());
+					this->StartNextInQueue(data->QueueName);
 		}
 		else
 		{
+			prod.ProducingActive = false;
 			prod.State = SkillProductionState::Idle;
 			this->PlayEVA("EVA_ConstructionComplete");
 			this->StartCast(data, 0, this->Pending.Cell,
 				TargetClass(this->pTechno), false);
 			Debug::Log("[SkillProduction] [%s] completed\n", data->ID.c_str());
+			this->StartNextInQueue(data->QueueName);
 		}
 	}
 }

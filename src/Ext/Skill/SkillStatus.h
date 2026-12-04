@@ -101,6 +101,8 @@ public:
 	int GetProductionReadyCount(uint64_t skillId) const;
 	int GetProductionOrderCount(uint64_t skillId) const;
 	bool IsProductionActive(uint64_t skillId) const;
+	bool IsProductionQueueBusy(const std::string& queueName) const;
+	void StartNextInQueue(const std::string& queueName);
 	bool IsReadyNextBlocked(uint64_t nextSkillId) const;
 	bool HasReadyNext(uint64_t nextSkillId) const;
 	bool CanExecuteReadyNext(uint64_t nextSkillId) const;
