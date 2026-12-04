@@ -367,6 +367,10 @@ namespace
 				return false;
 			}
 		}
+		else if (button->Action == CommandAction::Nothing)
+		{
+			// display-only button; no skill and no action
+		}
 		else
 		{
 			return false;
@@ -874,18 +878,74 @@ SkillBar::SkillBar(int x, int y, int width, int height)
 {
 }
 
+namespace
+{
+	ConvertClass* GetPanelPalette(const std::string& name)
+	{
+		if (name.empty())
+		{
+			return FileSystem::PALETTE_PAL;
+		}
+		static std::map<std::string, ConvertClass*> cache{};
+		auto it = cache.find(name);
+		if (it != cache.end())
+		{
+			return it->second;
+		}
+		BytePalette* raw = FileSystem::AllocatePalette(name.c_str());
+		ConvertClass* convert = nullptr;
+		if (raw)
+		{
+			convert = GameCreate<ConvertClass>(*raw, *raw, DSurface::Primary, 1, false);
+			GameDelete(raw);
+		}
+		if (!convert)
+		{
+			Debug::Log("[CommandSet] palette [%s] not found, using default\n", name.c_str());
+			convert = FileSystem::PALETTE_PAL;
+		}
+		cache[name] = convert;
+		return convert;
+	}
+}
+
 bool SkillBar::Draw(bool forced)
 {
-
-	if (!SkillUIManager::Instance.Visible && !this->GlobalPanel)
+	if (this->Disabled || (!SkillUIManager::Instance.Visible && !this->GlobalPanel))
 	{
 		return false;
 	}
 
 	DSurface* surface = DSurface::Composite;
 	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
-	surface->FillRect(&rect, Drawing::RGB_To_Int(18, 18, 18));
-	surface->DrawRect(&rect, Drawing::RGB_To_Int(80, 80, 80));
+	CommandSetData* set = this->Panel ? this->Panel->Set : nullptr;
+	bool drewBackground = false;
+	if (set && !set->Background.empty())
+	{
+		if (!set->BackgroundLoaded)
+		{
+			set->BackgroundLoaded = true;
+			set->BackgroundSHP = FileSystem::LoadSHPFile(set->Background.c_str());
+			if (!set->BackgroundSHP)
+			{
+				Debug::Log("[CommandSet] background [%s] not found\n", set->Background.c_str());
+			}
+		}
+		if (set->BackgroundSHP)
+		{
+			Point2D location{ this->X, this->Y };
+			RectangleStruct bounds = surface->GetRect();
+			surface->DrawSHP(GetPanelPalette(set->Palette), set->BackgroundSHP, 0,
+				&location, &bounds, BlitterFlags::bf_400, 0, 0,
+				ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+			drewBackground = true;
+		}
+	}
+	if (!drewBackground)
+	{
+		surface->FillRect(&rect, Drawing::RGB_To_Int(18, 18, 18));
+		surface->DrawRect(&rect, Drawing::RGB_To_Int(80, 80, 80));
+	}
 
 	const std::vector<SkillButton*>* buttonList = this->Panel
 		? &this->Panel->Buttons

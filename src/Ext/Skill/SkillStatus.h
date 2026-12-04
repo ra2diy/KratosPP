@@ -159,9 +159,6 @@ public:
 	int ActionOneShotTimer = 0;
 	int ActionLoopTimer = 0;
 	int ActionLoopInterval = 0;
-	Sequence ActionSequence = Sequence::Guard;
-	Sequence PreviousSequence = Sequence::Guard;
-	bool HasPreviousSequence = false;
 
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	bool RuntimesInitialized = false;
@@ -217,12 +214,14 @@ private:
 		const SkillEffectSettings* settings = nullptr);
 	void ApplySpawn(const SkillTypeData* data, CellStruct cell);
 	void ApplySpawnType(const SkillTypeData* data, const std::string& spawnType,
-		const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady);
+		const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady,
+		Mission forceMission = Mission::None);
 	void InitSpawnTimers(const std::vector<SkillSpawnData>& spawns, std::vector<int>& timers);
 	void TickSpawnTimers(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
 		std::vector<int>& timers, CellStruct cell, bool consumeReady);
 	void ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
 		CellStruct cell, bool consumeReady);
+	void ApplyTeleport(const SkillTypeData* data, CellStruct cell);
 	void ApplyGrantTechs(const SkillStageData& stage);
 	void ApplyRemoveEffect(const std::string& effect);
 	void ApplyRemoveEffectsEnd(const SkillStageData& stage);

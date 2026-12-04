@@ -21,6 +21,8 @@
 #include <Ext/EffectType/Effect/CounterData.h>
 #include <Ext/EffectType/Effect/CounterEffect.h>
 #include <Ext/Helper/FLH.h>
+#include <Ext/Helper/Gift.h>
+#include <Ext/Helper/Physics.h>
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/Weapon.h>
 #include <Ext/ObjectType/AttachEffect.h>
@@ -33,37 +35,6 @@
 namespace
 {
 	std::unordered_set<BuildingClass*> ProductionBuildings{};
-	static bool IsDeathSequence(Sequence sequence)
-	{
-		return (sequence >= Sequence::Die1 && sequence <= Sequence::Die5)
-			|| sequence == Sequence::WetDie1
-			|| sequence == Sequence::WetDie2
-			|| sequence == Sequence::AirDeathStart
-			|| sequence == Sequence::AirDeathFalling
-			|| sequence == Sequence::AirDeathFinish;
-	}
-
-	static Sequence ParseSequenceName(const std::string& value)
-	{
-		static const char* names[] = {
-			"Ready", "Guard", "Prone", "Walk", "FireUp", "Down", "Crawl", "Up",
-			"FireProne", "Idle1", "Idle2", "Die1", "Die2", "Die3", "Die4", "Die5",
-			"Tread", "Swim", "WetIdle1", "WetIdle2", "WetDie1", "WetDie2", "WetAttack",
-			"Hover", "Fly", "Tumble", "FireFly", "Deploy", "Deployed", "DeployedFire",
-			"DeployedIdle", "Undeploy", "Cheer", "Paradrop", "AirDeathStart",
-			"AirDeathFalling", "AirDeathFinish", "Panic", "Shovel", "Carry",
-			"SecondaryFire", "SecondaryProne"
-		};
-
-		for (int i = 0; i < static_cast<int>(sizeof(names) / sizeof(names[0])); ++i)
-		{
-			if (_stricmp(value.c_str(), names[i]) == 0)
-			{
-				return static_cast<Sequence>(i);
-			}
-		}
-		return Sequence::Guard;
-	}
 	bool IsFacingAligned(const DirStruct& current, const DirStruct& desired, int tolerance = 0x100)
 	{
 		int diff = static_cast<short>(current.Raw - desired.Raw);
@@ -406,95 +377,123 @@ void SkillStatus::ProcessAutoCast()
 			continue;
 		}
 
-		const int range = data->AutoCastRange > 0 ? data->AutoCastRange : data->Range;
-		if (range <= 0)
+		const int range = data->AutoCastRange != 0 ? data->AutoCastRange : data->Range;
+		if (range == 0)
 		{
 			continue;
 		}
 
 		TechnoClass* bestTarget = nullptr;
 		double bestDistance = 0.0;
-		for (CellSpreadEnumerator it(static_cast<size_t>(range)); it; ++it)
+		const bool unlimitedRange = range < 0;
+		auto considerTarget = [&](TechnoClass* target)
 		{
-			CellStruct cell = myCell;
-			cell.X = static_cast<short>(myCell.X + (*it).X);
-			cell.Y = static_cast<short>(myCell.Y + (*it).Y);
-			CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
-			if (!pCell)
+			if (!target || target == this->pTechno || !target->IsAlive || target->InLimbo)
 			{
-				continue;
+				return;
 			}
 
-			for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
+			const bool airborne = target->IsInAir();
+			if ((airborne && !data->AllowAir) || (!airborne && !data->AllowGroundTarget))
 			{
-				TechnoClass* target = abstract_cast<TechnoClass*>(object);
-				if (!target || target == this->pTechno || !target->IsAlive || target->InLimbo)
+				return;
+			}
+
+			if (!data->AutoCastTargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
+				|| !data->AutoCastTargetFilter.CanAffectType(target))
+			{
+				return;
+			}
+
+			if (data->AutoCastTargetFilter.HasMarks())
+			{
+				std::vector<std::string> marks{};
+				if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
+				{
+					targetAE->GetMarks(marks);
+				}
+				if (!data->AutoCastTargetFilter.OnMark(marks))
+				{
+					return;
+				}
+			}
+
+			if (!data->TargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
+				|| !data->TargetFilter.CanAffectType(target))
+			{
+				return;
+			}
+
+			if (data->TargetFilter.HasMarks())
+			{
+				std::vector<std::string> marks{};
+				if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
+				{
+					targetAE->GetMarks(marks);
+				}
+				if (!data->TargetFilter.OnMark(marks))
+				{
+					return;
+				}
+			}
+
+			const CoordStruct targetPos = target->GetCoords();
+			const double dx = static_cast<double>(targetPos.X - myPos.X);
+			const double dy = static_cast<double>(targetPos.Y - myPos.Y);
+			const double distance = dx * dx + dy * dy;
+			if (!unlimitedRange
+				&& distance > static_cast<double>(range) * 256.0 * static_cast<double>(range) * 256.0)
+			{
+				return;
+			}
+			if (data->MinRange > 0
+				&& distance < static_cast<double>(data->MinRange) * 256.0 * static_cast<double>(data->MinRange) * 256.0)
+			{
+				return;
+			}
+
+			if (!bestTarget || distance < bestDistance)
+			{
+				bestTarget = target;
+				bestDistance = distance;
+			}
+		};
+
+		if (unlimitedRange)
+		{
+			auto scanArray = [&](auto* array)
+			{
+				if (!array)
+				{
+					return;
+				}
+				for (int i = 0; i < array->Count; ++i)
+				{
+					considerTarget(array->GetItem(i));
+				}
+			};
+			scanArray(TechnoClass::Array.get());
+			scanArray(InfantryClass::Array.get());
+			scanArray(UnitClass::Array.get());
+			scanArray(BuildingClass::Array.get());
+			scanArray(AircraftClass::Array.get());
+		}
+		else
+		{
+			for (CellSpreadEnumerator it(static_cast<size_t>(range)); it; ++it)
+			{
+				CellStruct cell = myCell;
+				cell.X = static_cast<short>(myCell.X + (*it).X);
+				cell.Y = static_cast<short>(myCell.Y + (*it).Y);
+				CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+				if (!pCell)
 				{
 					continue;
 				}
 
-				const bool airborne = target->IsInAir();
-				if ((airborne && !data->AllowAir) || (!airborne && !data->AllowGroundTarget))
+				for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
 				{
-					continue;
-				}
-
-				if (!data->AutoCastTargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
-					|| !data->AutoCastTargetFilter.CanAffectType(target))
-				{
-					continue;
-				}
-
-				if (data->AutoCastTargetFilter.HasMarks())
-				{
-					std::vector<std::string> marks{};
-					if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
-					{
-						targetAE->GetMarks(marks);
-					}
-					if (!data->AutoCastTargetFilter.OnMark(marks))
-					{
-						continue;
-					}
-				}
-
-				if (!data->TargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
-					|| !data->TargetFilter.CanAffectType(target))
-				{
-					continue;
-				}
-
-				if (data->TargetFilter.HasMarks())
-				{
-					std::vector<std::string> marks{};
-					if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
-					{
-						targetAE->GetMarks(marks);
-					}
-					if (!data->TargetFilter.OnMark(marks))
-					{
-						continue;
-					}
-				}
-
-				const CoordStruct targetPos = target->GetCoords();
-				const double dx = static_cast<double>(targetPos.X - myPos.X);
-				const double dy = static_cast<double>(targetPos.Y - myPos.Y);
-				const double distance = dx * dx + dy * dy;
-				if (distance > static_cast<double>(range) * 256.0 * static_cast<double>(range) * 256.0)
-				{
-					continue;
-				}
-				if (data->MinRange > 0
-					&& distance < static_cast<double>(data->MinRange) * 256.0 * static_cast<double>(data->MinRange) * 256.0)
-				{
-					continue;
-				}
-
-				if (!bestTarget || distance < bestDistance)
-				{
-					bestTarget = target;
-					bestDistance = distance;
+					considerTarget(abstract_cast<TechnoClass*>(object));
 				}
 			}
 		}
@@ -1995,7 +1994,8 @@ bool SkillStatus::CanSpawnAt(const SkillTypeData* data, const CellStruct& cell)
 	return MapClass::Instance->TryGetCellAt(cell) != nullptr;
 }
 void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& spawnType,
-	const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady)
+	const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady,
+	Mission forceMission)
 {
 	if (!data || spawnType.empty() || !this->pTechno || !this->pTechno->Owner)
 	{
@@ -2041,6 +2041,11 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 		return;
 	}
 
+	if (forceMission != Mission::None)
+	{
+		spawned->QueueMission(forceMission, false);
+	}
+
 	if (!attachEffects.empty())
 	{
 		if (AttachEffect* ae = GetAEManager<TechnoExt>(spawned))
@@ -2063,7 +2068,7 @@ void SkillStatus::ApplySpawn(const SkillTypeData* data, CellStruct cell)
 {
 	if (data)
 	{
-		this->ApplySpawnType(data, data->SpawnType, data->SpawnAttachEffects, cell, true);
+		this->ApplySpawnType(data, data->SpawnType, data->SpawnAttachEffects, cell, true, Mission::None);
 	}
 }
 
@@ -2088,7 +2093,7 @@ void SkillStatus::TickSpawnTimers(const SkillTypeData* data, const std::vector<S
 		}
 		if (--timers[i] <= 0)
 		{
-			this->ApplySpawnType(data, spawns[i].Type, spawns[i].AttachEffects, cell, consumeReady);
+			this->ApplySpawnType(data, spawns[i].Type, spawns[i].AttachEffects, cell, consumeReady, spawns[i].ForceMission);
 			timers[i] = interval;
 		}
 	}
@@ -2139,7 +2144,7 @@ void SkillStatus::ApplySpawnEnd(const SkillTypeData* data, const std::vector<Ski
 	{
 		if (spawn.Interval <= 0)
 		{
-			this->ApplySpawnType(data, spawn.Type, spawn.AttachEffects, cell, consumeReady);
+			this->ApplySpawnType(data, spawn.Type, spawn.AttachEffects, cell, consumeReady, spawn.ForceMission);
 		}
 	}
 }
@@ -2857,21 +2862,6 @@ void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnl
 			int countFrames = action.SeqCountFrames;
 			int facingMultiplier = action.SeqFacingMultiplier;
 
-			// Legacy fallback only; new infantry actions use Action.*.Seq.
-			if (countFrames <= 0 && !action.Sequence.empty())
-			{
-				const Sequence sequence = ParseSequenceName(action.Sequence);
-				if (IsDeathSequence(sequence))
-				{
-					Debug::Log("[SkillAction] refusing death sequence [%s]\n", action.Sequence.c_str());
-					return;
-				}
-				const SubSequenceStruct& seq = infantry->Type->Sequence->GetSequence(sequence);
-				startFrame = seq.StartFrame;
-				countFrames = seq.CountFrames;
-				facingMultiplier = seq.FacingMultiplier;
-				this->ActionSequence = sequence;
-			}
 			if (countFrames <= 0)
 			{
 				return;
@@ -2894,6 +2884,148 @@ void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnl
 	}
 }
 
+void SkillStatus::ApplyTeleport(const SkillTypeData* data, CellStruct cell)
+{
+	Debug::Log("[SkillTeleport] apply [%s] enabled=%d distance=%d from=%d,%d cell=%d,%d\n",
+		data ? data->ID.c_str() : "none", data && data->CastTeleportEnabled ? 1 : 0,
+		data ? data->CastTeleportDistance : -999,
+		this->pTechno ? CellClass::Coord2Cell(this->pTechno->GetCoords()).X : -1,
+		this->pTechno ? CellClass::Coord2Cell(this->pTechno->GetCoords()).Y : -1,
+		cell.X, cell.Y);
+	if (!data || !this->pTechno || !data->CastTeleportEnabled
+		|| data->CastTeleportDistance < -1)
+	{
+		return;
+	}
+	const CellStruct from = CellClass::Coord2Cell(this->pTechno->GetCoords());
+	CellStruct dest = cell;
+	if (data->CastTeleportDistance >= 0)
+	{
+		const double dx = static_cast<double>(cell.X - from.X);
+		const double dy = static_cast<double>(cell.Y - from.Y);
+		const double distance = std::sqrt(dx * dx + dy * dy);
+		if (distance > static_cast<double>(data->CastTeleportDistance))
+		{
+			if (data->CastTeleportDistance == 0 || distance <= 0.0)
+			{
+				dest = from;
+			}
+			else
+			{
+				const double scale = static_cast<double>(data->CastTeleportDistance) / distance;
+				dest.X = static_cast<short>(from.X + static_cast<int>(std::lround(dx * scale)));
+				dest.Y = static_cast<short>(from.Y + static_cast<int>(std::lround(dy * scale)));
+			}
+		}
+	}
+	if (dest.X == from.X && dest.Y == from.Y)
+	{
+		return;
+	}
+
+	if (BuildingClass* building = abstract_cast<BuildingClass*>(this->pTechno))
+	{
+		const CoordStruct origin = building->GetCoords();
+		building->BecomeUntargetable();
+		building->BeingWarpedOut = true;
+		if (building->Owner)
+		{
+			building->Owner->RecheckTechTree = true;
+			building->Owner->RecheckPower = true;
+		}
+		building->DisableTemporal();
+		building->UpdatePlacement(PlacementType::Redraw);
+		building->Limbo();
+		building->ActuallyPlacedOnMap = false;
+
+		bool success = false;
+		CellStruct landing = dest;
+		for (size_t radius = 0; radius <= 12 && !success; ++radius)
+		{
+			for (CellSpreadEnumerator it(radius); it; ++it)
+			{
+				CellStruct candidate = dest;
+				candidate.X = static_cast<short>(dest.X + (*it).X);
+				candidate.Y = static_cast<short>(dest.Y + (*it).Y);
+				if (!building->Type->CanCreateHere(candidate, building->Owner))
+				{
+					continue;
+				}
+				CellClass* pCell = MapClass::Instance->TryGetCellAt(candidate);
+				if (!pCell)
+				{
+					continue;
+				}
+				++Unsorted::IKnowWhatImDoing;
+				success = building->Unlimbo(pCell->GetCoordsWithBridge(), DirType::North);
+				--Unsorted::IKnowWhatImDoing;
+				if (success)
+				{
+					building->Place(false);
+					landing = candidate;
+					break;
+				}
+			}
+		}
+
+		if (!success)
+		{
+			++Unsorted::IKnowWhatImDoing;
+			building->Unlimbo(origin, DirType::North);
+			building->Place(false);
+			--Unsorted::IKnowWhatImDoing;
+			landing = from;
+			Debug::Log("[SkillTeleport] [%s] building placement failed, restored to %d,%d\n",
+				data->ID.c_str(), from.X, from.Y);
+		}
+
+		building->InLimbo = false;
+		building->IsOnMap = true;
+		building->ActuallyPlacedOnMap = true;
+		building->NeedsRedraw = true;
+		building->MarkForRedraw();
+		building->BeingWarpedOut = false;
+		building->EnableTemporal();
+		building->UpdatePlacement(PlacementType::Redraw);
+		if (building->Owner)
+		{
+			building->Owner->RecheckPower = true;
+			building->Owner->RecheckTechTree = true;
+		}
+		Debug::Log("[SkillTeleport] [%s] building from=%d,%d to=%d,%d\n",
+			data->ID.c_str(), from.X, from.Y, landing.X, landing.Y);
+		return;
+	}
+
+	CoordStruct landingPos{};
+	if (!TryGetLandingPoint(this->pTechno, CellClass::Cell2Coord(dest), landingPos, false, true))
+	{
+		Debug::Log("[SkillTeleport] [%s] no legal landing near %d,%d\n",
+			data->ID.c_str(), dest.X, dest.Y);
+		return;
+	}
+
+	const CoordStruct sourcePos = this->pTechno->GetCoords();
+	this->pTechno->UnmarkAllOccupationBits(sourcePos);
+	if (FootClass* foot = abstract_cast<FootClass*>(this->pTechno))
+	{
+		ForceStopMoving(foot);
+	}
+	this->pTechno->SetDestination(nullptr, true);
+	if (!this->pTechno->InLimbo)
+	{
+		this->pTechno->Limbo();
+	}
+	if (!TryPutTechno(this->pTechno, landingPos))
+	{
+		Debug::Log("[SkillTeleport] [%s] put failed at %d,%d\n",
+			data->ID.c_str(), dest.X, dest.Y);
+		TryPutTechno(this->pTechno, sourcePos);
+	}
+	Debug::Log("[SkillTeleport] [%s] from=%d,%d to=%d,%d\n",
+		data->ID.c_str(), from.X, from.Y, dest.X, dest.Y);
+}
+
 void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 	CellStruct cell, TargetClass target, bool autoCast)
 {
@@ -2901,6 +3033,8 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 	{
 		return;
 	}
+
+	this->ApplyTeleport(data, cell);
 
 	const bool shpOnly = this->pTechno->WhatAmI() == AbstractType::Unit;
 
@@ -2934,8 +3068,7 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 	this->Pending.AutoCast = autoCast;
 	this->InitStageRuntime(data, data->Cast, this->Pending.Cast, target, cell);
 
-	const bool hasCastAnim = !data->Cast.Anim.Sequence.empty()
-		|| !data->Cast.Anim.Seq.empty()
+	const bool hasCastAnim = !data->Cast.Anim.Seq.empty()
 		|| data->Cast.Anim.StartFrame > 0;
 	if (hasCastAnim)
 	{
@@ -2974,8 +3107,7 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 	this->Pending.AutoCast = autoCast;
 	this->InitStageRuntime(data, data->Channel, this->Pending.Channel, target, cell);
 
-	const bool hasChannelAnim = !data->Channel.Anim.Sequence.empty()
-		|| !data->Channel.Anim.Seq.empty()
+	const bool hasChannelAnim = !data->Channel.Anim.Seq.empty()
 		|| data->Channel.Anim.StartFrame > 0;
 	if (hasChannelAnim)
 	{
@@ -2990,7 +3122,6 @@ void SkillStatus::StopActionAnim()
 	this->ActionOneShotTimer = 0;
 	this->ActionActive = false;
 	this->ActionSHP = false;
-	this->HasPreviousSequence = false;
 }
 
 int SkillStatus::GetSHPBodyFrame(TechnoClass* unit) const

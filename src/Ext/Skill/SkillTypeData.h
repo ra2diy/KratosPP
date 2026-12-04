@@ -80,12 +80,10 @@ enum class SkillOnFail : int
 /// </summary>
 struct SkillActionAnimData
 {
-	std::string Sequence{};
 	std::string Seq{};
 	int SeqStartFrame = 0;
 	int SeqCountFrames = 0;
 	int SeqFacingMultiplier = 0;
-	std::string SeqFacing{};
 	int StartFrame = 0;
 	int FramesPerFacing = 0;
 	int Facings = 0;
@@ -111,6 +109,7 @@ struct SkillSpawnData
 	std::string Type{};
 	std::vector<std::string> AttachEffects{};
 	int Interval = 0;
+	Mission ForceMission = Mission::None;
 };
 
 struct SkillWeaponSettings
@@ -202,7 +201,6 @@ struct SkillTypeData
 	SkillProductionPayment ProductionPayment = SkillProductionPayment::Upfront;
 	std::string ProductionBuildingType{};
 	std::string QueueName{};
-	Mission ProductionForceMission = Mission::Construction;
 	std::vector<std::string> ProductionAttachEffects{};
 	int InitialCooldown = 0;
 	int Cooldown = 0;
@@ -221,6 +219,8 @@ struct SkillTypeData
 
 	SkillStageData Windup{};
 	SkillStageData Cast{};
+	int CastTeleportDistance = -1;
+	bool CastTeleportEnabled = false;
 	SkillStageData Channel{};
 	SkillAvailabilityConditions HideConditions{};
 	SkillAvailabilityConditions DisableConditions{};
