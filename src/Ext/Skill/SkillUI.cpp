@@ -299,6 +299,50 @@ namespace
 
 }
 
+static void RetargetPendingCaster(SkillStatus* status, const SkillTypeData* data,
+	uint8_t kind, const CellStruct& cell, TargetClass target)
+{
+	if (!status || !data)
+	{
+		return;
+	}
+	if (data->Type == SkillType::Production)
+	{
+		status->RequestPlaceProduction(data->Id, cell);
+		return;
+	}
+	status->RequestCast(data->Id, kind, cell, target, false);
+}
+static SkillStatus* FindNearestPendingCaster(const std::vector<TechnoClass*>& units,
+	const CellStruct& cell)
+{
+	const CoordStruct target = CellClass::Cell2Coord(cell);
+	SkillStatus* nearest = nullptr;
+	double nearestDistance = 0.0;
+	for (TechnoClass* unit : units)
+	{
+		if (!unit)
+		{
+			continue;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (!status || !status->HasPendingCast())
+		{
+			continue;
+		}
+		const CoordStruct pos = unit->GetCoords();
+		const double dx = static_cast<double>(pos.X - target.X);
+		const double dy = static_cast<double>(pos.Y - target.Y);
+		const double distance = dx * dx + dy * dy;
+		if (!nearest || distance < nearestDistance)
+		{
+			nearest = status;
+			nearestDistance = distance;
+		}
+	}
+	return nearest;
+}
 static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 	const std::vector<TechnoClass*>& pool, const CellStruct& cell, TechnoClass* exclude)
 {
@@ -2585,22 +2629,8 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			return;
 		}
 
-		bool hasAnyReady = false;
-		for (SkillStatus* status : statuses)
-		{
-			if (status->GetProductionState(button->Button->SkillId) == SkillProductionState::Ready)
-			{
-				hasAnyReady = true;
-				break;
-			}
-		}
-		if (hasAnyReady)
-		{
-			Debug::Log("[SkillClick] ready casters all pending, do not add new order\n");
-			return;
-		}
-
-		if (skill->SelectCaster == SkillSelectCaster::Nearest)
+		const bool forceAll = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+		if (skill->SelectCaster == SkillSelectCaster::Nearest && !forceAll)
 		{
 			CellStruct anchor{};
 			if (this->Subject)
@@ -4123,6 +4153,13 @@ void SkillUIManager::ProcessTargetingInput()
 			TechnoClass* chosen = ChooseCasterFromPool(data, this->TargetingPool, cell, nullptr);
 			if (!chosen)
 			{
+				if (SkillStatus* pending = FindNearestPendingCaster(this->TargetingPool, cell))
+				{
+					RetargetPendingCaster(pending, data, kind, cell, target);
+					this->TargetingWaitRelease = true;
+					this->SuppressNextClick = true;
+					return;
+				}
 				PlaySkillFailSound(data);
 				this->TargetingWaitRelease = true;
 				this->SuppressNextClick = true;
@@ -4137,6 +4174,13 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 			if (casters.empty())
 			{
+				if (SkillStatus* pending = FindNearestPendingCaster(this->TargetingUnits, cell))
+				{
+					RetargetPendingCaster(pending, data, kind, cell, target);
+					this->TargetingWaitRelease = true;
+					this->SuppressNextClick = true;
+					return;
+				}
 				PlaySkillFailSound(data);
 				this->TargetingWaitRelease = true;
 				this->SuppressNextClick = true;
