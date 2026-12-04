@@ -386,3 +386,183 @@ AE 变化
 - 绘制按钮数量 = Panel 槽位数
 - 未切换的类型不计算槽位
 - 同一帧同一 Panel 最多重建一次
+
+## 12. Panel 类别抽象
+
+不要固定成：
+
+```text
+UnitPanel
+GlobalPanel
+ExtraPanel
+```
+
+而是：
+
+```text
+PanelKey + PanelPolicy + PanelInstance
+```
+
+### 12.1 PanelKey
+
+```cpp
+struct PanelKey
+{
+    CommandScope Scope;
+    CommandAnchor Anchor;
+    std::string ScreenAnchor;
+    TechnoClass* Subject;
+    uint64_t Signature;
+};
+```
+
+`Signature` 包含：
+
+```text
+Base CommandSet
+GrantedCommandSets
+必要的 AE 条件
+```
+
+同一个 key 只对应一个 `SkillPanel`。
+
+### 12.2 PanelPolicy
+
+```cpp
+enum class PanelPolicy
+{
+    SingletonPerAnchor, // 屏幕四角/边缘，每个 anchor 一个
+    PerSubject,         // 跟随 unit / parent，每个 subject 一个
+    PerSignature        // AE 授予签名，每个签名一个
+};
+```
+
+映射：
+
+```text
+固定右下        SingletonPerAnchor(Screen + BottomRight)
+固定顶端        SingletonPerAnchor(Screen + Top)
+跟随单位        PerSubject(Unit)
+AE 额外面板     PerSignature(Unit + BaseSet + GrantedSets)
+```
+
+以后新增：
+
+```text
+hover 面板
+多选组面板
+小地图旁面板
+Parent Set 面板
+```
+
+只增加新的 key 维度或 policy，不需要改主循环。
+
+### 12.3 管理器
+
+```cpp
+std::vector<PanelInstance> Panels;
+std::unordered_map<PanelKey, size_t, PanelKeyHash> Index;
+```
+
+流程：
+
+```text
+CollectKeys(selection, sets)
+-> 保留仍存在的 key
+-> 删除过期 key
+-> 新建缺失 key
+-> 只重建 Dirty 的 instance
+```
+
+`SkillStatus` 的报告只标记相关 key：
+
+```text
+SingletonPerAnchor -> 标记该 anchor
+PerSubject         -> 标记该 subject
+PerSignature       -> 标记该签名
+```
+
+### 12.4 左右分列的全局面板
+
+可以有多种实现。
+
+#### 方案 A：一个宽面板，内部左右分列
+
+```text
+Layout=Grid
+Columns=3
+Rows=1
+```
+
+槽位示意：
+
+```text
+[左列技能] [中间 Nothing/图片] [右列技能]
+```
+
+中间的按钮：
+
+```ini
+UI.Action=Nothing
+UI.Icon=图片
+```
+
+当前 `CommandAction::Nothing` 已经存在，点击不会执行技能。
+
+面板背景：
+
+```ini
+UI.Background=...
+UI.Palette=...
+```
+
+#### 方案 B：两个固定边缘面板
+
+```text
+SingletonPerAnchor(Screen + TopLeft)
+SingletonPerAnchor(Screen + TopRight)
+```
+
+各自放左/右列。
+
+当前 `ScreenAnchor` 已支持：
+
+```text
+TopLeft
+TopRight
+BottomLeft
+BottomRight
+```
+
+如果要严格的“屏幕左中 / 右中”，需要再增加：
+
+```text
+CenterLeft
+CenterRight
+```
+
+#### 注意事项
+
+现在按钮尺寸是 CommandSet 级别：
+
+```text
+ButtonWidth
+ButtonHeight
+```
+
+不是单按钮尺寸。  
+如果中间图片需要跨槽或大图，有两种做法：
+
+1. 使用面板 `Background` 放大图
+2. 后续给 `CommandButtonData` 增加 `Width/Height/Span`
+
+在当前结构下，放一个单槽 Nothing 图片是直接可行的。
+
+### 12.5 结论
+
+- 固定屏幕面板可以多个，不必强制 1 个
+- 每个 anchor 一个 singleton 是 policy，而不是硬编码
+- 跟随单位的面板是 `PerSubject` 特例，需要可见性/数量裁剪
+- AE 面板是 `PerSignature`
+- 一个 Panel 内部可以用 `Columns + Nothing` 做左右分列和中间图片
+- 未来新增面板类别只需要扩展 `PanelKey` 和 `PanelPolicy`
