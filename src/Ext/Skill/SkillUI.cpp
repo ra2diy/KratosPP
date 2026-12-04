@@ -3159,19 +3159,45 @@ namespace
 			{
 				continue;
 			}
-			const CoordStruct center = CellClass::Cell2Coord(cells[i]);
-			const Point2D p1 = tactical->CoordsToClient(CoordStruct{ center.X - 128, center.Y - 128, center.Z });
-			const Point2D p2 = tactical->CoordsToClient(CoordStruct{ center.X + 128, center.Y - 128, center.Z });
-			const Point2D p3 = tactical->CoordsToClient(CoordStruct{ center.X + 128, center.Y + 128, center.Z });
-			const Point2D p4 = tactical->CoordsToClient(CoordStruct{ center.X - 128, center.Y + 128, center.Z });
-			const int left = std::min(std::min(p1.X, p2.X), std::min(p3.X, p4.X));
-			const int top = std::min(std::min(p1.Y, p2.Y), std::min(p3.Y, p4.Y));
-			const int right = std::max(std::max(p1.X, p2.X), std::max(p3.X, p4.X));
-			const int bottom = std::max(std::max(p1.Y, p2.Y), std::max(p3.Y, p4.Y));
-			RectangleStruct rect{ left, top, std::max(1, right - left), std::max(1, bottom - top) };
-			surface->FillRectTrans(&rect, &red, 80);
+			const CoordStruct base = CellClass::Cell2Coord(cells[i]);
+const int cornerX[4] = { -128, 128, 128, -128 };
+const int cornerY[4] = { -128, -128, 128, 128 };
+const Point2D cornerSub[4] = { { 0, 0 }, { 255, 0 }, { 255, 255 }, { 0, 255 } };
+Point2D pts[4];
+for (int k = 0; k < 4; ++k)
+{
+	CoordStruct corner{ base.X + cornerX[k], base.Y + cornerY[k], pCell->GetFloorHeight(cornerSub[k]) };
+	pts[k] = tactical->CoordsToClient(corner);
+}
+int minY = pts[0].Y;
+int maxY = pts[0].Y;
+for (int k = 1; k < 4; ++k)
+{
+	minY = std::min(minY, pts[k].Y);
+	maxY = std::max(maxY, pts[k].Y);
+}
+std::vector<int> crossings{};
+for (int y = minY; y <= maxY; ++y)
+{
+	crossings.clear();
+	for (int k = 0; k < 4; ++k)
+	{
+		const int n = (k + 1) % 4;
+		if ((pts[k].Y <= y && pts[n].Y > y) || (pts[n].Y <= y && pts[k].Y > y))
+		{
+			const double t = static_cast<double>(y - pts[k].Y) / static_cast<double>(pts[n].Y - pts[k].Y);
+			crossings.push_back(static_cast<int>(pts[k].X + t * (pts[n].X - pts[k].X)));
 		}
 	}
+	std::sort(crossings.begin(), crossings.end());
+	for (size_t c = 0; c + 1 < crossings.size(); c += 2)
+	{
+		RectangleStruct row{ crossings[c], y, std::max(1, crossings[c + 1] - crossings[c]), 1 };
+		surface->FillRectTrans(&row, &red, 80);
+	}
+}
+}
+}
 }
 void SkillUIManager::DrawPlacementPreview()
 {
@@ -3224,7 +3250,9 @@ void SkillUIManager::DrawPlacementPreview()
 		return;
 	}
 
-	SHPStruct* image = type->LoadBuildup();
+		DrawFoundationBlockers(type, cell, owner, tactical, DSurface::Temp);
+
+SHPStruct* image = type->LoadBuildup();
 	int frame = 0;
 	if (image)
 	{

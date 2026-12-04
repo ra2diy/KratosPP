@@ -3023,6 +3023,15 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 			data->ID.c_str(), dest.X, dest.Y);
 		TryPutTechno(this->pTechno, sourcePos);
 	}
+	else
+	{
+		const DirStruct travelDir = Point2Dir(sourcePos, landingPos);
+		this->pTechno->PrimaryFacing.SetCurrent(travelDir);
+		if (this->pTechno->HasTurret())
+		{
+			this->pTechno->SecondaryFacing.SetCurrent(travelDir);
+		}
+	}
 	Debug::Log("[SkillTeleport] [%s] from=%d,%d to=%d,%d\n",
 		data->ID.c_str(), from.X, from.Y, dest.X, dest.Y);
 }
