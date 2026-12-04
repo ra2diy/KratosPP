@@ -302,6 +302,22 @@ namespace
 			? SkillNextTarget::Retarget
 			: (nextTarget == "SELF" ? SkillNextTarget::Self : SkillNextTarget::Keep);
 		data.SpawnType = ReadString(reader, "Cast.SpawnType", "");
+		data.VXLUnitPreviewSHP = ReadString(reader, "Cast.VXLUnitPreviewSHP", "");
+		if (data.VXLUnitPreviewSHP.empty())
+		{
+			data.VXLUnitPreviewSHP = ReadString(reader, "VXLUnitPreviewSHP", "");
+		}
+		data.VXLUnitPreviewPalette = ReadString(reader, "Cast.VXLUnitPreviewPalette", "");
+		if (data.VXLUnitPreviewPalette.empty())
+		{
+			data.VXLUnitPreviewPalette = ReadString(reader, "VXLUnitPreviewPalette", "");
+		}
+		data.PreviewHigh = ReadInt(reader, "Cast.PreviewHigh",
+			ReadInt(reader, "PreviewHigh", 0));
+		data.PreviewLow = ReadInt(reader, "Cast.PreviewLow",
+			ReadInt(reader, "PreviewLow", 0));
+		data.AnimRate = ReadInt(reader, "Cast.AnimRate",
+			ReadInt(reader, "AnimRate", 1));
 		data.SpawnAttachEffects = reader->GetList<std::string>("Skill.Cast.SpawnAttachEffects", {});
 
 		const std::string productionDuration = ReadString(reader, "Production.Duration", "0");

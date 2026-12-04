@@ -204,6 +204,11 @@ struct SkillTypeData
 	SkillNextTarget NextTarget = SkillNextTarget::Keep;
 	SkillNextMode NextMode = SkillNextMode::Auto;
 	std::string SpawnType{};
+	std::string VXLUnitPreviewSHP{};
+	std::string VXLUnitPreviewPalette{};
+	int PreviewHigh = 0;
+	int PreviewLow = 0;
+	int AnimRate = 1;
 	std::vector<std::string> SpawnAttachEffects{};
 
 	int ProductionDuration = 0;

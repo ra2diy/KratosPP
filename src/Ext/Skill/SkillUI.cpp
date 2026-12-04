@@ -3377,10 +3377,6 @@ void SkillUIManager::DrawPlacementPreview()
 			return;
 		}
 		SHPStruct* image = spawnType->GetImage();
-		if (!image)
-		{
-			return;
-		}
 		WWMouseClass* mouse = WWMouseClass::Instance;
 		TacticalClass* tactical = TacticalClass::Instance;
 		HouseClass* owner = HouseClass::CurrentPlayer;
@@ -3400,6 +3396,43 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			return;
 		}
+		const bool customPreview = data && !data->VXLUnitPreviewSHP.empty();
+		if (!image && customPreview)
+		{
+			image = FileSystem::LoadSHPFile(data->VXLUnitPreviewSHP.c_str());
+			if (!image)
+			{
+				Debug::Log("[SkillPreview] VXLUnitPreviewSHP [%s] not found\n",
+					data->VXLUnitPreviewSHP.c_str());
+			}
+		}
+		if (!image)
+		{
+			return;
+		}
+		int frame = 0;
+		if (customPreview && image->Frames > 0)
+		{
+			const int frames = std::max(1, static_cast<int>(image->Frames));
+			const int low = std::clamp(data->PreviewLow, 0, frames - 1);
+			const int high = std::clamp(data->PreviewHigh, low, frames - 1);
+			static const SHPStruct* animImage = nullptr;
+			static int animFrame = 0;
+			static int animTimer = 0;
+			if (animImage != image)
+			{
+				animImage = image;
+				animFrame = 0;
+				animTimer = 0;
+			}
+			const int rate = std::max(1, data->AnimRate);
+			if (++animTimer >= rate)
+			{
+				animTimer = 0;
+				animFrame = (animFrame + 1) % (high - low + 1);
+			}
+			frame = low + animFrame;
+		}
 		const BlitterFlags flags = BlitterFlags::TransLucent75
 			| BlitterFlags::Centered | BlitterFlags::Nonzero | BlitterFlags::MultiPass;
 		RectangleStruct rect = DSurface::Temp->GetRect();
@@ -3408,15 +3441,23 @@ void SkillUIManager::DrawPlacementPreview()
 			CellClass::Cell2Coord(cell, 1 + pCell->GetFloorHeight(Point2D::Empty)));
 		point.Y -= 15;
 		const int colorIndex = owner->ColorSchemeIndex;
-		DynamicVectorClass<ColorScheme*>* palettes = spawnType->Palette;
-		ColorScheme* scheme = palettes
-			? palettes->Items[colorIndex] : ColorScheme::Array->Items[colorIndex];
-		ConvertClass* palette = scheme ? scheme->LightConvert : nullptr;
+		ConvertClass* palette = nullptr;
+		if (data && !data->VXLUnitPreviewPalette.empty())
+		{
+			palette = GetPanelPalette(data->VXLUnitPreviewPalette);
+		}
+		else
+		{
+			DynamicVectorClass<ColorScheme*>* palettes = spawnType->Palette;
+			ColorScheme* scheme = palettes
+				? palettes->Items[colorIndex] : ColorScheme::Array->Items[colorIndex];
+			palette = scheme ? scheme->LightConvert : nullptr;
+		}
 		if (!palette)
 		{
 			return;
 		}
-		DSurface::Temp->DrawSHP(palette, image, 0, &point, &rect, flags,
+		DSurface::Temp->DrawSHP(palette, image, frame, &point, &rect, flags,
 			0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
 		return;
 	}	if (!type)
