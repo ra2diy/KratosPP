@@ -1,10 +1,12 @@
 #include <GameClasses.h>
 #include "SkillUI.h"
 
-#include <algorithm>`r`n#include <cstdlib>
+#include <algorithm>
+#include <cstdlib>
 #include <exception>
 #include <string>
-#include <cwchar>`r`n#include <cmath>
+#include <cwchar>
+#include <cmath>
 #include <Windows.h>
 #include <utility>
 
@@ -58,6 +60,38 @@ namespace
 
 namespace
 {
+	bool TryResolveScreenPosition(const CommandSetData* set, int width, int height, int& x, int& y)
+	{
+		if (!set)
+		{
+			return false;
+		}
+		const RectangleStruct& view = DSurface::ViewBounds.get();
+		const std::string anchor = uppercase(set->ScreenAnchor);
+		x = view.X + set->X;
+		y = view.Y + set->Y;
+		if (anchor == "TOPLEFT")
+		{
+			return true;
+		}
+		if (anchor == "TOPRIGHT")
+		{
+			x = view.X + view.Width + set->X - width;
+			return true;
+		}
+		if (anchor == "BOTTOMLEFT")
+		{
+			y = view.Y + view.Height + set->Y - height;
+			return true;
+		}
+		if (anchor == "BOTTOMRIGHT")
+		{
+			x = view.X + view.Width + set->X - width;
+			y = view.Y + view.Height + set->Y - height;
+			return true;
+		}
+		return false;
+	}
 	int ClampInt(int value, int minValue, int maxValue)
 	{
 		return std::max(minValue, std::min(value, maxValue));
@@ -1583,6 +1617,12 @@ void SkillUIManager::UpdateGlobalPanel()
 
 	if (!this->GlobalDirty)
 	{
+		if (++this->GlobalReconcileTimer < 15)
+		{
+			return;
+		}
+		this->GlobalReconcileTimer = 0;
+
 		for (SkillPanel& panel : this->GlobalPanels)
 		{
 			for (SkillButton* button : panel.Buttons)
@@ -1677,7 +1717,6 @@ void SkillUIManager::UpdateGlobalPanel()
 	};
 
 	const RectangleStruct& view = DSurface::ViewBounds.get();
-	int cursorY = view.Y + 10;
 	size_t panelIndex = 0;
 	for (CommandSetData* set : sets)
 	{
@@ -1718,16 +1757,23 @@ void SkillUIManager::UpdateGlobalPanel()
 		const int spacing = ClampInt(set->Spacing, 0, 32);
 		const int gridWidth = columns * ClampInt(set->ButtonWidth, 16, 128) + (columns - 1) * spacing;
 		const int gridHeight = rows * ClampInt(set->ButtonHeight, 16, 128) + (rows - 1) * spacing;
-		const int x = view.X + (view.Width - gridWidth) / 2 + set->X;
-		LayoutPanel(panel, x, cursorY, count);
-		cursorY += gridHeight + spacing;
+		int x = 0;
+		int y = 0;
+		if (!TryResolveScreenPosition(set, gridWidth, gridHeight, x, y))
+		{
+			Debug::Log("[CommandSet] [%s] ScreenAnchor=%s is not implemented yet\n",
+				set->ID.c_str(), set->ScreenAnchor.c_str());
+			continue;
+		}
+		LayoutPanel(panel, x, y, count);
 		++panelIndex;
 	}
 	for (size_t i = panelIndex; i < this->GlobalPanels.size(); ++i)
 	{
 		ClearPanel(this->GlobalPanels[i]);
 	}
-	this->GlobalDirty = false;
+		this->GlobalReconcileTimer = 0;
+this->GlobalDirty = false;
 }
 
 void SkillUIManager::Update()
@@ -2538,12 +2584,25 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			}
 		}
 		else
+{
+	SkillStatus* chosen = nullptr;
+	for (SkillStatus* status : statuses)
+	{
+		if (status && status->CanCast(button->Button->SkillId))
 		{
-			for (SkillStatus* status : statuses)
-			{
-				status->AddProductionOrder(button->Button->SkillId);
-			}
+			chosen = status;
+			break;
 		}
+	}
+	if (chosen)
+	{
+		chosen->AddProductionOrder(button->Button->SkillId);
+	}
+	else
+	{
+		Debug::Log("[SkillClick] production gateway has no available caster\n");
+	}
+}
 		return;
 	}
 	if (skill && skill->Type != SkillType::Self)

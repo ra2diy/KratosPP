@@ -2115,6 +2115,26 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 		return true;
 	};
 
+	auto countOwned = [&](TechnoTypeClass* type) -> int
+	{
+		if (!type)
+		{
+			return 0;
+		}
+		switch (type->WhatAmI())
+		{
+		case AbstractType::BuildingType:
+			return house->CountOwnedNow(static_cast<BuildingTypeClass*>(type));
+		case AbstractType::UnitType:
+			return house->CountOwnedNow(static_cast<UnitTypeClass*>(type));
+		case AbstractType::InfantryType:
+			return house->CountOwnedNow(static_cast<InfantryTypeClass*>(type));
+		case AbstractType::AircraftType:
+			return house->CountOwnedNow(static_cast<AircraftTypeClass*>(type));
+		default:
+			return 0;
+		}
+	};
 	auto prereq = [&](const std::vector<std::string>& ids, bool wantPresent) -> bool
 	{
 		for (const auto& id : ids)
@@ -2156,7 +2176,8 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 			|| !cond.WithPrerequisites.empty() || !cond.WithoutPrerequisites.empty()
 			|| !cond.WithAttachEffects.empty() || !cond.WithoutAttachEffects.empty()
 			|| !cond.WithMarks.empty() || !cond.WithoutMarks.empty()
-			|| cond.BelowVeteran || cond.BelowElite;
+			|| cond.BelowVeteran || cond.BelowElite
+			|| !cond.WithOwnedTypeCounts.empty() || !cond.WithoutOwnedTypeCounts.empty();
 		if (!any)
 		{
 			return false;
@@ -2166,7 +2187,25 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 		if (!cond.WithoutTechs.empty()) result = result || nonePresent(cond.WithoutTechs, techs);
 		if (!cond.WithPrerequisites.empty()) result = result || prereq(cond.WithPrerequisites, true);
 		if (!cond.WithoutPrerequisites.empty()) result = result || prereq(cond.WithoutPrerequisites, false);
-		if (!cond.WithAttachEffects.empty()) result = result || allPresent(cond.WithAttachEffects, names);
+				if (!cond.WithOwnedTypeCounts.empty())
+		{
+			bool all = true;
+			for (const SkillOwnedTypeCount& req : cond.WithOwnedTypeCounts)
+			{
+				all = all && countOwned(req.Resolved) >= req.Minimum;
+			}
+			result = result || all;
+		}
+		if (!cond.WithoutOwnedTypeCounts.empty())
+		{
+			bool all = true;
+			for (const SkillOwnedTypeCount& req : cond.WithoutOwnedTypeCounts)
+			{
+				all = all && countOwned(req.Resolved) < req.Minimum;
+			}
+			result = result || all;
+		}
+if (!cond.WithAttachEffects.empty()) result = result || allPresent(cond.WithAttachEffects, names);
 		if (!cond.WithoutAttachEffects.empty()) result = result || nonePresent(cond.WithoutAttachEffects, names);
 		if (!cond.WithMarks.empty()) result = result || allPresent(cond.WithMarks, marks);
 		if (!cond.WithoutMarks.empty()) result = result || nonePresent(cond.WithoutMarks, marks);

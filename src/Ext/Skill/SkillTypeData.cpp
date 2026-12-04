@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <utility>
 
+#include <TechnoTypeClass.h>
 #include <Common/INI/INI.h>
 #include <Ext/Helper/StringEx.h>
 #include <Utilities/Debug.h>
@@ -135,12 +136,39 @@ namespace
 		Debug::Log("[SkillTeleport] stage=%s enabled=%d distance=%d\n",
 			stage.c_str(), out.TeleportEnabled ? 1 : 0, out.TeleportDistance);
 	}
+	void ParseOwnedTypeCounts(INIBufferReader* reader, const std::string& typesKey,
+		const std::string& numsKey, std::vector<SkillOwnedTypeCount>& out)
+	{
+		const std::vector<std::string> types = reader->GetList<std::string>(typesKey, {});
+		const std::vector<std::string> minimums = reader->GetList<std::string>(numsKey, {});
+		for (size_t i = 0; i < types.size(); ++i)
+		{
+			std::string typeId = types[i];
+			trim(typeId);
+			if (typeId.empty())
+			{
+				continue;
+			}
+			const int minimum = i < minimums.size()
+				? std::max(1, std::atoi(minimums[i].c_str()))
+				: 1;
+			TechnoTypeClass* type = TechnoTypeClass::Find(typeId.c_str());
+			if (!type)
+			{
+				Debug::Log("[Skill] unknown owned type [%s] in [%s]\n", typeId.c_str(), typesKey.c_str());
+				continue;
+			}
+			out.push_back(SkillOwnedTypeCount{ typeId, minimum, type });
+		}
+	}
 	void ReadAvailability(INIBufferReader* reader, const std::string& prefix, SkillAvailabilityConditions& out)
 	{
 		out.WithTechs = reader->GetList<std::string>(prefix + "WithTech", {});
 		out.WithoutTechs = reader->GetList<std::string>(prefix + "WithoutTech", {});
 		out.WithPrerequisites = reader->GetList<std::string>(prefix + "WithPrerequisite", {});
+		ParseOwnedTypeCounts(reader, prefix + "WithOwnedTypes", prefix + "WithOwnedTypesNums", out.WithOwnedTypeCounts);
 		out.WithoutPrerequisites = reader->GetList<std::string>(prefix + "WithoutPrerequisite", {});
+		ParseOwnedTypeCounts(reader, prefix + "WithoutOwnedTypes", prefix + "WithoutOwnedTypesNums", out.WithoutOwnedTypeCounts);
 		out.WithAttachEffects = reader->GetList<std::string>(prefix + "WithAttachEffects", {});
 		out.WithoutAttachEffects = reader->GetList<std::string>(prefix + "WithoutAttachEffects", {});
 		out.WithMarks = reader->GetList<std::string>(prefix + "WithMarks", {});
