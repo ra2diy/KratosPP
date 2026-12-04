@@ -677,8 +677,26 @@ bool SkillStatus::IsProductionQueueBusy(const std::string& queueName) const
 	}
 	return false;
 }
+bool SkillStatus::IsProductionQueueHeld(const std::string& queueName) const
+{
+	for (const auto& [skillId, prod] : this->Productions)
+	{
+		SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+		if (data && data->QueueName == queueName
+			&& prod.State == SkillProductionState::OnHoldManual)
+		{
+			return true;
+		}
+	}
+	return false;
+}
 void SkillStatus::StartNextInQueue(const std::string& queueName)
 {
+	if (this->IsProductionQueueHeld(queueName))
+	{
+		return;
+	}
+
 	auto it = this->ProductionQueues.find(queueName);
 	if (it == this->ProductionQueues.end() || it->second.empty())
 	{
@@ -874,7 +892,8 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 	}
 
 		auto& queue = this->ProductionQueues[data->QueueName];
-	if (!queue.empty() || this->IsProductionQueueBusy(data->QueueName))
+	if (!queue.empty() || this->IsProductionQueueBusy(data->QueueName)
+		|| this->IsProductionQueueHeld(data->QueueName))
 	{
 		queue.push_back(skillId);
 		Debug::Log("[SkillProduction] [%s] queued behind active queue [%s] size=%d\n",
@@ -959,6 +978,32 @@ void SkillStatus::ResumeProduction(uint64_t skillId)
 
 void SkillStatus::CancelProduction(uint64_t skillId)
 {
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data)
+	{
+		return;
+	}
+
+	auto queueIt = this->ProductionQueues.find(data->QueueName);
+	if (queueIt != this->ProductionQueues.end())
+	{
+		auto queued = std::find(queueIt->second.rbegin(), queueIt->second.rend(), skillId);
+		if (queued != queueIt->second.rend())
+		{
+			queueIt->second.erase(std::next(queued).base());
+			Debug::Log("[SkillProduction] [%s] cancel queued in [%s] remaining=%d\n",
+				data->ID.c_str(), data->QueueName.c_str(),
+				static_cast<int>(queueIt->second.size()));
+			this->PlayEVA("EVA_Canceled");
+			SkillUIManager::InvalidateGlobalPanel();
+			if (!this->IsProductionQueueBusy(data->QueueName))
+			{
+				this->StartNextInQueue(data->QueueName);
+			}
+			return;
+		}
+	}
+
 	auto it = this->Productions.find(skillId);
 	if (it == this->Productions.end())
 	{
@@ -1002,7 +1047,6 @@ void SkillStatus::CancelProduction(uint64_t skillId)
 		this->PlayEVA("EVA_Canceled");
 	}
 }
-
 bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cell)
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
@@ -1055,33 +1099,59 @@ uint64_t SkillStatus::TakeReadyNextSkill(uint64_t productionSkillId)
 	return it->second.ReadyNextSkill;
 }
 
+void SkillStatus::SetPendingReadyProduction(uint64_t productionSkillId)
+{
+	this->PendingReadyProduction = productionSkillId;
+}
+
 void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 {
-	for (auto& [productionId, prod] : this->Productions)
-	{
-		if (prod.ReadyNextSkill != nextSkillId || prod.ReadyCount <= 0)
-		{
-			continue;
-		}
+	Debug::Log("[SkillCharge] consume next=%llu owner=%llu\\n", static_cast<unsigned long long>(nextSkillId), static_cast<unsigned long long>(this->PendingReadyProduction));
 
-		--prod.ReadyCount;
-		SkillTypeData* productionData = SkillTypeRegistry::Get(productionId);
-		if (productionData && productionData->MaxCharges > 0)
+	const uint64_t owner = this->PendingReadyProduction;
+	bool consumed = false;
+	for (int pass = 0; pass < 2 && !consumed; ++pass)
+	{
+		if (pass == 0 && owner == 0)
 		{
-			SkillRuntime* runtime = this->GetRuntime(productionId);
-			if (runtime && runtime->ChargeCount > 0)
+			pass = 1;
+		}
+		for (auto& [productionId, prod] : this->Productions)
+		{
+			if (pass == 0 && owner != 0 && productionId != owner)
 			{
-				--runtime->ChargeCount;
+				continue;
 			}
+			if (prod.ReadyNextSkill != nextSkillId || prod.ReadyCount <= 0)
+			{
+				continue;
+			}
+			--prod.ReadyCount;
+			SkillTypeData* productionData = SkillTypeRegistry::Get(productionId);
+			if (productionData && productionData->MaxCharges > 0)
+			{
+				SkillRuntime* runtime = this->GetRuntime(productionId);
+				if (runtime && runtime->ChargeCount > 0)
+				{
+					--runtime->ChargeCount;
+					Debug::Log("[SkillCharge] production=%llu charge=%d\\n", static_cast<unsigned long long>(productionId), runtime->ChargeCount);
+				}
+			}
+			SkillUIManager::InvalidateGlobalPanel();
+			if (prod.ReadyCount <= 0 && !prod.ProducingActive)
+			{
+				prod.State = SkillProductionState::Idle;
+			}
+			this->LogProductionState("consume-ready", productionId);
+			consumed = true;
+			break;
 		}
-		SkillUIManager::InvalidateGlobalPanel();
-		if (prod.ReadyCount <= 0 && !prod.ProducingActive)
+		if (owner == 0)
 		{
-			prod.State = SkillProductionState::Idle;
+			break;
 		}
-		this->LogProductionState("consume-ready", productionId);
-		break;
 	}
+	this->PendingReadyProduction = 0;
 }
 static std::vector<CellStruct> GetFootprintCells(BuildingTypeClass* type, const CellStruct& origin)
 {
