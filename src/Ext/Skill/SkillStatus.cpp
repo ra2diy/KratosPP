@@ -114,6 +114,7 @@ void SkillStatus::Awake()
 
 void SkillStatus::OnUpdate()
 {
+	this->UpdateSpawnClear();
 	if (this->ActionActive)
 	{
 		++this->ActionElapsed;
@@ -1031,6 +1032,183 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 		break;
 	}
 }
+static std::vector<CellStruct> GetFootprintCells(BuildingTypeClass* type, const CellStruct& origin)
+{
+	std::vector<CellStruct> cells{};
+	if (!type)
+	{
+		return cells;
+	}
+	const int width = type->GetFoundationWidth();
+	const int height = type->GetFoundationHeight(false);
+	if (width <= 0 || height <= 0)
+	{
+		cells.push_back(origin);
+		return cells;
+	}
+	for (int y = 0; y < height; ++y)
+	{
+		for (int x = 0; x < width; ++x)
+		{
+			const CellStruct offset = type->FoundationData
+				? type->FoundationData[y * width + x]
+				: CellStruct{ static_cast<short>(x), static_cast<short>(y) };
+			cells.push_back(origin + offset);
+		}
+	}
+	return cells;
+}
+
+static bool FootprintContains(const std::vector<CellStruct>& cells, const CellStruct& cell)
+{
+	for (const CellStruct& c : cells)
+	{
+		if (c.X == cell.X && c.Y == cell.Y)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool SkillStatus::TryStartClearingFootprint(uint64_t skillId, const CellStruct& cell)
+{
+	if (!this->pTechno || !this->pTechno->Owner)
+	{
+		return false;
+	}
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	auto it = this->Productions.find(skillId);
+		if (!data)
+	{
+		return false;
+	}
+		
+if (it != this->Productions.end() && it->second.ClearingPlace)
+	{
+		return true;
+	}
+	const std::string buildingId = !data->ProductionBuildingType.empty()
+		? data->ProductionBuildingType : data->SpawnType;
+	if (buildingId.empty())
+	{
+		return false;
+	}	BuildingTypeClass* type = BuildingTypeClass::Find(buildingId.c_str());
+	if (!type)
+	{
+		return false;
+	}
+
+		Debug::Log("[SkillClear] begin skill=%s cell=%d,%d type=%s owner=%p\\n", data->ID.c_str(), cell.X, cell.Y, type->ID, this->pTechno->Owner);
+const std::vector<CellStruct> footprint = GetFootprintCells(type, cell);
+	std::vector<FootClass*> blockers{};
+	for (const CellStruct& c : footprint)
+	{
+		CellClass* pCell = MapClass::Instance->TryGetCellAt(c);
+		if (!pCell)
+		{
+			Debug::Log("[SkillClear] missing cell %d,%d\\n", c.X, c.Y);
+			return false;
+		}
+		Debug::Log("[SkillClear] cell=%d,%d land=%d terrain=%p first=%p\\n", c.X, c.Y, static_cast<int>(pCell->LandType), pCell->GetTerrain(false), pCell->FirstObject);
+
+		if (pCell->LandType == LandType::Water || pCell->LandType == LandType::Rock
+			|| pCell->LandType == LandType::Wall || pCell->GetTerrain(false))
+		{
+			return false;
+		}
+		for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
+		{
+			TechnoClass* techno = abstract_cast<TechnoClass*>(object);
+			if (!techno || !techno->IsAlive || techno->InLimbo)
+			{
+				continue;
+			}
+						Debug::Log("[SkillClear] techno=%p type=%s owner=%p casterOwner=%p\\n", techno, techno->GetTechnoType() ? techno->GetTechnoType()->ID : "none", techno->Owner, this->pTechno->Owner);
+if (techno->WhatAmI() == AbstractType::Building)
+			{
+				return false;
+			}
+			if (techno->Owner != this->pTechno->Owner
+				&& !this->pTechno->Owner->IsAlliedWith(techno->Owner))
+			{
+				return false;
+			}
+			FootClass* foot = abstract_cast<FootClass*>(techno);
+			if (foot
+				&& std::find(blockers.begin(), blockers.end(), foot) == blockers.end()
+				&& std::find(this->SpawnClearUnits.begin(), this->SpawnClearUnits.end(), foot) == this->SpawnClearUnits.end())
+			{
+				blockers.push_back(foot);
+			}
+		}
+	}
+		Debug::Log("[SkillClear] blockers=%d\\n", static_cast<int>(blockers.size()));
+if (blockers.empty())
+	{
+		return false;
+	}
+
+	bool issued = false;
+	const bool savedIssuing = this->IssuingClearOrder;
+	this->IssuingClearOrder = true;
+	for (FootClass* foot : blockers)
+	{
+		Debug::Log("[SkillClear] foot=%p caster=%d at %d,%d\\n", foot, foot == this->pTechno ? 1 : 0, CellClass::Coord2Cell(foot->GetCoords()).X, CellClass::Coord2Cell(foot->GetCoords()).Y);
+		const CellStruct from = CellClass::Coord2Cell(foot->GetCoords());
+		bool moved = false;
+		for (size_t radius = 1; radius <= 12 && !moved; ++radius)
+		{
+			for (CellSpreadEnumerator e(radius); e; ++e)
+			{
+				CellStruct candidate = from;
+				candidate.X = static_cast<short>(from.X + (*e).X);
+				candidate.Y = static_cast<short>(from.Y + (*e).Y);
+				if (FootprintContains(footprint, candidate))
+				{
+					continue;
+				}
+				CellClass* pCell = MapClass::Instance->TryGetCellAt(candidate);
+				if (!pCell || pCell->FirstObject)
+				{
+					continue;
+				}
+				TechnoTypeClass* footType = foot->GetTechnoType();
+				if (!footType || !pCell->IsClearToMove(footType->SpeedType, footType->MovementZone, false, false, -1))
+				{
+					continue;
+				}
+				foot->SetDestination(pCell, true);
+				foot->QueueMission(Mission::Move, true);
+				moved = true;
+				break;
+			}
+		}
+		if (moved)
+		{
+			this->SpawnClearUnits.push_back(foot);
+			issued = true;
+		}
+	}
+	this->IssuingClearOrder = savedIssuing;
+		Debug::Log("[SkillClear] issued=%d blockers=%d\\n", issued ? 1 : 0, static_cast<int>(blockers.size()));
+if (!issued)
+	{
+		return false;
+	}
+
+		if (it != this->Productions.end())
+	{
+		it->second.ClearingPlace = true;
+		it->second.ClearTimer = 150;
+		it->second.ClearCheckTimer = 15;
+		it->second.PendingPlace = true;
+		it->second.PendingPlaceCell = cell;
+	}
+Debug::Log("[SkillPlacement] [%s] clearing %d units in footprint at %d,%d\n",
+		data->ID.c_str(), static_cast<int>(blockers.size()), cell.X, cell.Y);
+	return true;
+}
 bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 {
 	auto it = this->Productions.find(skillId);
@@ -1090,6 +1268,11 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		this->pTechno->Owner->get_ID());
 	if (!IsProductionFootprintFree(type, cell, this->pTechno->Owner))
 	{
+						Debug::Log("[SkillClear] footprint blocked, try clearing skill=%llu cell=%d,%d\\n", static_cast<unsigned long long>(skillId), cell.X, cell.Y);
+if (this->TryStartClearingFootprint(skillId, cell))
+		{
+			return false;
+		}
 		this->PlayEVA("EVA_CannotDeployHere");
 		Debug::Log("[SkillPlacement] cannot deploy [%s] at %d,%d owner=%s canCreate=%d\n",
 			data->ID.c_str(), cell.X, cell.Y,
@@ -1167,6 +1350,51 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		data->ID.c_str(), pCell->MapCoords.X, pCell->MapCoords.Y);
 	return true;
 }
+void SkillStatus::UpdateSpawnClear()
+{
+	if (!this->PendingSpawnClear)
+	{
+		return;
+	}
+	SkillTypeData* data = SkillTypeRegistry::Get(this->SpawnClearSkill);
+	if (!data || !this->pTechno)
+	{
+			this->SpawnClearUnits.clear();
+this->PendingSpawnClear = false;
+		return;
+	}
+	if (--this->SpawnClearTimer <= 0)
+	{
+			this->SpawnClearUnits.clear();
+this->PendingSpawnClear = false;
+		this->PlayEVA("EVA_CannotDeployHere");
+		Debug::Log("[SkillClear] spawn clear timeout skill=%llu cell=%d,%d\n",
+			static_cast<unsigned long long>(this->SpawnClearSkill), this->SpawnClearCell.X, this->SpawnClearCell.Y);
+		return;
+	}
+	if (--this->SpawnClearCheck > 0)
+	{
+		return;
+	}
+	this->SpawnClearCheck = 15;
+		Debug::Log("[SkillClear] rescan cell=%d,%d\n", this->SpawnClearCell.X, this->SpawnClearCell.Y);
+	this->TryStartClearingFootprint(this->SpawnClearSkill, this->SpawnClearCell);
+if (!this->CanSpawnAt(data, this->SpawnClearCell))
+	{
+			return;
+	}
+
+	const uint64_t skillId = this->SpawnClearSkill;
+	const uint8_t targetKind = this->SpawnClearKind;
+	const CellStruct cell = this->SpawnClearCell;
+	const TargetClass target = this->SpawnClearTarget;
+	const bool autoCast = this->SpawnClearAuto;
+		this->SpawnClearUnits.clear();
+this->PendingSpawnClear = false;
+	Debug::Log("[SkillClear] spawn clear done, recast skill=%llu cell=%d,%d\n",
+		static_cast<unsigned long long>(skillId), cell.X, cell.Y);
+	this->ExecuteCast(skillId, targetKind, cell, target, autoCast);
+}
 void SkillStatus::UpdateProductions()
 {
 	if (!this->pTechno)
@@ -1184,6 +1412,30 @@ void SkillStatus::UpdateProductions()
 
 		if (prod.PendingPlace)
 		{
+			if (prod.ClearingPlace)
+			{
+				if (--prod.ClearTimer <= 0)
+				{
+					prod.ClearingPlace = false;
+					prod.PendingPlace = false;
+					this->PlayEVA("EVA_CannotDeployHere");
+					Debug::Log("[SkillPlacement] [%s] clearing timeout at %d,%d\n",
+						data->ID.c_str(), prod.PendingPlaceCell.X, prod.PendingPlaceCell.Y);
+					continue;
+				}
+				if (--prod.ClearCheckTimer <= 0)
+				{
+					prod.ClearCheckTimer = 15;
+					BuildingTypeClass* buildingType = BuildingTypeClass::Find(data->ProductionBuildingType.c_str());
+					if (buildingType && buildingType->CanCreateHere(prod.PendingPlaceCell, this->pTechno->Owner))
+					{
+						prod.ClearingPlace = false;
+						prod.PendingPlace = false;
+						this->PlaceProductionAt(skillId, prod.PendingPlaceCell);
+					}
+				}
+				continue;
+			}
 			if (this->IsInRange(prod.PendingPlaceCell, data->Range, data->MinRange))
 			{
 				prod.PendingPlace = false;
@@ -1191,6 +1443,7 @@ void SkillStatus::UpdateProductions()
 			}
 			continue;
 		}
+
 
 		if (prod.PlacedBuilding && !prod.PlacedBuilding->IsReadyToCommence)
 		{
@@ -1997,6 +2250,7 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 	const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady,
 	Mission forceMission)
 {
+	Debug::Log("[SkillSpawn] try type=%s cell=%d,%d consume=%d\\n", spawnType.c_str(), cell.X, cell.Y, consumeReady ? 1 : 0);
 	if (!data || spawnType.empty() || !this->pTechno || !this->pTechno->Owner)
 	{
 		return;
@@ -2294,6 +2548,8 @@ void SkillStatus::ApplyStageHooks(const SkillTypeData* data, const SkillStageHoo
 }
 void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast)
 {
+	Debug::Log("[SkillCast] enter cell=%d,%d kind=%d pendingSpawn=%d\\n", cell.X, cell.Y, static_cast<int>(targetKind), this->PendingSpawnClear ? 1 : 0);
+
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (!data)
 	{
@@ -2372,6 +2628,24 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	if (!this->CanSpawnAt(data, cell))
 	{
+		if (this->PendingSpawnClear)
+		{
+			return;
+		}
+
+				if (this->TryStartClearingFootprint(skillId, cell))
+		{
+						this->PendingSpawnClear = true;
+			this->SpawnClearSkill = skillId;
+			this->SpawnClearKind = targetKind;
+			this->SpawnClearCell = cell;
+			this->SpawnClearTarget = target;
+			this->SpawnClearAuto = autoCast;
+			this->SpawnClearTimer = 150;
+			this->SpawnClearCheck = 15;
+			SkillUIManager::Instance.EndTargeting();
+			return;
+		}
 		this->PlayEVA("EVA_CannotDeployHere");
 		TechnoTypeClass* spawnType = TechnoTypeClass::Find(data->SpawnType.c_str());
 		const bool canCreate = spawnType && this->pTechno && this->pTechno->Owner
@@ -2393,7 +2667,8 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
-	if (!this->Pay(data))
+		Debug::Log("[SkillCast] before pay skill=%llu money=%d cost=%d\\n", static_cast<unsigned long long>(skillId), this->pTechno && this->pTechno->Owner ? this->pTechno->Owner->Balance : -1, data->CostMoney);
+if (!this->Pay(data))
 	{
 		return;
 	}
@@ -2405,6 +2680,8 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast)
 {
+	Debug::Log("[SkillCast] RequestCast cell=%d,%d kind=%d\\n", cell.X, cell.Y, static_cast<int>(targetKind));
+
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (!data || !this->pTechno || !this->CanCast(skillId))
 	{
@@ -2662,7 +2939,14 @@ bool SkillStatus::KillChanneling(const SkillChannelingFilter& filter)
 
 void SkillStatus::OnNewOrder()
 {
-	if (this->Pending.Active && !this->Pending.IssuingCommand)
+		if (this->IssuingClearOrder)
+	{
+		return;
+	}
+		this->SpawnClearUnits.clear();
+	this->SpawnClearUnits.clear();
+this->PendingSpawnClear = false;
+if (this->Pending.Active && !this->Pending.IssuingCommand)
 	{
 		Debug::Log("[SkillPending] player order cancels pending skill=%llu kind=%d\n",
 			static_cast<unsigned long long>(this->Pending.SkillId),
@@ -2674,6 +2958,7 @@ void SkillStatus::OnNewOrder()
 		if (prod.PendingPlace)
 		{
 			prod.PendingPlace = false;
+			prod.ClearingPlace = false;
 			Debug::Log("[SkillPending] player order cancels placement approach skill=%llu\n",
 				static_cast<unsigned long long>(skillId));
 		}
@@ -3089,6 +3374,7 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 	CellStruct cell, TargetClass target, bool autoCast)
 {
+	Debug::Log("[SkillCast] StartChannel skill=%s cell=%d,%d\\n", data ? data->ID.c_str() : "none", cell.X, cell.Y);
 	if (!data || !this->pTechno)
 	{
 		return;
@@ -3323,7 +3609,7 @@ void SkillStatus::ProcessPendingCast()
 		return;
 	}
 
-	if (this->Pending.Kind == 2)
+	if (this->Pending.Kind == 2 && data->SpawnType.empty())
 	{
 		ObjectClass* target = this->Pending.Target.As_Object();
 		if (!target || !target->IsAlive || target->InLimbo)
