@@ -3371,6 +3371,56 @@ void SkillUIManager::DrawPlacementPreview()
 	BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
 	if (!type)
 	{
+		TechnoTypeClass* spawnType = TechnoTypeClass::Find(buildingType.c_str());
+		if (!spawnType)
+		{
+			return;
+		}
+		SHPStruct* image = spawnType->GetImage();
+		if (!image)
+		{
+			return;
+		}
+		WWMouseClass* mouse = WWMouseClass::Instance;
+		TacticalClass* tactical = TacticalClass::Instance;
+		HouseClass* owner = HouseClass::CurrentPlayer;
+		if (!mouse || !tactical || !owner)
+		{
+			return;
+		}
+		Point2D mousePoint{};
+		if (!mouse->GetCoords(&mousePoint))
+		{
+			return;
+		}
+		const CoordStruct world = tactical->ClientToCoords(mousePoint);
+		const CellStruct cell = CellClass::Coord2Cell(world);
+		CellClass* pCell = MapClass::Instance->GetCellAt(cell);
+		if (!pCell)
+		{
+			return;
+		}
+		const BlitterFlags flags = BlitterFlags::TransLucent75
+			| BlitterFlags::Centered | BlitterFlags::Nonzero | BlitterFlags::MultiPass;
+		RectangleStruct rect = DSurface::Temp->GetRect();
+		rect.Height -= 32;
+		Point2D point = tactical->CoordsToClient(
+			CellClass::Cell2Coord(cell, 1 + pCell->GetFloorHeight(Point2D::Empty)));
+		point.Y -= 15;
+		const int colorIndex = owner->ColorSchemeIndex;
+		DynamicVectorClass<ColorScheme*>* palettes = spawnType->Palette;
+		ColorScheme* scheme = palettes
+			? palettes->Items[colorIndex] : ColorScheme::Array->Items[colorIndex];
+		ConvertClass* palette = scheme ? scheme->LightConvert : nullptr;
+		if (!palette)
+		{
+			return;
+		}
+		DSurface::Temp->DrawSHP(palette, image, 0, &point, &rect, flags,
+			0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+		return;
+	}	if (!type)
+	{
 		return;
 	}
 
