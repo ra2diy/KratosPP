@@ -92,6 +92,7 @@ public:
 	void LogProductionState(const char* tag, uint64_t skillId);
 	bool PlaceProductionAt(uint64_t skillId, const CellStruct& cell);
 	bool RequestPlaceProduction(uint64_t skillId, const CellStruct& cell);
+	bool TryStartClearingFootprint(uint64_t skillId, const CellStruct& cell);
 	uint64_t TakeReadyNextSkill(uint64_t productionSkillId);
 	void MarkReadyNextConsumed(uint64_t nextSkillId);
 	static bool IsProductionConstruction(const BuildingClass* building);
@@ -121,6 +122,9 @@ public:
 		BuildingClass* PlacedBuilding = nullptr;
 		CellStruct PendingPlaceCell{};
 		bool PendingPlace = false;
+		bool ClearingPlace = false;
+		int ClearTimer = 0;
+		int ClearCheckTimer = 0;
 		uint64_t ReadyNextSkill = 0;
 		int ReadyCount = 0;
 		bool ProducingActive = false;
@@ -166,6 +170,16 @@ public:
 	std::map<uint64_t, ProductionRuntime> Productions{};
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
 	PendingCastData Pending{};
+	bool IssuingClearOrder = false;
+	bool PendingSpawnClear = false;
+	std::vector<FootClass*> SpawnClearUnits{};
+	uint64_t SpawnClearSkill = 0;
+	uint8_t SpawnClearKind = 0;
+	CellStruct SpawnClearCell{};
+	TargetClass SpawnClearTarget{};
+	bool SpawnClearAuto = false;
+	int SpawnClearTimer = 0;
+	int SpawnClearCheck = 0;
 	uint64_t ChainNextSkill = 0;
 	int ChainRemaining = 0;
 	int ChainDelay = 0;
@@ -226,6 +240,7 @@ private:
 	void ApplyRemoveEffect(const std::string& effect);
 	void ApplyRemoveEffectsEnd(const SkillStageData& stage);
 	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell);
+	void UpdateSpawnClear();
 	void QueueNext(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target);
 	SkillRuntime* EnsureRuntime(const SkillTypeData* data);
 	void ProcessNext();
