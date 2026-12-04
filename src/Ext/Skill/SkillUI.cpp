@@ -3936,16 +3936,7 @@ void SkillUIManager::ProcessTargetingInput()
 		const SkillTypeData* keepSkill = SkillTypeRegistry::Get(this->TargetingSkill);
 		const bool hasNextCaster = keepSkill
 			&& ChooseCasterFromPool(keepSkill, this->TargetingPool, cell, nullptr) != nullptr;
-		bool keepTargeting = hasNextCaster && (shiftHeld || (data && data->Repeat));
-		if (!shiftHeld && keepTargeting && data && !data->SpawnType.empty())
-		{
-			if (this->RepeatRemaining > 0)
-			{
-				--this->RepeatRemaining;
-			}
-			keepTargeting = this->RepeatRemaining > 0;
-		}
-
+		bool keepTargeting = shiftHeld && hasNextCaster;
 		if (!keepTargeting)
 		{
 			this->EndTargeting();
