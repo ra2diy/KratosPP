@@ -19,6 +19,8 @@
 #include <MouseClass.h>
 #include <Surface.h>
 #include <StringTable.h>
+#include <VocClass.h>
+#include <VoxClass.h>
 #include <CCToolTip.h>
 #include <FileSystem.h>
 #include <FileFormats/SHP.h>
@@ -91,6 +93,31 @@ namespace
 			return true;
 		}
 		return false;
+	}
+	void PlaySkillFailSound(const SkillTypeData* data)
+	{
+		if (!data)
+		{
+			Debug::Log("[SkillFail] no data\n");
+			return;
+		}
+		if (!data->FailEva.empty())
+		{
+			Debug::Log("[SkillFail] eva=%s\n", data->FailEva.c_str());
+			VoxClass::Play(data->FailEva.c_str());
+			return;
+		}
+		if (data->FailSound.empty())
+		{
+			Debug::Log("[SkillFail] no fail sound\n");
+			return;
+		}
+		const int index = VocClass::FindIndex(data->FailSound.c_str());
+		Debug::Log("[SkillFail] sound=%s index=%d\n", data->FailSound.c_str(), index);
+		if (index >= 0)
+		{
+			VocClass::PlayGlobal(index, 0x2000, 1.0f);
+		}
 	}
 	int ClampInt(int value, int minValue, int maxValue)
 	{
@@ -1255,38 +1282,9 @@ void SkillUIManager::ProcessHotkeys()
 
 void SkillUIManager::ValidateActiveSkill()
 {
-	if (!this->Targeting && !this->PlacementMode)
-	{
-		return;
-	}
-	const uint64_t skillId = this->PlacementMode ? this->PlacementSkill : this->TargetingSkill;
-	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	if (!data)
-	{
-		if (this->PlacementMode) this->EndPlacement(); else this->EndTargeting();
-		return;
-	}
-	const std::vector<TechnoClass*>& units = this->TargetingPool.empty()
-		? this->TargetingUnits : this->TargetingPool;
-	bool any = false;
-	for (TechnoClass* unit : units)
-	{
-		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status || !status->HasSkill(skillId) || !status->CanCast(skillId))
-		{
-			continue;
-		}
-		any = true;
-		break;
-	}
-	if (!any)
-	{
-		Debug::Log("[SkillPlacement] no caster can cast [%s], exit targeting\n", data->ID.c_str());
-		if (this->PlacementMode) this->EndPlacement(); else this->EndTargeting();
-	}
+	// Targeting is ended by explicit cancel/target completion, not by a
+	// temporary lack of an immediately-castable caster.
 }
-
 void SkillUIManager::RefreshHoverButton()
 {
 	WWMouseClass* mouse = WWMouseClass::Instance;
@@ -3903,7 +3901,9 @@ void SkillUIManager::ProcessTargetingInput()
 			TechnoClass* chosen = ChooseCasterFromPool(data, this->TargetingPool, cell, nullptr);
 			if (!chosen)
 			{
-				this->EndTargeting();
+				PlaySkillFailSound(data);
+				this->TargetingWaitRelease = true;
+				this->SuppressNextClick = true;
 				return;
 			}
 			casters.push_back(chosen);
@@ -3913,11 +3913,20 @@ void SkillUIManager::ProcessTargetingInput()
 			casters = this->TargetingUnits;
 			FilterCasterUnits(data, casters, cell);
 		}
+			if (casters.empty())
+			{
+				PlaySkillFailSound(data);
+				this->TargetingWaitRelease = true;
+				this->SuppressNextClick = true;
+				return;
+			}
 		Debug::Log("[SkillPlacement] target click skill=%llu cell=%d,%d kind=%d casters=%d shift=%d\n",
 			static_cast<unsigned long long>(this->TargetingSkill), cell.X, cell.Y,
 			static_cast<int>(kind), static_cast<int>(casters.size()),
 			(GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 ? 1 : 0);
-		for (TechnoClass* unit : casters)		{
+		bool raised = false;
+		for (TechnoClass* unit : casters)
+		{
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 			if (!status || !status->HasSkill(this->TargetingSkill)
@@ -3929,14 +3938,21 @@ void SkillUIManager::ProcessTargetingInput()
 			SkillCastEvent::Raise(unit, this->TargetingSkill,
 				static_cast<SkillCastEvent::TargetKind>(kind), cell,
 				kind == 2 ? static_cast<AbstractClass*>(pCell->GetContent()) : nullptr);
+			raised = true;
 		}
-
+		if (!raised)
+		{
+			PlaySkillFailSound(data);
+			this->TargetingWaitRelease = true;
+			this->SuppressNextClick = true;
+			return;
+		}
 		this->SuppressNextClick = true;
 		const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 		const SkillTypeData* keepSkill = SkillTypeRegistry::Get(this->TargetingSkill);
 		const bool hasNextCaster = keepSkill
 			&& ChooseCasterFromPool(keepSkill, this->TargetingPool, cell, nullptr) != nullptr;
-		bool keepTargeting = shiftHeld && hasNextCaster;
+		bool keepTargeting = shiftHeld || (data && data->Repeat);
 		if (!keepTargeting)
 		{
 			this->EndTargeting();
