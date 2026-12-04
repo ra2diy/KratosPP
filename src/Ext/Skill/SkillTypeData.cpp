@@ -374,6 +374,8 @@ namespace
 		if (data.CursorInRange.empty()) data.CursorInRange = "Attack";
 		if (data.CursorOutOfRange.empty()) data.CursorOutOfRange = "AttackOutOfRange";
 		if (data.CursorNoCast.empty()) data.CursorNoCast = "NoMove";
+		data.FailSound = ReadString(reader, "FailSound", "");
+		data.FailEva = ReadString(reader, "FailEva", "");
 		data.PreviewRange = ReadInt(reader, "PreviewRange", 0);
 		data.RangeCircle = reader->Get("Skill.RangeCircle", false);
 		data.AutoCast = reader->Get("Skill.AutoCast", false);

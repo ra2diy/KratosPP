@@ -239,6 +239,8 @@ struct SkillTypeData
 	std::string CursorInRange = "Attack";
 	std::string CursorOutOfRange = "AttackOutOfRange";
 	std::string CursorNoCast = "NoMove";
+	std::string FailSound{};
+	std::string FailEva{};
 	int PreviewRange = 0;
 	bool RangeCircle = false;
 	bool RangeCircleCombine = false;
