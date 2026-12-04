@@ -120,6 +120,7 @@ public:
 	bool GlobalSetsRegistered = false;
 	bool GlobalDirty = true;
 	int GlobalUnitCount = -1;
+	int GlobalReconcileTimer = 0;
 
 	bool Visible = false;
 	TechnoClass* Subject = nullptr;

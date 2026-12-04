@@ -141,12 +141,22 @@ enum class SkillAvailability : int
 	Hide = 2
 };
 
+class TechnoTypeClass;
+
+struct SkillOwnedTypeCount
+{
+	std::string Type{};
+	int Minimum = 1;
+	TechnoTypeClass* Resolved = nullptr;
+};
 struct SkillAvailabilityConditions
 {
 	std::vector<std::string> WithTechs{};
 	std::vector<std::string> WithoutTechs{};
 	std::vector<std::string> WithPrerequisites{};
 	std::vector<std::string> WithoutPrerequisites{};
+	std::vector<SkillOwnedTypeCount> WithOwnedTypeCounts{};
+	std::vector<SkillOwnedTypeCount> WithoutOwnedTypeCounts{};
 	std::vector<std::string> WithAttachEffects{};
 	std::vector<std::string> WithoutAttachEffects{};
 	std::vector<std::string> WithMarks{};
