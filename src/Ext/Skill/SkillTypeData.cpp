@@ -43,16 +43,11 @@ namespace
 		{
 			data.SeqFacingMultiplier = std::atoi(parts[2].c_str());
 		}
-		if (parts.size() >= 4)
-		{
-			data.SeqFacing = parts[3];
-		}
 	}
 	SkillActionAnimData ReadActionAnim(INIBufferReader* reader, const char* name)
 	{
 		const std::string prefix = std::string(name) + ".";
 		SkillActionAnimData data{};
-		data.Sequence = ReadString(reader, (prefix + "Sequence").c_str(), "");
 		data.Seq = ReadString(reader, (prefix + "Seq").c_str(), "");
 		ParseSeqAnim(data.Seq, data);
 		data.StartFrame = ReadInt(reader, (prefix + "StartFrame").c_str(), 0);
@@ -121,10 +116,13 @@ namespace
 		const auto spawnIds = reader->GetList<std::string>(prefix + "SpawnTypes", {});
 		const auto spawnIntervals = reader->GetList<int>(prefix + "SpawnIntervals", {});
 		const auto spawnAEs = reader->GetList<std::string>(prefix + "SpawnAttachEffects", {});
+		const auto spawnMissions = reader->GetList<Mission>(prefix + "SpawnForceMissions", {});
+		const Mission defaultSpawnMission = reader->Get(prefix + "Spawn.ForceMission", Mission::None);
 		for (size_t i = 0; i < spawnIds.size(); ++i)
 		{
 			const int interval = i < spawnIntervals.size() ? spawnIntervals[i] : 0;
-			out.Spawns.push_back({ spawnIds[i], spawnAEs, std::max(0, interval) });
+			const Mission mission = i < spawnMissions.size() ? spawnMissions[i] : defaultSpawnMission;
+			out.Spawns.push_back({ spawnIds[i], spawnAEs, std::max(0, interval), mission });
 		}
 
 		out.GrantTechs = reader->GetList<std::string>(prefix + "GrantTech", {});
@@ -288,7 +286,6 @@ namespace
 		{
 			data.QueueName = data.ID;
 		}
-		data.ProductionForceMission = reader->Get("Skill.Production.ForceMission", Mission::Construction);
 		data.ProductionAttachEffects = reader->GetList<std::string>("Skill.Production.AttachEffects", {});
 		data.InitialCooldown = ReadInt(reader, "InitialCooldown", 0);
 		data.Cooldown = ReadInt(reader, "Cooldown", 0);
@@ -320,6 +317,14 @@ namespace
 		data.Windup.Duration = ReadInt(reader, "Windup.Duration", 0);
 		data.Channel.Duration = ReadInt(reader, "Channel.Duration", 0);
 		data.Cast.Duration = ReadInt(reader, "Cast.Duration", 0);
+		int teleportDistance = -1;
+		data.CastTeleportEnabled = reader->TryGet("Skill.Cast.TeleportDistance", teleportDistance);
+		if (data.CastTeleportEnabled)
+		{
+			data.CastTeleportDistance = teleportDistance;
+		}
+		Debug::Log("[SkillTeleport] read [%s] enabled=%d distance=%d\n",
+			section.c_str(), data.CastTeleportEnabled ? 1 : 0, data.CastTeleportDistance);
 
 		ReadStageEffects(reader, "Windup", data.Windup);
 		ReadStageEffects(reader, "Channel", data.Channel);

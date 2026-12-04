@@ -56,6 +56,7 @@ namespace
 		if (action == "CHANNELTOGGLEPAUSE") return CommandAction::ChannelTogglePause;
 		if (action == "CHANNELCANCEL") return CommandAction::ChannelCancel;
 		if (action == "CANCEL") return CommandAction::Cancel;
+		if (action == "NOTHING") return CommandAction::Nothing;
 		return CommandAction::CastSkill;
 	}
 
@@ -135,8 +136,6 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.Layout = ParseLayout(ReadString(reader, "Layout", "Grid"));
 	data.Columns = ReadInt(reader, "Columns", 0);
 	data.Rows = ReadInt(reader, "Rows", 0);
-	data.MaxRows = ReadInt(reader, "MaxRows", 0);
-	data.MaxColumns = ReadInt(reader, "MaxColumns", 0);
 	data.ButtonWidth = ReadInt(reader, "ButtonWidth", data.ButtonWidth);
 	data.ButtonHeight = ReadInt(reader, "ButtonHeight", data.ButtonHeight);
 	data.Spacing = ReadInt(reader, "Spacing", data.Spacing);
@@ -145,7 +144,6 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.VisibleSelection = ReadString(reader, "VisibleSelection", "Single");
 	const std::string combine = uppercase(ReadString(reader, "Combine", "No"));
 	data.Combine = combine == "YES" || combine == "TRUE" || combine == "1";
-	data.CasterSelection = ReadString(reader, "CasterSelection", "NearestReady");
 	data.Buttons = reader->GetList<std::string>("UI.Buttons", {});
 	for (int slot = 1; slot <= 32; ++slot)
 	{
@@ -222,7 +220,6 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	data.CommandSet = ReadString(reader, "CommandSet", "");
 	data.Icon = ReadString(reader, "Icon", "");
 	data.IconFrame = ReadInt(reader, "IconFrame", 0);
-	data.Palette = ReadString(reader, "Palette", "");
 	data.IconPCX = ReadString(reader, "IconPCX", "");
 	data.UIName = ReadString(reader, "UIName", "");
 	data.Text = ReadString(reader, "Text", "");

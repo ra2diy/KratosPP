@@ -17,7 +17,8 @@ enum class CommandAction : int
 	Back = 2,
 	ChannelTogglePause = 3,
 	ChannelCancel = 4,
-	Cancel = 5
+	Cancel = 5,
+	Nothing = 6
 };
 
 enum class CommandScope : int
@@ -55,7 +56,6 @@ struct CommandButtonData
 
 	std::string Icon{};
 	int IconFrame = 0;
-	std::string Palette{};
 	SHPStruct* IconSHP = nullptr;
 	bool IconSHPLoaded = false;
 
@@ -98,17 +98,15 @@ struct CommandSetData
 	CommandLayout Layout = CommandLayout::Grid;
 	int Columns = 0;
 	int Rows = 0;
-	int MaxRows = 0;
-	int MaxColumns = 0;
 	int ButtonWidth = 60;
 	int ButtonHeight = 48;
 	int Spacing = 4;
-
 	std::string Background{};
 	std::string Palette{};
+	SHPStruct* BackgroundSHP = nullptr;
+	bool BackgroundLoaded = false;
 
 	std::string VisibleSelection{ "Single" };
-	std::string CasterSelection{ "NearestReady" };
 	bool Combine = false;
 
 	std::vector<std::string> Buttons{};
