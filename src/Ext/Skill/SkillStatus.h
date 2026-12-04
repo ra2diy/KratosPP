@@ -94,6 +94,7 @@ public:
 	bool RequestPlaceProduction(uint64_t skillId, const CellStruct& cell);
 	bool TryStartClearingFootprint(uint64_t skillId, const CellStruct& cell);
 	uint64_t TakeReadyNextSkill(uint64_t productionSkillId);
+	void SetPendingReadyProduction(uint64_t productionSkillId);
 	void MarkReadyNextConsumed(uint64_t nextSkillId);
 	static bool IsProductionConstruction(const BuildingClass* building);
 	SkillProductionState GetProductionState(uint64_t skillId) const;
@@ -102,6 +103,7 @@ public:
 	int GetProductionOrderCount(uint64_t skillId) const;
 	bool IsProductionActive(uint64_t skillId) const;
 	bool IsProductionQueueBusy(const std::string& queueName) const;
+	bool IsProductionQueueHeld(const std::string& queueName) const;
 	void StartNextInQueue(const std::string& queueName);
 	bool IsReadyNextBlocked(uint64_t nextSkillId) const;
 	bool HasReadyNext(uint64_t nextSkillId) const;
@@ -174,6 +176,7 @@ public:
 	PendingCastData Pending{};
 	bool IssuingClearOrder = false;
 	bool PendingSpawnClear = false;
+	uint64_t PendingReadyProduction = 0;
 	std::vector<FootClass*> SpawnClearUnits{};
 	uint64_t SpawnClearSkill = 0;
 	uint8_t SpawnClearKind = 0;

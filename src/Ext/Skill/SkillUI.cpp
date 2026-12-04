@@ -545,10 +545,6 @@ bool SkillButton::Draw(bool forced)
 				continue;
 			}
 			totalOrders += unitStatus->GetProductionOrderCount(skillId);
-			if (unitStatus->IsProductionActive(skillId))
-			{
-				++totalOrders;
-			}
 			totalReady += unitStatus->GetProductionReadyCount(skillId);
 		}
 	}
@@ -749,7 +745,7 @@ bool SkillButton::Draw(bool forced)
 	{
 		const int total = totalOrders;
 		RectangleStruct fullBounds = surface->GetRect();
-		if (total > 1)
+		if (total > 0)
 		{
 			std::wstring count = std::to_wstring(total);
 			Point2D countPos{ this->X + this->Width - 14, this->Y + 2 };
@@ -2447,7 +2443,18 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				status->HasPendingCast() ? 1 : 0);
 		}
 
-		// Ready has priority: placement never adds a new order.
+				// Left click on a held production resumes the whole queue.
+		for (SkillStatus* status : statuses)
+		{
+			if (status->GetProductionState(button->Button->SkillId)
+				== SkillProductionState::OnHoldManual)
+			{
+				status->ResumeProduction(button->Button->SkillId);
+				return;
+			}
+		}
+
+// Ready has priority: placement never adds a new order.
 		for (SkillStatus* status : statuses)
 		{
 			if (status->GetProductionState(button->Button->SkillId)
@@ -2456,6 +2463,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				continue;
 			}
 			const uint64_t nextSkill = status->TakeReadyNextSkill(button->Button->SkillId);
+				status->SetPendingReadyProduction(button->Button->SkillId);
 			if (nextSkill)
 			{
 				const SkillTypeData* next = SkillTypeRegistry::Get(nextSkill);
@@ -2657,6 +2665,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 		}
 
 		std::vector<SkillStatus*> ready{};
+		std::vector<SkillStatus*> queued{};
 		std::vector<SkillStatus*> active{};
 		for (SkillStatus* status : statuses)
 		{
@@ -2664,6 +2673,10 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			if (state == SkillProductionState::Ready)
 			{
 				ready.push_back(status);
+			}
+			else if (status->GetProductionOrderCount(button->Button->SkillId) > 0)
+			{
+				queued.push_back(status);
 			}
 			else if (state != SkillProductionState::Idle)
 			{
@@ -2678,7 +2691,13 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			return;
 		}
 
-		if (!active.empty())
+				if (!queued.empty())
+		{
+			SkillStatus* target = queued[static_cast<size_t>(std::rand()) % queued.size()];
+			target->CancelProduction(button->Button->SkillId);
+			return;
+		}
+if (!active.empty())
 		{
 			SkillStatus* target = active[static_cast<size_t>(std::rand()) % active.size()];
 			const SkillProductionState state = target->GetProductionState(button->Button->SkillId);
