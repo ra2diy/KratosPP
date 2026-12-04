@@ -126,6 +126,14 @@ namespace
 		}
 
 		out.GrantTechs = reader->GetList<std::string>(prefix + "GrantTech", {});
+		int teleportDistance = -1;
+		out.TeleportEnabled = reader->TryGet(prefix + "TeleportDistance", teleportDistance);
+		if (out.TeleportEnabled)
+		{
+			out.TeleportDistance = teleportDistance;
+		}
+		Debug::Log("[SkillTeleport] stage=%s enabled=%d distance=%d\n",
+			stage.c_str(), out.TeleportEnabled ? 1 : 0, out.TeleportDistance);
 	}
 	void ReadAvailability(INIBufferReader* reader, const std::string& prefix, SkillAvailabilityConditions& out)
 	{
@@ -317,14 +325,6 @@ namespace
 		data.Windup.Duration = ReadInt(reader, "Windup.Duration", 0);
 		data.Channel.Duration = ReadInt(reader, "Channel.Duration", 0);
 		data.Cast.Duration = ReadInt(reader, "Cast.Duration", 0);
-		int teleportDistance = -1;
-		data.CastTeleportEnabled = reader->TryGet("Skill.Cast.TeleportDistance", teleportDistance);
-		if (data.CastTeleportEnabled)
-		{
-			data.CastTeleportDistance = teleportDistance;
-		}
-		Debug::Log("[SkillTeleport] read [%s] enabled=%d distance=%d\n",
-			section.c_str(), data.CastTeleportEnabled ? 1 : 0, data.CastTeleportDistance);
 
 		ReadStageEffects(reader, "Windup", data.Windup);
 		ReadStageEffects(reader, "Channel", data.Channel);
@@ -343,6 +343,9 @@ namespace
 		data.CursorInRange = ReadString(reader, "Cursor.InRange", "Attack");
 		data.CursorOutOfRange = ReadString(reader, "Cursor.OutOfRange", "AttackOutOfRange");
 		data.CursorNoCast = ReadString(reader, "Cursor.NoCast", "NoMove");
+		if (data.CursorInRange.empty()) data.CursorInRange = "Attack";
+		if (data.CursorOutOfRange.empty()) data.CursorOutOfRange = "AttackOutOfRange";
+		if (data.CursorNoCast.empty()) data.CursorNoCast = "NoMove";
 		data.PreviewRange = ReadInt(reader, "PreviewRange", 0);
 		data.RangeCircle = reader->Get("Skill.RangeCircle", false);
 		data.AutoCast = reader->Get("Skill.AutoCast", false);

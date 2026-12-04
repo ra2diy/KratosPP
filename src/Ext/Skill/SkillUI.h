@@ -11,6 +11,7 @@
 
 class SkillStatus;
 class TechnoTypeClass;
+class BuildingTypeClass;
 struct CommandButtonData;
 struct CommandSetData;
 
@@ -62,6 +63,14 @@ struct PanelSlotEntry
 	TechnoClass* Subject = nullptr;
 };
 
+struct PlacementGhost
+{
+	TechnoClass* Caster = nullptr;
+	uint64_t SkillId = 0;
+	BuildingTypeClass* Type = nullptr;
+	CellStruct Origin{};
+};
+
 struct SkillPanel
 {
 	CommandSetData* Set = nullptr;
@@ -106,6 +115,10 @@ public:
 	void EndTargeting();
 	void DrawRangeCircles();
 	void DrawPlacementPreview();
+	void AddPlacementGhost(TechnoClass* caster, uint64_t skillId, const CellStruct& cell);
+	void RemoveGhostAt(TechnoClass* caster, uint64_t skillId, const CellStruct& cell);
+	void RemoveGhostsFor(TechnoClass* caster);
+	bool IsGhostBlocked(BuildingTypeClass* type, const CellStruct& cell) const;
 	void ProcessTargetingInput();
 	bool IsTargeting() const;
 	bool ConsumeSuppressClick();
@@ -116,6 +129,7 @@ public:
 	SkillPanel UnitPanel{};
 	SkillPanel ExtraPanel{};
 	std::vector<SkillPanel> GlobalPanels{};
+	std::vector<PlacementGhost> Ghosts{};
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsRegistered = false;
 	bool GlobalDirty = true;

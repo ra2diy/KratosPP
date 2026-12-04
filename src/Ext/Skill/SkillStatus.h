@@ -209,9 +209,9 @@ private:
 	bool Pay(const SkillTypeData* data, bool includeMoney = true);
 	AbstractClass* ResolveEffectTarget(const SkillTypeData* data, TargetClass target, CellStruct cell);
 	void ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* weapon, TargetClass target, CellStruct cell,
-		const SkillEffectSettings* settings = nullptr);
+		const SkillEffectSettings& settings);
 	void ApplyAttachEffect(const SkillTypeData* data, const std::vector<std::string>& effects, TargetClass target, CellStruct cell,
-		const SkillEffectSettings* settings = nullptr);
+		const SkillEffectSettings& settings);
 	void ApplySpawn(const SkillTypeData* data, CellStruct cell);
 	void ApplySpawnType(const SkillTypeData* data, const std::string& spawnType,
 		const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady,
@@ -221,7 +221,7 @@ private:
 		std::vector<int>& timers, CellStruct cell, bool consumeReady);
 	void ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
 		CellStruct cell, bool consumeReady);
-	void ApplyTeleport(const SkillTypeData* data, CellStruct cell);
+	void ApplyTeleport(const SkillTypeData* data, const SkillStageData& stage, CellStruct cell);
 	void ApplyGrantTechs(const SkillStageData& stage);
 	void ApplyRemoveEffect(const std::string& effect);
 	void ApplyRemoveEffectsEnd(const SkillStageData& stage);
@@ -230,7 +230,7 @@ private:
 	SkillRuntime* EnsureRuntime(const SkillTypeData* data);
 	void ProcessNext();
 	void ApplyStageHooks(const SkillTypeData* data, const SkillStageHooks& hooks, bool start, TargetClass target, CellStruct cell,
-		const SkillEffectSettings* settings = nullptr);
+		const SkillEffectSettings& settings);
 	void InitStageRuntime(const SkillTypeData* data, const SkillStageData& stage, SkillStageRuntime& runtime,
 		TargetClass target, CellStruct cell);
 	void TickStageRuntime(const SkillTypeData* data, const SkillStageData& stage,
