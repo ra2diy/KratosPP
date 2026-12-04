@@ -1,4 +1,4 @@
-﻿#include <exception>
+#include <exception>
 #include <Windows.h>
 
 #include <AnimTypeClass.h>
@@ -410,6 +410,52 @@ DEFINE_HOOK(0x423CD5, AnimClass_Extras_HitWater, 0x6)
 //      已变而尚未重提交、动画先跳层"⇒ 宿主后提交把动画压回去 的反向遮挡；
 //      同时彻底不触碰 FootClass 的 locomotor(+0x674)，没有额外虚调用与空指针路径。
 //   参考：Phobos AnimClass_InWhichLayer_AttachedObjectLayer（走 OwnerObject 路径，机制不同）。
+// ============================================================================
+//  AnimClass::InWhichLayer —— OwnerObject 存在的那一支（0x424CBA）
+//
+//  原函数（0x424CB0）：
+//     mov eax,[ecx+0xCC]   ; OwnerObject
+//     test eax,eax / je 0x424CC0
+//     mov eax,2 / ret      ; ← OwnerObject 存在 ⇒ 恒回 Ground，不再看 Type->Layer
+//   0x424CC0: mov eax,[ecx+0xC8]（Type）… mov eax,[eax+0x364]（Type->Layer）/ ret
+//
+//  所以 0x424CCA 那个钩子只覆盖「没有 OwnerObject」的分支。挂在对象上的 AE 动画
+//  （OwnerObject 已由 SetOwnerObject 写入）走的是 0x424CBA 这条恒 Ground 的近路，
+//  于是它和建筑本体同在 Ground 层 —— 而 Ground 层每帧按 Y 排序，动画常被本体盖住
+//  （NACNST 的覆盖动画就是被本体压住）。
+//
+//  这里只在「Kratos 的 AE 动画」上接管这一支，vanilla 动画原样放行（return 0 重放
+//  `mov eax,2`，落回 0x424CBF 的 ret）。
+// ============================================================================
+DEFINE_HOOK(0x424CBA, AnimClass_InWhichLayer_OwnerObject, 0x5)
+{
+	GET(AnimClass*, pThis, ECX);
+
+	// 宿主：Kratos AE 动画记在自己的状态里；建筑 IdleAnim / ActiveAnim 这类
+	// 由引擎（或 Ares 之类的层）创建的动画则记在引擎的 OwnerObject 上
+	ObjectClass* pOwner = pThis->OwnerObject;
+	AnimStatus* status = nullptr;
+	if (TryGetStatus<AnimExt>(pThis, status) && status->pAttachOwner)
+	{
+		pOwner = status->pAttachOwner;
+	}
+
+	// 建筑本体在 Ground 层里按 Y 排序绘制（全引擎只有这一层每帧 Sort），
+	// 与它同层的动画排序键常常落在本体之前 ⇒ 先画、被本体盖住。
+	// 抬到 Air 层即可：整层画在 Ground 之后，必定在本体之上。
+	// Flat=yes 的动画语义是「贴地、应被踩在上面」，保持原层不动。
+	if (pOwner && pThis->Type && !pThis->Type->Flat
+		&& pOwner->WhatAmI() == AbstractType::Building)
+	{
+		const Layer ownerLayer = pOwner->LastLayer;
+		const Layer want = ownerLayer > Layer::Air ? ownerLayer : Layer::Air;
+		R->EAX(want);
+		// 0x424CBF 是原函数那句 `ret`：本钩子覆盖的 `mov eax,2`（恒 Ground）已被跳过
+		return 0x424CBF;
+	}
+
+	return 0;
+}
 DEFINE_HOOK(0x424CCA, AnimClass_InWhichLayer_FollowAttachOwner, 0x6)
 {
 	GET(AnimClass*, pThis, ECX);
@@ -422,10 +468,24 @@ DEFINE_HOOK(0x424CCA, AnimClass_InWhichLayer_FollowAttachOwner, 0x6)
 			TechnoClass* pOwner = nullptr;
 			if (CastToTechno(status->pAttachOwner, pOwner) && pOwner->IsAlive)
 			{
-				const Layer masterLayer = pOwner->LastLayer;
-				if (masterLayer > pThis->Type->Layer)
+				Layer want = pThis->Type->Layer;
+				// 挂在建筑上的动画：建筑本体与它同在 Ground 层，而 Ground 层每帧按 Y 排序，
+				// 动画的排序键常常落在本体之前 ⇒ 被本体盖住（NACNST 就是这种情况）。
+				// 抬到 Air 层即可：整层画在 Ground 之后，必定覆盖在本体之上。
+				// Flat=yes 的动画语义是「贴地、应被踩在上面」，保持原层不动。
+				if (pOwner->WhatAmI() == AbstractType::Building
+					&& !pThis->Type->Flat && want <= Layer::Ground)
 				{
-					R->EAX(masterLayer);
+					want = Layer::Air;
+				}
+				const Layer masterLayer = pOwner->LastLayer;
+				if (masterLayer > want)
+				{
+					want = masterLayer;
+				}
+				if (want != pThis->Type->Layer)
+				{
+					R->EAX(want);
 					return 0x424CD0;
 				}
 			}
