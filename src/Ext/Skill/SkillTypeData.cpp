@@ -185,6 +185,15 @@ namespace
 		return SkillEffectTargetType::Auto;
 	}
 
+	void ReadStagePreview(INIBufferReader* reader, const std::string& stage, SkillStageData& out)
+	{
+		const std::string prefix = stage + ".";
+		out.SpawnUnitPreviewSHP = ReadString(reader, (prefix + "SpawnUnitPreviewSHP").c_str(), "");
+		out.SpawnUnitPreviewPalette = ReadString(reader, (prefix + "SpawnUnitPreviewPalette").c_str(), "");
+		out.PreviewHigh = ReadInt(reader, (prefix + "PreviewHigh").c_str(), 0);
+		out.PreviewLow = ReadInt(reader, (prefix + "PreviewLow").c_str(), 0);
+		out.AnimRate = ReadInt(reader, (prefix + "AnimRate").c_str(), 1);
+	}
 	SkillEffectSettings ReadStageSettings(INIBufferReader* reader, const std::string& stage)
 	{
 		const std::string prefix = "Skill." + stage + ".";
@@ -302,22 +311,6 @@ namespace
 			? SkillNextTarget::Retarget
 			: (nextTarget == "SELF" ? SkillNextTarget::Self : SkillNextTarget::Keep);
 		data.SpawnType = ReadString(reader, "Cast.SpawnType", "");
-		data.VXLUnitPreviewSHP = ReadString(reader, "Cast.VXLUnitPreviewSHP", "");
-		if (data.VXLUnitPreviewSHP.empty())
-		{
-			data.VXLUnitPreviewSHP = ReadString(reader, "VXLUnitPreviewSHP", "");
-		}
-		data.VXLUnitPreviewPalette = ReadString(reader, "Cast.VXLUnitPreviewPalette", "");
-		if (data.VXLUnitPreviewPalette.empty())
-		{
-			data.VXLUnitPreviewPalette = ReadString(reader, "VXLUnitPreviewPalette", "");
-		}
-		data.PreviewHigh = ReadInt(reader, "Cast.PreviewHigh",
-			ReadInt(reader, "PreviewHigh", 0));
-		data.PreviewLow = ReadInt(reader, "Cast.PreviewLow",
-			ReadInt(reader, "PreviewLow", 0));
-		data.AnimRate = ReadInt(reader, "Cast.AnimRate",
-			ReadInt(reader, "AnimRate", 1));
 		data.SpawnAttachEffects = reader->GetList<std::string>("Skill.Cast.SpawnAttachEffects", {});
 
 		const std::string productionDuration = ReadString(reader, "Production.Duration", "0");
@@ -382,7 +375,9 @@ namespace
 		data.Cast.Anim = ReadActionAnim(reader, "Cast");
 		data.Windup.Settings = ReadStageSettings(reader, "Windup");
 		data.Channel.Settings = ReadStageSettings(reader, "Channel");
-		data.Cast.Settings = ReadStageSettings(reader, "Cast");		const std::string repeat = uppercase(ReadString(reader, "Repeat", "No"));
+		data.Cast.Settings = ReadStageSettings(reader, "Cast");		ReadStagePreview(reader, "Windup", data.Windup);
+		ReadStagePreview(reader, "Channel", data.Channel);
+		ReadStagePreview(reader, "Cast", data.Cast);		const std::string repeat = uppercase(ReadString(reader, "Repeat", "No"));
 		data.Repeat = repeat == "YES" || repeat == "TRUE" || repeat == "1";
 		data.CursorInRange = ReadString(reader, "Cursor.InRange", "Attack");
 		data.CursorOutOfRange = ReadString(reader, "Cursor.OutOfRange", "AttackOutOfRange");

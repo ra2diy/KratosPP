@@ -3346,7 +3346,15 @@ for (int y = minY; y <= maxY; ++y)
 }
 }
 void SkillUIManager::DrawPlacementPreview()
-{
+{	static uint64_t previewLogSkill = 0;
+	const uint64_t previewSkillNow = this->PlacementMode ? this->PlacementSkill : this->TargetingSkill;
+	if (previewSkillNow != previewLogSkill)
+	{
+		previewLogSkill = previewSkillNow;
+		Debug::Log("[SkillPreview] enter placement=%d targeting=%d skill=%llu\n",
+			this->PlacementMode ? 1 : 0, this->Targeting ? 1 : 0,
+			static_cast<unsigned long long>(previewSkillNow));
+	}
 	if (!this->PlacementMode && !this->Targeting)
 	{
 		return;
@@ -3368,6 +3376,97 @@ void SkillUIManager::DrawPlacementPreview()
 		return;
 	}
 
+	const SkillStageData* previewStage = nullptr;
+	if (data)
+	{
+		if (!data->Cast.SpawnUnitPreviewSHP.empty())
+		{
+			previewStage = &data->Cast;
+		}
+		else if (!data->Channel.SpawnUnitPreviewSHP.empty())
+		{
+			previewStage = &data->Channel;
+		}
+		else if (!data->Windup.SpawnUnitPreviewSHP.empty())
+		{
+			previewStage = &data->Windup;
+		}
+	}
+	TechnoTypeClass* previewType = TechnoTypeClass::Find(buildingType.c_str());
+	if (previewStage)		Debug::Log("[SkillPreview] configured file=%s\n",
+			previewStage->SpawnUnitPreviewSHP.c_str());
+	{
+		Debug::Log("[SkillPreview] load file=%s\n",
+			previewStage->SpawnUnitPreviewSHP.c_str());		SHPStruct* previewImage = FileSystem::LoadSHPFile(
+			previewStage->SpawnUnitPreviewSHP.c_str());
+		if (!previewImage)
+		{
+			Debug::Log("[SkillPreview] SpawnUnitPreviewSHP [%s] not found\n",
+				previewStage->SpawnUnitPreviewSHP.c_str());
+			return;
+		}
+		WWMouseClass* mouse = WWMouseClass::Instance;
+		TacticalClass* tactical = TacticalClass::Instance;
+		HouseClass* owner = HouseClass::CurrentPlayer;
+		if (!mouse || !tactical || !owner)
+		{
+			return;
+		}
+		Point2D mousePoint{};
+		if (!mouse->GetCoords(&mousePoint))
+		{
+			return;
+		}
+		const CoordStruct world = tactical->ClientToCoords(mousePoint);
+		const CellStruct cell = CellClass::Coord2Cell(world);
+		CellClass* pCell = MapClass::Instance->GetCellAt(cell);
+		if (!pCell)
+		{
+			return;
+		}
+		const int frames = std::max(1, static_cast<int>(previewImage->Frames));
+		const int low = std::clamp(previewStage->PreviewLow, 0, frames - 1);
+		const int high = std::clamp(previewStage->PreviewHigh, low, frames - 1);
+		static const SHPStruct* animImage = nullptr;
+		static int animFrame = 0;
+		static int animTimer = 0;
+		if (animImage != previewImage)
+		{
+			animImage = previewImage;
+			animFrame = 0;
+			animTimer = 0;
+		}
+		if (++animTimer >= std::max(1, previewStage->AnimRate))
+		{
+			animTimer = 0;
+			animFrame = (animFrame + 1) % (high - low + 1);
+		}
+		const int frame = low + animFrame;
+		ConvertClass* palette = previewStage->SpawnUnitPreviewPalette.empty()
+			? nullptr : GetPanelPalette(previewStage->SpawnUnitPreviewPalette);
+		if (!palette)
+		{
+			DynamicVectorClass<ColorScheme*>* palettes = previewType->Palette;
+			const int colorIndex = owner->ColorSchemeIndex;
+			ColorScheme* scheme = palettes
+				? palettes->Items[colorIndex] : ColorScheme::Array->Items[colorIndex];
+			palette = scheme ? scheme->LightConvert : nullptr;
+		}
+		if (!palette)
+		{
+			return;
+		}
+		const BlitterFlags flags = BlitterFlags::TransLucent75
+			| BlitterFlags::Centered | BlitterFlags::Nonzero | BlitterFlags::MultiPass;
+		RectangleStruct rect = DSurface::Temp->GetRect();
+		rect.Height -= 32;
+		Point2D point = tactical->CoordsToClient(
+			CellClass::Cell2Coord(cell, 1 + pCell->GetFloorHeight(Point2D::Empty)));
+		point.Y -= 15;
+		DSurface::Temp->DrawSHP(palette, previewImage, frame, &point, &rect, flags,
+			0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+		return;
+	}
 	BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
 	if (!type)
 	{
@@ -3396,43 +3495,7 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			return;
 		}
-		const bool customPreview = data && !data->VXLUnitPreviewSHP.empty();
-		if (!image && customPreview)
-		{
-			image = FileSystem::LoadSHPFile(data->VXLUnitPreviewSHP.c_str());
-			if (!image)
-			{
-				Debug::Log("[SkillPreview] VXLUnitPreviewSHP [%s] not found\n",
-					data->VXLUnitPreviewSHP.c_str());
-			}
-		}
-		if (!image)
-		{
-			return;
-		}
 		int frame = 0;
-		if (customPreview && image->Frames > 0)
-		{
-			const int frames = std::max(1, static_cast<int>(image->Frames));
-			const int low = std::clamp(data->PreviewLow, 0, frames - 1);
-			const int high = std::clamp(data->PreviewHigh, low, frames - 1);
-			static const SHPStruct* animImage = nullptr;
-			static int animFrame = 0;
-			static int animTimer = 0;
-			if (animImage != image)
-			{
-				animImage = image;
-				animFrame = 0;
-				animTimer = 0;
-			}
-			const int rate = std::max(1, data->AnimRate);
-			if (++animTimer >= rate)
-			{
-				animTimer = 0;
-				animFrame = (animFrame + 1) % (high - low + 1);
-			}
-			frame = low + animFrame;
-		}
 		const BlitterFlags flags = BlitterFlags::TransLucent75
 			| BlitterFlags::Centered | BlitterFlags::Nonzero | BlitterFlags::MultiPass;
 		RectangleStruct rect = DSurface::Temp->GetRect();
@@ -3442,17 +3505,10 @@ void SkillUIManager::DrawPlacementPreview()
 		point.Y -= 15;
 		const int colorIndex = owner->ColorSchemeIndex;
 		ConvertClass* palette = nullptr;
-		if (data && !data->VXLUnitPreviewPalette.empty())
-		{
-			palette = GetPanelPalette(data->VXLUnitPreviewPalette);
-		}
-		else
-		{
-			DynamicVectorClass<ColorScheme*>* palettes = spawnType->Palette;
-			ColorScheme* scheme = palettes
-				? palettes->Items[colorIndex] : ColorScheme::Array->Items[colorIndex];
-			palette = scheme ? scheme->LightConvert : nullptr;
-		}
+		DynamicVectorClass<ColorScheme*>* palettes = spawnType->Palette;
+		ColorScheme* scheme = palettes
+			? palettes->Items[colorIndex] : ColorScheme::Array->Items[colorIndex];
+		palette = scheme ? scheme->LightConvert : nullptr;
 		if (!palette)
 		{
 			return;
