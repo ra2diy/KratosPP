@@ -2124,13 +2124,13 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 		switch (type->WhatAmI())
 		{
 		case AbstractType::BuildingType:
-			return house->CountOwnedNow(static_cast<BuildingTypeClass*>(type));
+			return house->CountOwnedAndPresent(static_cast<BuildingTypeClass*>(type));
 		case AbstractType::UnitType:
-			return house->CountOwnedNow(static_cast<UnitTypeClass*>(type));
+			return house->CountOwnedAndPresent(static_cast<UnitTypeClass*>(type));
 		case AbstractType::InfantryType:
-			return house->CountOwnedNow(static_cast<InfantryTypeClass*>(type));
+			return house->CountOwnedAndPresent(static_cast<InfantryTypeClass*>(type));
 		case AbstractType::AircraftType:
-			return house->CountOwnedNow(static_cast<AircraftTypeClass*>(type));
+			return house->CountOwnedAndPresent(static_cast<AircraftTypeClass*>(type));
 		default:
 			return 0;
 		}
@@ -2205,7 +2205,7 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 			}
 			result = result || all;
 		}
-if (!cond.WithAttachEffects.empty()) result = result || allPresent(cond.WithAttachEffects, names);
+		if (!cond.WithAttachEffects.empty()) result = result || allPresent(cond.WithAttachEffects, names);
 		if (!cond.WithoutAttachEffects.empty()) result = result || nonePresent(cond.WithoutAttachEffects, names);
 		if (!cond.WithMarks.empty()) result = result || allPresent(cond.WithMarks, marks);
 		if (!cond.WithoutMarks.empty()) result = result || nonePresent(cond.WithoutMarks, marks);
@@ -2801,7 +2801,6 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			this->SpawnClearAuto = autoCast;
 			this->SpawnClearTimer = 150;
 			this->SpawnClearCheck = 15;
-			SkillUIManager::Instance.EndTargeting();
 			return;
 		}
 		this->PlayEVA("EVA_CannotDeployHere");
