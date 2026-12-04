@@ -594,6 +594,7 @@ bool SkillButton::Draw(bool forced)
 
 	int totalOrders = 0;
 	int totalActive = 0;
+	int totalHeld = 0;
 	int totalReady = 0;
 	if (isProduction)
 	{
@@ -610,6 +611,12 @@ bool SkillButton::Draw(bool forced)
 			if (unitStatus->IsProductionActive(skillId))
 			{
 				++totalActive;
+			}
+			const SkillProductionState state = unitStatus->GetProductionState(skillId);
+			if (state == SkillProductionState::OnHoldManual
+				|| state == SkillProductionState::OnHoldNoFunds)
+			{
+				++totalHeld;
 			}
 			totalReady += unitStatus->GetProductionReadyCount(skillId);
 		}
@@ -684,11 +691,22 @@ bool SkillButton::Draw(bool forced)
 
 	int productionRemain = -1;
 	int productionDuration = 0;
-	if (isProduction && status->IsProductionActive(skillId))
+	if (isProduction)
 	{
-		productionDuration = std::max(1, skill->ProductionDuration);
-		productionRemain = std::clamp(productionDuration - status->GetProductionProgress(skillId),
-			0, productionDuration);
+		for (TechnoClass* unit : *unitList)
+		{
+			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (!unitStatus || !unitStatus->IsProductionActive(skillId))
+			{
+				continue;
+			}
+			productionDuration = std::max(1, skill->ProductionDuration);
+			productionRemain = std::clamp(
+				productionDuration - unitStatus->GetProductionProgress(skillId),
+				0, productionDuration);
+			break;
+		}
 	}
 
 	int chargeRemain = -1;
@@ -809,7 +827,7 @@ bool SkillButton::Draw(bool forced)
 
 	if (isProduction)
 	{
-		const int total = totalOrders + totalActive;
+		const int total = totalOrders + totalActive + totalHeld;
 		RectangleStruct fullBounds = surface->GetRect();
 		if (total > 1 || (total == 1 && totalActive == 0))
 		{
@@ -921,6 +939,10 @@ void SkillButton::OnMouseLeave()
 
 bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 {
+	Debug::Log("[SkillInput] Action button=%s skill=%llu castDisabled=%d flags=%d\n",
+		this->Button ? this->Button->ID.c_str() : "none",
+		this->Button ? static_cast<unsigned long long>(this->Button->SkillId) : 0ULL,
+		this->CastDisabled ? 1 : 0, static_cast<int>(flags));
 	if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::LeftPress))
 	{
 		if (!this->CastDisabled)
@@ -1333,6 +1355,23 @@ void SkillUIManager::RefreshHoverButton()
 	{
 		scan(panel.Buttons);
 	}
+
+	auto syncHover = [&](const std::vector<SkillButton*>& buttons)
+	{
+		for (SkillButton* button : buttons)
+		{
+			if (button)
+			{
+				button->IsHovering = button == this->CurrentButton;
+			}
+		}
+	};
+	syncHover(this->UnitPanel.Buttons);
+	syncHover(this->ExtraPanel.Buttons);
+	for (const SkillPanel& panel : this->GlobalPanels)
+	{
+		syncHover(panel.Buttons);
+	}
 }
 
 void SkillUIManager::InvalidateGlobalPanel()
@@ -1434,7 +1473,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 			button->Subject = nullptr;
 			button->Units.clear();
 			button->CastDisabled = true;
-			button->Disabled = false;
+			button->Disabled = true;
 			continue;
 		}
 		SkillStatus* entryStatus = nullptr;
@@ -2389,6 +2428,12 @@ void SkillUIManager::Update()
 
 void SkillUIManager::OnButtonClick(SkillButton* button)
 {
+	Debug::Log("[SkillInput] OnButtonClick button=%s skill=%llu visible=%d units=%d selected=%d\n",
+		button && button->Button ? button->Button->ID.c_str() : "none",
+		button && button->Button ? static_cast<unsigned long long>(button->Button->SkillId) : 0ULL,
+		this->Visible ? 1 : 0,
+		button ? static_cast<int>(button->Units.size()) : 0,
+		static_cast<int>(this->SelectedUnits.size()));
 	if (!button || !button->Button || !button->Subject)
 	{
 		return;
@@ -2403,7 +2448,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		this->CancelTargeting();
 	}
 
-	const bool overrideUnits = !button->Units.empty();
+	const bool overrideUnits = button->GlobalPanel || !button->Units.empty();
 	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
 	const std::vector<TechnoClass*> savedActive = this->ActiveUnits;
 	if (overrideUnits)
@@ -2492,15 +2537,22 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				status->HasPendingCast() ? 1 : 0);
 		}
 
-				// Left click on a held production resumes the whole queue.
+				// Left click on a held production resumes every held caster.
+		bool resumed = false;
 		for (SkillStatus* status : statuses)
 		{
-			if (status->GetProductionState(button->Button->SkillId)
-				== SkillProductionState::OnHoldManual)
+			const SkillProductionState state = status->GetProductionState(button->Button->SkillId);
+			if (state == SkillProductionState::OnHoldManual)
 			{
+				Debug::Log("[SkillHold] left resume skill=%llu\n",
+					static_cast<unsigned long long>(button->Button->SkillId));
 				status->ResumeProduction(button->Button->SkillId);
-				return;
+				resumed = true;
 			}
+		}
+		if (resumed)
+		{
+			return;
 		}
 
 // Ready has priority: placement never adds a new order.
@@ -2634,6 +2686,12 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 
 void SkillUIManager::OnButtonRightClick(SkillButton* button)
 {
+	Debug::Log("[SkillInput] OnRightClick button=%s skill=%llu visible=%d units=%d selected=%d\n",
+		button && button->Button ? button->Button->ID.c_str() : "none",
+		button && button->Button ? static_cast<unsigned long long>(button->Button->SkillId) : 0ULL,
+		this->Visible ? 1 : 0,
+		button ? static_cast<int>(button->Units.size()) : 0,
+		static_cast<int>(this->SelectedUnits.size()));
 	if (!button || !button->Button || button->Button->Action != CommandAction::CastSkill)
 	{
 		return;
@@ -2644,7 +2702,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 	}
 	SkillUIManager::InvalidateGlobalPanel();
 
-	const bool overrideUnits = !button->Units.empty();
+	const bool overrideUnits = button->GlobalPanel || !button->Units.empty();
 	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
 	const std::vector<TechnoClass*> savedActive = this->ActiveUnits;
 	if (overrideUnits)
@@ -2716,58 +2774,75 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			return;
 		}
 
-		std::vector<SkillStatus*> ready{};
-		std::vector<SkillStatus*> queued{};
-		std::vector<SkillStatus*> active{};
+		bool hasActive = false;
+		bool hasHold = false;
+		int holdCount = 0;
 		for (SkillStatus* status : statuses)
 		{
 			const SkillProductionState state = status->GetProductionState(button->Button->SkillId);
-			if (state == SkillProductionState::Ready)
+			Debug::Log("[SkillHold] state=%d queue=%d ready=%d active=%d\n",
+				static_cast<int>(state),
+				status->GetProductionOrderCount(button->Button->SkillId),
+				status->GetProductionReadyCount(button->Button->SkillId),
+				status->IsProductionActive(button->Button->SkillId) ? 1 : 0);
+			if (state == SkillProductionState::OnHoldManual)
 			{
-				ready.push_back(status);
+				hasHold = true;
+				++holdCount;
 			}
-			else if (status->GetProductionOrderCount(button->Button->SkillId) > 0)
+			else if (state == SkillProductionState::Producing
+				|| state == SkillProductionState::OnHoldNoFunds)
 			{
-				queued.push_back(status);
-			}
-			else if (state != SkillProductionState::Idle)
-			{
-				active.push_back(status);
+				hasActive = true;
 			}
 		}
+		Debug::Log("[SkillHold] active=%d hold=%d\n", hasActive ? 1 : 0, hasHold ? 1 : 0);
 
-		if (!ready.empty())
+		if (hasActive)
 		{
-			SkillStatus* target = ready[static_cast<size_t>(std::rand()) % ready.size()];
-			target->CancelProduction(button->Button->SkillId);
+			for (SkillStatus* status : statuses)
+			{
+				const SkillProductionState state = status->GetProductionState(button->Button->SkillId);
+				if (state == SkillProductionState::Producing
+					|| state == SkillProductionState::OnHoldNoFunds)
+				{
+					status->SuspendProduction(button->Button->SkillId, true);
+				}
+			}
+			Debug::Log("[SkillHold] suspend all active\n");
 			return;
 		}
 
-				if (!queued.empty())
+		for (SkillStatus* status : statuses)
 		{
-			SkillStatus* target = queued[static_cast<size_t>(std::rand()) % queued.size()];
-			target->CancelProduction(button->Button->SkillId);
-			return;
-		}
-if (!active.empty())
-		{
-			SkillStatus* target = active[static_cast<size_t>(std::rand()) % active.size()];
-			const SkillProductionState state = target->GetProductionState(button->Button->SkillId);
-			switch (state)
+			if (status->GetProductionOrderCount(button->Button->SkillId) > 0)
 			{
-			case SkillProductionState::Producing:
-			case SkillProductionState::OnHoldNoFunds:
-				target->SuspendProduction(button->Button->SkillId, true);
-				break;
-			case SkillProductionState::OnHoldManual:
-				target->CancelProduction(button->Button->SkillId);
-				break;
-			default:
-				break;
+				Debug::Log("[SkillHold] cancel one queued\n");
+				status->CancelProduction(button->Button->SkillId);
+				return;
 			}
-			return;
 		}
-
+		for (SkillStatus* status : statuses)
+		{
+			if (status->GetProductionReadyCount(button->Button->SkillId) > 0)
+			{
+				Debug::Log("[SkillHold] cancel one ready\n");
+				status->CancelProduction(button->Button->SkillId);
+				return;
+			}
+		}
+		for (SkillStatus* status : statuses)
+		{
+			if (status->GetProductionState(button->Button->SkillId)
+				== SkillProductionState::OnHoldManual)
+			{
+				Debug::Log("[SkillHold] cancel one held\n");
+				status->CancelProduction(button->Button->SkillId);
+				return;
+			}
+		}
+		Debug::Log("[SkillHold] nothing to hold or cancel\n");
+		return;
 		for (SkillStatus* status : statuses)
 		{
 			if (skill->AutoCast)
