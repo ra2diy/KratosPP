@@ -2987,10 +2987,6 @@ void SkillUIManager::EndPlacement()
 }
 void SkillUIManager::CancelTargeting()
 {
-	for (TechnoClass* unit : this->TargetingUnits)
-	{
-		this->RemoveGhostsFor(unit);
-	}
 	this->PlacementMode = false;
 	this->PlacementSkill = 0;
 	this->Targeting = false;
@@ -3063,8 +3059,7 @@ namespace
 		{
 			return false;
 		}
-		if (pCell->LandType == LandType::Water
-			|| pCell->LandType == LandType::Rock
+		if (pCell->LandType == LandType::Water || pCell->LandType == LandType::Rock
 			|| pCell->LandType == LandType::Wall)
 		{
 			return true;
@@ -3118,7 +3113,6 @@ namespace
 		CellClass* base = MapClass::Instance->TryGetCellAt(origin);
 		const int baseHeight = base ? static_cast<int>(base->Height) : -1;
 		const int baseLevel = base ? static_cast<int>(base->Level) : -1;
-
 		std::vector<bool> hard{};
 		hard.reserve(cells.size());
 		bool anyHard = false;
@@ -3153,9 +3147,7 @@ namespace
 		{
 			return;
 		}
-
 		ColorStruct red{ 255, 0, 0 };
-		RectangleStruct clip = surface->GetRect();
 		for (size_t i = 0; i < cells.size(); ++i)
 		{
 			if (!hard[i])
@@ -3167,149 +3159,22 @@ namespace
 			{
 				continue;
 			}
-			// gamemd's foundation marker uses the isometric cell diamond
-			// (60 x 30 pixels), not a bounding box of the four cell corners.
-			const CoordStruct center = CellClass::Cell2Coord(
-				cells[i], 1 + pCell->GetFloorHeight(Point2D::Empty));
-			const Point2D screen = tactical->CoordsToClient(center);
-			const int halfWidth = 30;
-			const int halfHeight = 15;
-			for (int dy = -halfHeight; dy <= halfHeight; ++dy)
-			{
-				const int half = halfWidth * (halfHeight - std::abs(dy)) / halfHeight;
-				RectangleStruct line{
-					screen.X - half,
-					screen.Y + dy,
-					std::max(1, half * 2),
-					1
-				};
-				surface->FillRectTrans(&line, &red, 80);
-			}
+			const CoordStruct center = CellClass::Cell2Coord(cells[i]);
+			const Point2D p1 = tactical->CoordsToClient(CoordStruct{ center.X - 128, center.Y - 128, center.Z });
+			const Point2D p2 = tactical->CoordsToClient(CoordStruct{ center.X + 128, center.Y - 128, center.Z });
+			const Point2D p3 = tactical->CoordsToClient(CoordStruct{ center.X + 128, center.Y + 128, center.Z });
+			const Point2D p4 = tactical->CoordsToClient(CoordStruct{ center.X - 128, center.Y + 128, center.Z });
+			const int left = std::min(std::min(p1.X, p2.X), std::min(p3.X, p4.X));
+			const int top = std::min(std::min(p1.Y, p2.Y), std::min(p3.Y, p4.Y));
+			const int right = std::max(std::max(p1.X, p2.X), std::max(p3.X, p4.X));
+			const int bottom = std::max(std::max(p1.Y, p2.Y), std::max(p3.Y, p4.Y));
+			RectangleStruct rect{ left, top, std::max(1, right - left), std::max(1, bottom - top) };
+			surface->FillRectTrans(&rect, &red, 80);
 		}
 	}
 }
-
-void SkillUIManager::AddPlacementGhost(TechnoClass* caster, uint64_t skillId, const CellStruct& cell)
-{
-	if (!caster)
-	{
-		return;
-	}
-	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	const std::string buildingType = data ? (!data->ProductionBuildingType.empty()
-		? data->ProductionBuildingType : data->SpawnType) : std::string();
-	BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
-	if (!type || IsGhostBlocked(type, cell))
-	{
-		return;
-	}
-	this->Ghosts.push_back(PlacementGhost{ caster, skillId, type, cell });
-	Debug::Log("[SkillGhost] add caster=%p skill=%llu cell=%d,%d\n",
-		caster, static_cast<unsigned long long>(skillId), cell.X, cell.Y);
-}
-
-void SkillUIManager::RemoveGhostAt(TechnoClass* caster, uint64_t skillId, const CellStruct& cell)
-{
-	this->Ghosts.erase(std::remove_if(this->Ghosts.begin(), this->Ghosts.end(),
-		[&](const PlacementGhost& ghost)
-		{
-			return ghost.Caster == caster && ghost.SkillId == skillId
-				&& ghost.Origin.X == cell.X && ghost.Origin.Y == cell.Y;
-		}), this->Ghosts.end());
-}
-
-void SkillUIManager::RemoveGhostsFor(TechnoClass* caster)
-{
-	this->Ghosts.erase(std::remove_if(this->Ghosts.begin(), this->Ghosts.end(),
-		[&](const PlacementGhost& ghost) { return ghost.Caster == caster; }),
-		this->Ghosts.end());
-}
-
-bool SkillUIManager::IsGhostBlocked(BuildingTypeClass* type, const CellStruct& cell) const
-{
-	if (!type)
-	{
-		return true;
-	}
-	const std::vector<CellStruct> cells = GetFoundationCells(type, cell);
-	for (const PlacementGhost& ghost : this->Ghosts)
-	{
-		if (!ghost.Type)
-		{
-			continue;
-		}
-		const std::vector<CellStruct> other = GetFoundationCells(ghost.Type, ghost.Origin);
-		for (const CellStruct& cell : cells)
-		{
-			for (const CellStruct& occupied : other)
-			{
-				if (cell.X == occupied.X && cell.Y == occupied.Y)
-				{
-					return true;
-				}
-			}
-		}
-	}
-	return false;
-}
-
 void SkillUIManager::DrawPlacementPreview()
 {
-	if (!this->PlacementMode && !this->Targeting && this->Ghosts.empty())
-	{
-		return;
-	}
-
-	TacticalClass* ghostTactical = TacticalClass::Instance;
-	HouseClass* ghostOwner = HouseClass::CurrentPlayer;
-	if (ghostTactical && ghostOwner)
-	{
-		for (const PlacementGhost& ghost : this->Ghosts)
-		{
-			if (!ghost.Type || !ghost.Caster || !ghost.Caster->IsAlive)
-			{
-				continue;
-			}
-			CellClass* ghostCell = MapClass::Instance->TryGetCellAt(ghost.Origin);
-			if (!ghostCell)
-			{
-				continue;
-			}
-			SHPStruct* ghostImage = ghost.Type->LoadBuildup();
-			int ghostFrame = 0;
-			if (ghostImage)
-			{
-				ghostFrame = std::max(0, static_cast<int>(ghostImage->Frames / 2) - 1);
-			}
-			else
-			{
-				ghostImage = ghost.Type->GetImage();
-			}
-			if (!ghostImage)
-			{
-				continue;
-			}
-			DynamicVectorClass<ColorScheme*>* ghostPalettes = ghost.Type->Palette;
-			ColorScheme* ghostScheme = ghostPalettes
-				? ghostPalettes->Items[ghostOwner->ColorSchemeIndex]
-				: ColorScheme::Array->Items[ghostOwner->ColorSchemeIndex];
-			ConvertClass* ghostPalette = ghostScheme ? ghostScheme->LightConvert : nullptr;
-			if (!ghostPalette)
-			{
-				continue;
-			}
-			const BlitterFlags ghostFlags = BlitterFlags::TransLucent50
-				| BlitterFlags::Centered | BlitterFlags::Nonzero | BlitterFlags::MultiPass;
-			RectangleStruct ghostRect = DSurface::Temp->GetRect();
-			ghostRect.Height -= 32;
-			Point2D ghostPoint = ghostTactical->CoordsToClient(
-				CellClass::Cell2Coord(ghost.Origin, 1 + ghostCell->GetFloorHeight(Point2D::Empty)));
-			ghostPoint.Y -= 15;
-			DSurface::Temp->DrawSHP(ghostPalette, ghostImage, ghostFrame, &ghostPoint,
-				&ghostRect, ghostFlags, 0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
-		}
-	}
-
 	if (!this->PlacementMode && !this->Targeting)
 	{
 		return;
@@ -3358,8 +3223,6 @@ void SkillUIManager::DrawPlacementPreview()
 	{
 		return;
 	}
-
-	DrawFoundationBlockers(type, cell, owner, tactical, DSurface::Temp);
 
 	SHPStruct* image = type->LoadBuildup();
 	int frame = 0;
@@ -3814,19 +3677,6 @@ void SkillUIManager::ProcessTargetingInput()
 						{
 							used = unit;
 						}
-						BuildingTypeClass* ghostType = nullptr;
-						if (const SkillTypeData* ghostSkill = SkillTypeRegistry::Get(this->PlacementSkill))
-						{
-							const std::string ghostId = !ghostSkill->ProductionBuildingType.empty()
-								? ghostSkill->ProductionBuildingType : ghostSkill->SpawnType;
-							ghostType = BuildingTypeClass::Find(ghostId.c_str());
-						}
-						if (ghostType && this->IsGhostBlocked(ghostType, cell))
-						{
-							Debug::Log("[SkillGhost] blocked by existing ghost at %d,%d\n", cell.X, cell.Y);
-							continue;
-						}
-						this->AddPlacementGhost(unit, this->PlacementSkill, cell);
 						status->RequestPlaceProduction(this->PlacementSkill, cell);
 					}
 				}

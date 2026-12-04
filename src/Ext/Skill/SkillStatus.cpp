@@ -515,7 +515,6 @@ void SkillStatus::Clean()
 	TechnoScript::Clean();
 	this->CancelPendingCast();
 	this->Runtimes.clear();
-	SkillUIManager::Instance.RemoveGhostsFor(this->pTechno);
 	SkillUIManager::InvalidateGlobalPanel();
 }
 
@@ -908,7 +907,6 @@ void SkillStatus::ResumeProduction(uint64_t skillId)
 
 void SkillStatus::CancelProduction(uint64_t skillId)
 {
-	SkillUIManager::Instance.RemoveGhostsFor(this->pTechno);
 	auto it = this->Productions.find(skillId);
 	if (it == this->Productions.end())
 	{
@@ -1092,7 +1090,6 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		this->pTechno->Owner->get_ID());
 	if (!IsProductionFootprintFree(type, cell, this->pTechno->Owner))
 	{
-		SkillUIManager::Instance.RemoveGhostAt(this->pTechno, skillId, cell);
 		this->PlayEVA("EVA_CannotDeployHere");
 		Debug::Log("[SkillPlacement] cannot deploy [%s] at %d,%d owner=%s canCreate=%d\n",
 			data->ID.c_str(), cell.X, cell.Y,
@@ -1121,7 +1118,6 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 			timer->State1 ? 1 : 0, timer->State2 ? 1 : 0,
 			building->HasBuildUp ? 1 : 0);
 	}
-	SkillUIManager::Instance.RemoveGhostAt(this->pTechno, skillId, cell);
 	BeginBuildingConstruction(building);
 
 	{
@@ -2677,7 +2673,6 @@ void SkillStatus::OnNewOrder()
 	{
 		if (prod.PendingPlace)
 		{
-			SkillUIManager::Instance.RemoveGhostAt(this->pTechno, skillId, prod.PendingPlaceCell);
 			prod.PendingPlace = false;
 			Debug::Log("[SkillPending] player order cancels placement approach skill=%llu\n",
 				static_cast<unsigned long long>(skillId));
