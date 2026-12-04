@@ -4005,7 +4005,8 @@ void SkillUIManager::ProcessTargetingInput()
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 			if (!status || !status->HasSkill(this->TargetingSkill)
-				|| !status->CanCast(this->TargetingSkill))
+				|| !status->CanCast(this->TargetingSkill)
+				|| status->IsReadyNextBlocked(this->TargetingSkill))
 			{
 				continue;
 			}
