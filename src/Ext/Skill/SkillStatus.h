@@ -89,7 +89,9 @@ public:
 	void AddProductionOrder(uint64_t skillId, bool announce = true);
 	void SuspendProduction(uint64_t skillId, bool manual);
 	void ResumeProduction(uint64_t skillId);
-	void CancelProduction(uint64_t skillId);
+	void CancelQueuedProduction(uint64_t skillId);
+	void CancelProductionOrder(uint64_t skillId);
+	void CancelProductionReady(uint64_t skillId);
 	void LogProductionState(const char* tag, uint64_t skillId);
 	bool PlaceProductionAt(uint64_t skillId, const CellStruct& cell);
 	bool RequestPlaceProduction(uint64_t skillId, const CellStruct& cell);
@@ -104,6 +106,8 @@ public:
 	int GetProductionOrderCount(uint64_t skillId) const;
 	bool IsProductionActive(uint64_t skillId) const;
 	bool IsProductionHeld(uint64_t skillId) const;
+	bool IsProductionNoFunds(uint64_t skillId) const;
+	bool HasProductionOrder(uint64_t skillId) const;
 	bool IsProductionQueueBusy(const std::string& queueName) const;
 	bool IsProductionQueueHeld(const std::string& queueName) const;
 	void StartNextInQueue(const std::string& queueName);

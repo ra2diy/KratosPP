@@ -273,7 +273,7 @@ void SkillStatus::ProcessNext()
 
 	if (next->Type == SkillType::Production)
 	{
-		if (this->GetProductionState(nextId) == SkillProductionState::Idle)
+		if (!this->HasProductionOrder(nextId) && this->GetProductionReadyCount(nextId) == 0)
 		{
 			this->StartProduction(nextId);
 		}
@@ -660,6 +660,25 @@ bool SkillStatus::IsReadyNextBlocked(uint64_t nextSkillId) const
 	}
 	return referenced;
 }
+bool SkillStatus::IsProductionNoFunds(uint64_t skillId) const
+{
+	auto it = this->Productions.find(skillId);
+	return it != this->Productions.end()
+		&& it->second.State == SkillProductionState::OnHoldNoFunds;
+}
+
+bool SkillStatus::HasProductionOrder(uint64_t skillId) const
+{
+	auto it = this->Productions.find(skillId);
+	if (it == this->Productions.end())
+	{
+		return false;
+	}
+	return it->second.ProducingActive
+		|| it->second.State == SkillProductionState::Producing
+		|| it->second.State == SkillProductionState::OnHoldManual
+		|| it->second.State == SkillProductionState::OnHoldNoFunds;
+}
 bool SkillStatus::IsProductionHeld(uint64_t skillId) const
 {
 	auto it = this->Productions.find(skillId);
@@ -983,88 +1002,84 @@ void SkillStatus::ResumeProduction(uint64_t skillId)
 	{
 		it->second.State = SkillProductionState::Producing;
 		it->second.ProducingActive = true;
+		this->NotifyUIChanged();
 	}
 }
 
-void SkillStatus::CancelProduction(uint64_t skillId)
+void SkillStatus::CancelQueuedProduction(uint64_t skillId)
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (!data)
 	{
 		return;
 	}
-
 	auto queueIt = this->ProductionQueues.find(data->QueueName);
-	if (queueIt != this->ProductionQueues.end())
+	if (queueIt == this->ProductionQueues.end())
 	{
-		auto queued = std::find(queueIt->second.rbegin(), queueIt->second.rend(), skillId);
-		if (queued != queueIt->second.rend())
-		{
-			queueIt->second.erase(std::next(queued).base());
-			Debug::Log("[SkillProduction] [%s] cancel queued in [%s] remaining=%d\n",
-				data->ID.c_str(), data->QueueName.c_str(),
-				static_cast<int>(queueIt->second.size()));
-			this->PlayEVA("EVA_Canceled");
-			this->NotifyUIChanged();
-			if (!this->IsProductionQueueBusy(data->QueueName))
-			{
-				this->StartNextInQueue(data->QueueName);
-			}
-			return;
-		}
+		return;
 	}
+	auto queued = std::find(queueIt->second.rbegin(), queueIt->second.rend(), skillId);
+	if (queued == queueIt->second.rend())
+	{
+		return;
+	}
+	queueIt->second.erase(std::next(queued).base());
+	Debug::Log("[SkillProduction] [%s] cancel queued in [%s] remaining=%d\n",
+		data->ID.c_str(), data->QueueName.c_str(),
+		static_cast<int>(queueIt->second.size()));
+	this->PlayEVA("EVA_Canceled");
+	this->NotifyUIChanged();
+	if (!this->IsProductionQueueBusy(data->QueueName))
+	{
+		this->StartNextInQueue(data->QueueName);
+	}
+}
 
+void SkillStatus::CancelProductionOrder(uint64_t skillId)
+{
 	auto it = this->Productions.find(skillId);
-	if (it == this->Productions.end())
+	if (it == this->Productions.end() || !this->HasProductionOrder(skillId))
 	{
 		return;
 	}
 	auto& prod = it->second;
-	this->LogProductionState("cancel", skillId);
-	if (prod.ReadyCount > 0)
+	this->LogProductionState("cancel-order", skillId);
+	if (prod.Paid > 0 && this->pTechno && this->pTechno->Owner)
 	{
-		--prod.ReadyCount;
-		if (prod.TotalCost > 0 && this->pTechno && this->pTechno->Owner)
-		{
-			this->pTechno->Owner->GiveMoney(prod.TotalCost);
-		}
-		if (prod.ReadyCount <= 0)
-		{
-			prod.ReadyNextSkill = 0;
-			if (prod.State == SkillProductionState::Ready)
-			{
-				prod.State = SkillProductionState::Idle;
-			}
-		}
-		this->PlayEVA("EVA_Canceled");
-		this->NotifyUIChanged();
+		this->pTechno->Owner->GiveMoney(prod.Paid);
+	}
+	prod.State = SkillProductionState::Idle;
+	prod.Progress = 0;
+	prod.Paid = 0;
+	prod.Balance = prod.TotalCost;
+	prod.ProducingActive = false;
+	this->PlayEVA("EVA_Canceled");
+	this->NotifyUIChanged();
+}
+
+void SkillStatus::CancelProductionReady(uint64_t skillId)
+{
+	auto it = this->Productions.find(skillId);
+	if (it == this->Productions.end() || it->second.ReadyCount <= 0)
+	{
 		return;
 	}
-
-	if (prod.State == SkillProductionState::Ready)
+	auto& prod = it->second;
+	--prod.ReadyCount;
+	if (prod.TotalCost > 0 && this->pTechno && this->pTechno->Owner)
+	{
+		this->pTechno->Owner->GiveMoney(prod.TotalCost);
+	}
+	if (prod.ReadyCount <= 0)
 	{
 		prod.ReadyNextSkill = 0;
-		prod.State = SkillProductionState::Idle;
-		this->PlayEVA("EVA_Canceled");
-		this->NotifyUIChanged();
-		return;
-	}
-	if (prod.State == SkillProductionState::Producing
-		|| prod.State == SkillProductionState::OnHoldManual
-		|| prod.State == SkillProductionState::OnHoldNoFunds)
-	{
-		if (prod.Paid > 0 && this->pTechno && this->pTechno->Owner)
+		if (prod.State == SkillProductionState::Ready)
 		{
-			this->pTechno->Owner->GiveMoney(prod.Paid);
+			prod.State = SkillProductionState::Idle;
 		}
-		prod.State = SkillProductionState::Idle;
-		prod.Progress = 0;
-		prod.Paid = 0;
-		prod.Balance = prod.TotalCost;
-		prod.ProducingActive = false;
-		this->LogProductionState("cancel-done", skillId);
-		this->PlayEVA("EVA_Canceled");
 	}
+	this->PlayEVA("EVA_Canceled");
+	this->NotifyUIChanged();
 }
 bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cell)
 {
