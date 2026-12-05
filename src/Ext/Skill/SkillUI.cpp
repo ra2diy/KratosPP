@@ -2003,8 +2003,11 @@ void SkillUIManager::Update()
 				refreshed.push_back(unit);
 			}
 		}
-		this->TargetingUnits = refreshed;
-		this->TargetingPool = refreshed;
+		if (!refreshed.empty())
+		{
+			this->TargetingUnits = refreshed;
+			this->TargetingPool = refreshed;
+		}
 	}
 	this->UpdateGlobalPanel();
 	this->RefreshHoverButton();
