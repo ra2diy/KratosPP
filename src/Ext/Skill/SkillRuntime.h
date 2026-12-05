@@ -17,6 +17,7 @@ struct SkillRuntime
 	int RechargeTimer = 0;  // frames until next charge
 	bool AutoCastEnabled = false;
 	int AutoCastTimer = 0;
+	int LastAvailability = -1; // cached UI availability, not serialized
 
 	template <typename T>
 	bool Serialize(T& stream)
