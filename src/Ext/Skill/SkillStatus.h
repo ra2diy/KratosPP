@@ -25,6 +25,54 @@ namespace SkillPerf
 	extern uint64_t UIUpdateUs;
 	extern uint64_t DrawUs;
 }
+
+enum class SkillUiChangeKind : uint8_t
+{
+	CooldownStart,
+	CooldownExpire,
+	CooldownChange,
+	ChargeGain,
+	ChargeSpend,
+	ChargeChange,
+	AutoCastToggle,
+	ProductionStart,
+	ProductionSuspend,
+	ProductionResume,
+	ProductionProgress,
+	ProductionReady,
+	ProductionCancel,
+	ProductionPlace,
+	QueueChange,
+	PendingStart,
+	PendingEnd,
+	SkillGrant,
+	SkillRevoke,
+	RequirementChange,
+};
+
+struct SkillUiChangeReport
+{
+	TechnoClass* Unit = nullptr;
+	uint64_t SkillId = 0;
+	SkillUiChangeKind Kind = SkillUiChangeKind::CooldownChange;
+	int OldValue = 0;
+	int NewValue = 0;
+	int OldExpire = 0;
+	int NewExpire = 0;
+	bool Structural = false;
+	const char* Source = "";
+};
+
+namespace SkillUiReport
+{
+	extern uint64_t Emitted;
+	extern uint64_t Unique;
+
+	void Emit(TechnoClass* unit, uint64_t skillId, SkillUiChangeKind kind,
+		int oldValue, int newValue, int oldExpire, int newExpire,
+		bool structural, const char* source);
+	void LogStats();
+}
 class AttachEffect;
 class BuildingClass;
 
@@ -60,6 +108,7 @@ public:
 
 	bool HasSkill(uint64_t skillId) const;
 	void NotifyUIChanged();
+	void ReportUiChange(uint64_t skillId, SkillUiChangeKind kind, int oldValue, int newValue, const char* source, bool structural = false);
 	SkillAvailability EvaluateAvailability(const SkillTypeData* data);
 	SkillRuntime* GetRuntime(uint64_t skillId);
 	bool GrantSkill(const std::string& skill);

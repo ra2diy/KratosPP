@@ -92,6 +92,7 @@ struct SkillPanel
 	std::unordered_map<uint64_t, bool> CastCache{};
 	std::unordered_map<uint64_t, SkillDrawData> DrawCache{};
 	uint64_t DrawCacheFrame = 0;
+	bool DrawDirty = true;
 };
 
 class SkillUIManager
