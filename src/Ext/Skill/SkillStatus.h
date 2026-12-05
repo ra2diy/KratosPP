@@ -175,6 +175,8 @@ public:
 	int ActionLoopInterval = 0;
 
 	uint64_t UIVersion = 0;
+	int LastKnownBalance = -1;
+	int LastKnownAmmo = -2;
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	bool RuntimesInitialized = false;
 	std::vector<std::string> GrantedCommandSets{};

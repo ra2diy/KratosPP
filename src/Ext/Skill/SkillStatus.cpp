@@ -875,6 +875,7 @@ void SkillStatus::StartProduction(uint64_t skillId)
 
 	prod.State = SkillProductionState::Producing;
 	prod.ProducingActive = true;
+	this->NotifyUIChanged();
 	this->PlayEVA("EVA_Building");
 	Debug::Log("[SkillProduction] [%s] start duration=%d totalSteps=%d global=%d mult=%.2f cost=%d\n",
 		data->ID.c_str(), data->ProductionDuration, prod.TotalSteps,
@@ -925,6 +926,7 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 		|| this->IsProductionQueueHeld(data->QueueName))
 	{
 		queue.push_back(skillId);
+		this->NotifyUIChanged();
 		Debug::Log("[SkillProduction] [%s] queued behind active queue [%s] size=%d\n",
 			data->ID.c_str(), data->QueueName.c_str(),
 			static_cast<int>(queue.size()));
@@ -945,6 +947,7 @@ auto it = this->Productions.find(skillId);
 	}
 
 	this->ProductionQueues[data->QueueName].push_back(skillId);
+	this->NotifyUIChanged();
 	Debug::Log("[SkillProduction] [%s] queued in [%s] size=%d\n",
 		data->ID.c_str(), data->QueueName.c_str(),
 		static_cast<int>(this->ProductionQueues[data->QueueName].size()));
@@ -2974,6 +2977,7 @@ void SkillStatus::SetAutoCastEnabled(uint64_t skillId, bool enabled)
 
 	runtime->AutoCastEnabled = enabled;
 	runtime->AutoCastTimer = 0;
+	this->NotifyUIChanged();
 	if (!enabled && this->Pending.Active && this->Pending.AutoCast)
 	{
 		this->CancelPendingCast();
