@@ -1048,7 +1048,8 @@ void SkillStatus::CancelProductionOrder(uint64_t skillId)
 	{
 		this->pTechno->Owner->GiveMoney(prod.Paid);
 	}
-	prod.State = SkillProductionState::Idle;
+	prod.State = prod.ReadyCount > 0
+		? SkillProductionState::Ready : SkillProductionState::Idle;
 	prod.Progress = 0;
 	prod.Paid = 0;
 	prod.Balance = prod.TotalCost;
@@ -1156,7 +1157,12 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 			{
 				continue;
 			}
-			if (prod.ReadyNextSkill != nextSkillId || prod.ReadyCount <= 0)
+			if (prod.ReadyCount <= 0)
+			{
+				continue;
+			}
+			if (prod.ReadyNextSkill != nextSkillId
+				&& !(prod.ReadyNextSkill == 0 && nextSkillId != 0))
 			{
 				continue;
 			}
@@ -2103,6 +2109,7 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 	}
 
 	runtime->Cooldown = std::max(0, data->Cooldown);
+	this->NotifyUIChanged();
 	return true;
 }
 
