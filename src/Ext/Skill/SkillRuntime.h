@@ -18,6 +18,8 @@ struct SkillRuntime
 	bool AutoCastEnabled = false;
 	int AutoCastTimer = 0;
 	int LastAvailability = -1; // cached UI availability, not serialized
+	int LastCostAffordable = -1; // cached cost affordability, not serialized
+	int CostCheckTimer = 0; // low-frequency cost report timer, not serialized
 
 	template <typename T>
 	bool Serialize(T& stream)

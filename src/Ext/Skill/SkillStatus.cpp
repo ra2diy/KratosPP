@@ -199,6 +199,15 @@ void SkillStatus::OnUpdate()
 			std::chrono::duration_cast<std::chrono::microseconds>(
 				std::chrono::steady_clock::now() - perfStart).count());
 	};
+	if (this->CostCheckTimer > 0)
+	{
+		--this->CostCheckTimer;
+	}
+	else
+	{
+		this->CostCheckTimer = 15;
+		this->CheckCostReports();
+	}
 	if (this->Idle)
 	{
 		perfFinish();
@@ -1932,6 +1941,41 @@ void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 {
 	SkillUiReport::Emit(this->pTechno, skillId, kind, oldValue, newValue,
 		0, 0, structural, source);
+}
+
+void SkillStatus::CheckCostReports()
+{
+	if (!this->pTechno)
+	{
+		return;
+	}
+	for (auto& [skillId, runtime] : this->Runtimes)
+	{
+		SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (!data)
+		{
+			continue;
+		}
+		if (data->CostMoney <= 0 && data->CostHealth <= 0
+			&& data->CostAmmo <= 0 && data->CostCounterMarks.empty()
+			&& data->CostCounter.empty())
+		{
+			continue;
+		}
+		const int affordable = this->CanPay(data) ? 1 : 0;
+		if (runtime.LastCostAffordable < 0)
+		{
+			runtime.LastCostAffordable = affordable;
+			continue;
+		}
+		if (runtime.LastCostAffordable != affordable)
+		{
+			this->ReportUiChange(skillId, SkillUiChangeKind::CostChange,
+				runtime.LastCostAffordable, affordable, "cost");
+			runtime.LastCostAffordable = affordable;
+		}
+	}
 }
 bool SkillStatus::GrantSkill(const std::string& skill)
 {
