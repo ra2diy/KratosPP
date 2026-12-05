@@ -10,6 +10,21 @@
 #include <Ext/Skill/SkillRuntime.h>
 #include <Ext/Skill/SkillTypeData.h>
 
+namespace SkillPerf
+{
+	extern uint64_t Frames;
+	extern uint64_t SelectionScanUnits;
+	extern uint64_t StatusUpdateCalls;
+	extern uint64_t StatusUpdateTicks;
+	extern uint64_t PanelBuilds;
+	extern uint64_t AnyCanCastCalls;
+	extern uint64_t AnyCanCastUnits;
+	extern uint64_t GlobalRebuilds;
+	extern uint64_t GlobalUnitsScanned;
+	extern uint64_t StatusUpdateUs;
+	extern uint64_t UIUpdateUs;
+	extern uint64_t DrawUs;
+}
 class AttachEffect;
 class BuildingClass;
 
@@ -177,8 +192,10 @@ public:
 	uint64_t UIVersion = 0;
 	int LastKnownBalance = -1;
 	int LastKnownAmmo = -2;
+	int AutoCastEnabledCount = 0;
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	bool RuntimesInitialized = false;
+	bool Idle = false;
 	std::vector<std::string> GrantedCommandSets{};
 	std::map<uint64_t, ProductionRuntime> Productions{};
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
