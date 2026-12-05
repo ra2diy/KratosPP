@@ -797,16 +797,28 @@ bool SkillButton::Draw(bool forced)
 			if (skill->MaxCharges > 0 && skill->ChargeTime > 0
 				&& unitRuntime->ChargeCount < skill->MaxCharges)
 			{
-				chargeRemain = std::max(chargeRemain,
-					std::max(0, unitRuntime->RechargeTimer));
+				const int remain = std::max(0, unitRuntime->RechargeTimer);
+				if (chargeRemain < 0 || remain < chargeRemain)
+				{
+					chargeRemain = remain;
+				}
 				chargeDuration = skill->ChargeTime;
 			}
-			if (skill->Cooldown > 0 && unitRuntime->Cooldown > 0)
+			if (skill->Cooldown > 0 && unitRuntime->Cooldown > 0
+				&& (cooldownRemain < 0 || unitRuntime->Cooldown < cooldownRemain))
 			{
-				cooldownRemain = std::max(cooldownRemain, unitRuntime->Cooldown);
+				cooldownRemain = unitRuntime->Cooldown;
 				cooldownDuration = std::max(skill->Cooldown, unitRuntime->Cooldown);
 			}
 		}
+	}
+	if (chargeRemain == 0)
+	{
+		chargeRemain = -1;
+	}
+	if (cooldownRemain == 0)
+	{
+		cooldownRemain = -1;
 	}
 
 	int indicatorRemain = std::max(chargeRemain, cooldownRemain);
