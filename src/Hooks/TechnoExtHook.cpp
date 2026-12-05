@@ -1,9 +1,11 @@
-﻿#include <exception>
+#include <exception>
 #include <Windows.h>
 
 #include <GeneralStructures.h>
 #include <SpecificStructures.h>
 #include <TechnoClass.h>
+#include <BuildingClass.h>
+#include <MapClass.h>
 #include <VoxelAnimTypeClass.h>
 #include <DriveLocomotionClass.h>
 #include <JumpjetLocomotionClass.h>
@@ -22,6 +24,7 @@
 #include <Ext/Helper/Weapon.h>
 
 #include <Ext/Common/CommonStatus.h>
+#include <Ext/Skill/SkillStatus.h>
 #include <Ext/Common/ExpandAnimsManager.h>
 #include <Ext/EffectType/Effect/StandEffect.h>
 #include <Ext/ObjectType/AttachEffect.h>
@@ -1396,5 +1399,31 @@ DEFINE_HOOK(0x44A04C, BuildingClass_Selling_TransferAE, 0x6)
 		status->DeploysInto(static_cast<TechnoClass*>(pUnit), false);
 	}
 
+	return 0;
+}
+
+DEFINE_HOOK(0x6F5E37, TechnoClass_DrawExtras_HoverHealthBar, 0x6)
+{
+	enum { Permanent = 0x6F5E41 };
+	GET(TechnoClass*, pThis, EBP);
+
+	if (pThis && pThis->IsMouseHovering)
+	{
+		return Permanent;
+	}
+
+	return 0;
+}
+
+DEFINE_HOOK(0x43FE69, BuildingClass_AI_ConstructionAnims, 0xA)
+{
+	GET(BuildingClass*, pThis, ESI);
+	if (pThis->BState == BStateType::Construction && !pThis->IsReadyToCommence)
+	{
+		for (int slot = 0; slot <= static_cast<int>(BuildingAnimSlot::SuperLowPower); ++slot)
+		{
+			pThis->DestroyNthAnim(static_cast<BuildingAnimSlot>(slot));
+		}
+	}
 	return 0;
 }

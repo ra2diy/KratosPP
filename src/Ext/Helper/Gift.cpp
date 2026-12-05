@@ -1,9 +1,10 @@
-﻿#include "Gift.h"
+#include "Gift.h"
 #include "MathEx.h"
 #include "StringEx.h"
 #include "Scripts.h"
 
 #include <Unsorted.h>
+#include <TransitionTimer.h>
 #include <JumpjetLocomotionClass.h>
 #include <FootClass.h>
 
@@ -17,6 +18,28 @@
 
 #include <Ext/EffectType/Effect/CrateBuffData.h>
 
+void BeginBuildingConstruction(BuildingClass* pBuilding)
+{
+	if (!pBuilding || !pBuilding->Type)
+	{
+		return;
+	}
+
+	pBuilding->IsReadyToCommence = false;
+	pBuilding->BState = BStateType::Construction;
+	pBuilding->QueueBState = BStateType::Construction;
+	pBuilding->BeginMode(BStateType::Construction);
+	pBuilding->QueueMission(Mission::Construction, false);
+
+	auto timer = reinterpret_cast<TransitionTimer*>(
+		reinterpret_cast<BYTE*>(pBuilding) + 0x350);
+	const double buildupTime = *reinterpret_cast<double*>(
+		reinterpret_cast<BYTE*>(pBuilding->Type) + 0x3C8);
+	timer->StartTimer11(buildupTime);
+
+	pBuilding->DestroyNthAnim(BuildingAnimSlot::Idle);
+	pBuilding->DisableStuff();
+}
 bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell, bool virtualUnit)
 {
 	if (pCell || (pCell = MapClass::Instance->TryGetCellAt(location)) != nullptr)
@@ -48,9 +71,38 @@ bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell, 
 				xyz = CoordStruct{ x + 64, y + 64};
 			}
 		}
+		if (BuildingClass* logBuilding = abstract_cast<BuildingClass*, true>(pTechno))
+		{
+			auto timer = reinterpret_cast<TransitionTimer*>(
+				reinterpret_cast<BYTE*>(logBuilding) + 0x350);
+			Debug::Log("[GiftBoxPut] before type=%s cell=%d,%d xyz=%d,%d,%d building=1 foundation=%d ready=%d bstate=%d mission=%d timer=%d%d\n",
+				logBuilding->Type->ID, pCell->MapCoords.X, pCell->MapCoords.Y,
+				xyz.X, xyz.Y, xyz.Z, static_cast<int>(logBuilding->Type->Foundation),
+				logBuilding->IsReadyToCommence ? 1 : 0,
+				static_cast<int>(logBuilding->BState),
+				static_cast<int>(logBuilding->CurrentMission),
+				timer->State1 ? 1 : 0, timer->State2 ? 1 : 0);
+		}
+		else
+		{
+			Debug::Log("[GiftBoxPut] before type=%s cell=%d,%d xyz=%d,%d,%d building=0\n",
+				pTechno->GetTechnoType()->ID, pCell->MapCoords.X, pCell->MapCoords.Y,
+				xyz.X, xyz.Y, xyz.Z);
+		}
 		++Unsorted::IKnowWhatImDoing;
 		pTechno->Unlimbo(xyz, DirType::East);
-		--Unsorted::IKnowWhatImDoing;
+		--Unsorted::IKnowWhatImDoing;		if (BuildingClass* logBuilding = abstract_cast<BuildingClass*, true>(pTechno))
+		{
+			auto timer = reinterpret_cast<TransitionTimer*>(
+				reinterpret_cast<BYTE*>(logBuilding) + 0x350);
+			Debug::Log("[GiftBoxPut] after type=%s building=1 ready=%d bstate=%d mission=%d timer=%d%d hasBuildUp=%d\n",
+				logBuilding->Type->ID, logBuilding->IsReadyToCommence ? 1 : 0,
+				static_cast<int>(logBuilding->BState),
+				static_cast<int>(logBuilding->CurrentMission),
+				timer->State1 ? 1 : 0, timer->State2 ? 1 : 0,
+				logBuilding->HasBuildUp ? 1 : 0);
+		}
+
 		if (virtualUnit)
 		{
 			pCell->OccupationFlags = occFlags;
@@ -60,16 +112,16 @@ bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell, 
 		{
 			if (!virtualUnit && pBuilding->Type->Foundation != Foundation::_0x0)
 			{
-				pBuilding->QueueMission(Mission::Construction, false);
+				BeginBuildingConstruction(pBuilding);
 				// pCell->AddContent(pBuilding, false); // 遇到ToTitle会导致崩溃
 				dontMove = true;
 			}
 			else
 			{
 				dontMove = false;
+				pBuilding->IsReadyToCommence = true;
 			}
 			pBuilding->DiscoveredBy(pTechno->Owner);
-			pBuilding->IsReadyToCommence = true;
 			pTechno->Owner->RecheckTechTree = true;
 		}
 		if (!dontMove)
@@ -117,6 +169,9 @@ bool RealReleaseGift(std::string id, HouseClass* pHouse,
 	CellClass*& pPutCell // 礼物投放的格子
 )
 {
+	Debug::Log("[GiftBoxRelease] id=%s cell=%d,%d location=%d,%d,%d empty=%d\n",
+		id.c_str(), pCell ? pCell->MapCoords.X : -1, pCell ? pCell->MapCoords.Y : -1,
+		location.X, location.Y, location.Z, emptyCell ? 1 : 0);
 	pGiftType = nullptr;
 	pGift = nullptr;
 	putLocation = location;
@@ -185,6 +240,11 @@ BoxStateCache GiftBoxStateCache(GiftBoxData data)
 void ReleaseGifts(std::vector<std::string> gifts, GiftBoxEntity data, BoxStateCache boxState, std::function<void(TechnoClass*, TechnoStatus*&, AttachEffect*&)> inheritFun)
 {
 	CoordStruct location = boxState.Location;
+	Debug::Log("[GiftBoxRelease] begin gifts=%d source=%s location=%d,%d,%d forceMission=%d\n",
+		static_cast<int>(gifts.size()),
+		boxState.pOwner ? boxState.pOwner->GetType()->ID : "none",
+		location.X, location.Y, location.Z,
+		static_cast<int>(boxState.ForceMission));
 
 	// 获取投送单位的位置
 	if (CellClass* pCell = MapClass::Instance->TryGetCellAt(location))
