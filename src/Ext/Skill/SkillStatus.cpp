@@ -1,3 +1,20 @@
+#include <cstdint>
+#include <chrono>
+namespace SkillPerf
+{
+	uint64_t Frames = 0;
+	uint64_t SelectionScanUnits = 0;
+	uint64_t StatusUpdateCalls = 0;
+	uint64_t StatusUpdateTicks = 0;
+	uint64_t PanelBuilds = 0;
+	uint64_t AnyCanCastCalls = 0;
+	uint64_t AnyCanCastUnits = 0;
+	uint64_t GlobalRebuilds = 0;
+	uint64_t GlobalUnitsScanned = 0;
+	uint64_t StatusUpdateUs = 0;
+	uint64_t UIUpdateUs = 0;
+	uint64_t DrawUs = 0;
+}
 #include <GameClasses.h>
 #include "SkillStatus.h"
 #include <Ext/Skill/SkillUI.h>
@@ -114,6 +131,19 @@ void SkillStatus::Awake()
 
 void SkillStatus::OnUpdate()
 {
+	++SkillPerf::StatusUpdateCalls;
+	const auto perfStart = std::chrono::steady_clock::now();
+	auto perfFinish = [&]()
+	{
+		SkillPerf::StatusUpdateUs += static_cast<uint64_t>(
+			std::chrono::duration_cast<std::chrono::microseconds>(
+				std::chrono::steady_clock::now() - perfStart).count());
+	};
+	if (this->Idle)
+	{
+		perfFinish();
+		return;
+	}
 	this->UpdateSpawnClear();
 	if (this->ActionActive)
 	{
@@ -135,12 +165,19 @@ void SkillStatus::OnUpdate()
 
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
-		SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+		SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
 		if (!data)
 		{
 			continue;
 		}
+		if (runtime.Cooldown <= 0 && !runtime.AutoCastEnabled
+			&& (data->MaxCharges <= 0 || runtime.ChargeCount >= data->MaxCharges))
+		{
+			continue;
+		}
 
+		++SkillPerf::StatusUpdateTicks;
 		if (runtime.Cooldown > 0)
 		{
 			--runtime.Cooldown;
@@ -174,6 +211,50 @@ void SkillStatus::OnUpdate()
 	UpdateProductions();
 	ProcessPendingCast();
 	ProcessAutoCast();
+
+	bool active = this->ActionActive || this->ActionOneShot
+		|| this->Pending.Active || this->PendingSpawnClear
+		|| this->ChainNextSkill != 0 || this->AutoCastEnabledCount > 0;
+	if (!active)
+	{
+		for (const auto& [skillId, runtime] : this->Runtimes)
+		{
+			SkillTypeData* data = runtime.Data
+				? runtime.Data : SkillTypeRegistry::Get(skillId);
+			if (runtime.Cooldown > 0 || runtime.RechargeTimer > 0
+				|| (data && data->MaxCharges > 0 && runtime.ChargeCount < data->MaxCharges))
+			{
+				active = true;
+				break;
+			}
+		}
+	}
+	if (!active)
+	{
+		for (const auto& [skillId, prod] : this->Productions)
+		{
+			if (prod.ProducingActive || prod.ReadyCount > 0
+				|| prod.State != SkillProductionState::Idle
+				|| prod.PendingPlace || prod.ClearingPlace)
+			{
+				active = true;
+				break;
+			}
+		}
+	}
+	if (!active)
+	{
+		for (const auto& [queueName, queue] : this->ProductionQueues)
+		{
+			if (!queue.empty())
+			{
+				active = true;
+				break;
+			}
+		}
+	}
+	this->Idle = !active;
+	perfFinish();
 }
 
 SkillRuntime* SkillStatus::EnsureRuntime(const SkillTypeData* data)
@@ -520,6 +601,7 @@ void SkillStatus::Clean()
 	TechnoScript::Clean();
 	this->CancelPendingCast();
 	this->Runtimes.clear();
+	this->AutoCastEnabledCount = 0;
 	this->NotifyUIChanged();
 }
 
@@ -565,6 +647,14 @@ void SkillStatus::RebuildRuntimes()
 			runtime.RechargeTimer = data->ChargeTime;
 		}
 		this->Runtimes[data->Id] = runtime;
+	}
+	this->AutoCastEnabledCount = 0;
+	for (const auto& [skillId, runtime] : this->Runtimes)
+	{
+		if (runtime.AutoCastEnabled)
+		{
+			++this->AutoCastEnabledCount;
+		}
 	}
 }
 
@@ -1063,6 +1153,7 @@ void SkillStatus::CancelProductionOrder(uint64_t skillId)
 
 void SkillStatus::CancelProductionReady(uint64_t skillId)
 {
+	this->LogProductionState("cancel-ready-enter", skillId);
 	auto it = this->Productions.find(skillId);
 	if (it == this->Productions.end() || it->second.ReadyCount <= 0)
 	{
@@ -1076,7 +1167,6 @@ void SkillStatus::CancelProductionReady(uint64_t skillId)
 	}
 	if (prod.ReadyCount <= 0)
 	{
-		prod.ReadyNextSkill = 0;
 		if (prod.State == SkillProductionState::Ready)
 		{
 			prod.State = SkillProductionState::Idle;
@@ -1084,9 +1174,11 @@ void SkillStatus::CancelProductionReady(uint64_t skillId)
 	}
 	this->PlayEVA("EVA_Canceled");
 	this->NotifyUIChanged();
+	this->LogProductionState("cancel-ready-after", skillId);
 }
 bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cell)
 {
+	this->LogProductionState("request-place", skillId);
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	auto it = this->Productions.find(skillId);
 	if (!data || it == this->Productions.end()
@@ -1510,6 +1602,7 @@ if (this->TryStartClearingFootprint(skillId, cell))
 	it->second.Progress = 0;
 	it->second.Paid = 0;
 	it->second.Balance = it->second.TotalCost;
+	this->LogProductionState("placed", skillId);
 	Debug::Log("[SkillProduction] [%s] gift-placed at %d,%d\n",
 		data->ID.c_str(), pCell->MapCoords.X, pCell->MapCoords.Y);
 	return true;
@@ -1764,6 +1857,10 @@ bool SkillStatus::GrantSkill(const std::string& skill)
 			runtime.RechargeTimer = data->ChargeTime;
 		}
 		this->Runtimes[data->Id] = runtime;
+		if (runtime.AutoCastEnabled)
+		{
+			++this->AutoCastEnabledCount;
+		}
 	}
 	this->NotifyUIChanged();
 	return true;
@@ -1799,7 +1896,17 @@ bool SkillStatus::RevokeCommandSet(const std::string& commandSet)
 
 bool SkillStatus::RevokeSkill(uint64_t skillId)
 {
-	const bool existed = this->Runtimes.erase(skillId) > 0;
+	auto runtimeIt = this->Runtimes.find(skillId);
+	const bool existed = runtimeIt != this->Runtimes.end();
+	if (existed && runtimeIt->second.AutoCastEnabled
+		&& this->AutoCastEnabledCount > 0)
+	{
+		--this->AutoCastEnabledCount;
+	}
+	if (existed)
+	{
+		this->Runtimes.erase(runtimeIt);
+	}
 	this->Productions.erase(skillId);
 	for (auto it = this->ProductionQueues.begin(); it != this->ProductionQueues.end();)
 	{
@@ -1817,7 +1924,17 @@ bool SkillStatus::RevokeSkill(uint64_t skillId)
 
 bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 {
+	auto old = this->Runtimes.find(skillId);
+	if (old != this->Runtimes.end() && old->second.AutoCastEnabled
+		&& this->AutoCastEnabledCount > 0)
+	{
+		--this->AutoCastEnabledCount;
+	}
 	this->Runtimes[skillId] = runtime;
+	if (runtime.AutoCastEnabled)
+	{
+		++this->AutoCastEnabledCount;
+	}
 	this->NotifyUIChanged();
 	return true;
 }
@@ -2975,6 +3092,17 @@ void SkillStatus::SetAutoCastEnabled(uint64_t skillId, bool enabled)
 		return;
 	}
 
+	if (runtime->AutoCastEnabled != enabled)
+	{
+		if (enabled)
+		{
+			++this->AutoCastEnabledCount;
+		}
+		else if (this->AutoCastEnabledCount > 0)
+		{
+			--this->AutoCastEnabledCount;
+		}
+	}
 	runtime->AutoCastEnabled = enabled;
 	runtime->AutoCastTimer = 0;
 	this->NotifyUIChanged();

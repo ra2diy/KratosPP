@@ -4,10 +4,13 @@
 
 #include <Utilities/Stream.h>
 
+struct SkillTypeData;
+
 // Runtime state for one unit x one skill. Only scalar save/load data.
 struct SkillRuntime
 {
 	uint64_t SkillId = 0;   // stable FNV-1a of the canonical section name
+	SkillTypeData* Data = nullptr; // cached, not serialized
 	int Order = 0;          // order in the unit's Skills= list, for UI only
 	int Cooldown = 0;       // remaining cooldown frames
 	int ChargeCount = 0;    // current charges
