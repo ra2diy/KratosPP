@@ -653,6 +653,10 @@ bool SkillButton::Draw(bool forced)
 				continue;
 			}
 			totalOrders += unitStatus->GetProductionOrderCount(skillId);
+			if (unitStatus->HasProductionOrder(skillId))
+			{
+				++totalOrders;
+			}
 			if (unitStatus->IsProductionActive(skillId))
 			{
 				++totalActive;
@@ -889,9 +893,7 @@ bool SkillButton::Draw(bool forced)
 
 	if (isProduction)
 	{
-		const int heldForBadge = (totalOrders + totalActive + totalReady > 0)
-			? totalHeld : 0;
-		const int total = totalOrders + totalActive + heldForBadge;
+		const int total = totalOrders;
 		RectangleStruct fullBounds = surface->GetRect();
 		if (total > 1 || (total == 1 && totalActive == 0))
 		{
@@ -1300,7 +1302,6 @@ void SkillUIManager::Hide()
 	this->Subject = nullptr;
 	this->ActiveGroupType = nullptr;
 	this->ActiveUnits.clear();
-	this->CurrentButton = nullptr;
 	this->CurrentSet = nullptr;
 	this->SetStack.clear();
 	if (this->UnitPanel.Bar)
