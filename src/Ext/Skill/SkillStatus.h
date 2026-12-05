@@ -48,6 +48,7 @@ enum class SkillUiChangeKind : uint8_t
 	SkillGrant,
 	SkillRevoke,
 	RequirementChange,
+	CostChange,
 };
 
 struct SkillUiChangeReport
@@ -109,6 +110,7 @@ public:
 	bool HasSkill(uint64_t skillId) const;
 	void NotifyUIChanged();
 	void ReportUiChange(uint64_t skillId, SkillUiChangeKind kind, int oldValue, int newValue, const char* source, bool structural = false);
+	void CheckCostReports();
 	SkillAvailability EvaluateAvailability(const SkillTypeData* data);
 	SkillAvailability EvaluateAvailabilityRaw(const SkillTypeData* data);
 	SkillRuntime* GetRuntime(uint64_t skillId);
@@ -242,6 +244,7 @@ public:
 	uint64_t UIVersion = 0;
 	int LastKnownBalance = -1;
 	int LastKnownAmmo = -2;
+	int CostCheckTimer = 0;
 	int AutoCastEnabledCount = 0;
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	bool RuntimesInitialized = false;
