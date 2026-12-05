@@ -3960,6 +3960,8 @@ void SkillUIManager::ProcessTargetingInput()
 
 	static bool leftWasDown = false;
 	static bool rightWasDown = false;
+	static bool rightDragging = false;
+	static Point2D rightStart{};
 
 	if (this->PlacementMode)
 	{
@@ -4066,11 +4068,57 @@ void SkillUIManager::ProcessTargetingInput()
 	const bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
 	if (rightDown && !rightWasDown)
 	{
-		this->CancelTargeting();
-		rightWasDown = rightDown;
+		rightDragging = false;
+		rightWasDown = true;
+		if (WWMouseClass* mouse = WWMouseClass::Instance)
+		{
+			mouse->GetCoords(&rightStart);
+			if (MouseClass* mouseClass = MouseClass::Instance)
+			{
+				unsigned char* raw = reinterpret_cast<unsigned char*>(mouseClass);
+				*reinterpret_cast<int*>(raw + 0x5550) = rightStart.X;
+				*reinterpret_cast<int*>(raw + 0x5554) = rightStart.Y;
+				raw[0x5558] = 1;
+			}
+		}
+	}
+	if (rightDown)
+	{
+		if (WWMouseClass* mouse = WWMouseClass::Instance)
+		{
+			Point2D current{};
+			if (mouse->GetCoords(&current)
+				&& (std::abs(current.X - rightStart.X) > 4
+					|| std::abs(current.Y - rightStart.Y) > 4))
+			{
+				rightDragging = true;
+			}
+			if (rightDragging)
+			{
+				Point2D* camera = reinterpret_cast<Point2D*>(0x00886FA0);
+				int point[2] = { current.X - camera->X, current.Y - camera->Y };
+				reinterpret_cast<void(__thiscall*)(void*, int*)>(0x00693440)(
+					MouseClass::Instance, point);
+				Debug::Log("[SkillDrag] call 693440 point=%d,%d\n", point[0], point[1]);
+			}
+		}
 		return;
 	}
-	rightWasDown = rightDown;
+	if (rightWasDown)
+	{
+		rightWasDown = false;
+		if (MouseClass* mouseClass = MouseClass::Instance)
+		{
+			reinterpret_cast<unsigned char*>(mouseClass)[0x5558] = 0;
+		}
+		if (!rightDragging)
+		{
+			this->CancelTargeting();
+			return;
+		}
+		rightDragging = false;
+		this->TargetingWaitRelease = true;
+	}
 
 	const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
 	if (this->TargetingWaitRelease)
