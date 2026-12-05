@@ -122,6 +122,8 @@ public:
 	bool GlobalDirty = true;
 	bool UnitDirty = true;
 	bool ExtraDirty = true;
+	TechnoClass* LastSelectedSubject = nullptr;
+	int LastSelectedCount = -1;
 	int GlobalUnitCount = -1;
 	int GlobalReconcileTimer = 0;
 

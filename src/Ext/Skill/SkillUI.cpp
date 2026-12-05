@@ -781,19 +781,32 @@ bool SkillButton::Draw(bool forced)
 
 	int chargeRemain = -1;
 	int chargeDuration = 0;
-	if (cast && skill->MaxCharges > 0 && skill->ChargeTime > 0
-		&& runtime->ChargeCount < skill->MaxCharges)
-	{
-		chargeRemain = std::max(0, runtime->RechargeTimer);
-		chargeDuration = skill->ChargeTime;
-	}
-
 	int cooldownRemain = -1;
 	int cooldownDuration = 0;
-	if (cast && skill->Cooldown > 0 && runtime->Cooldown > 0)
+	if (cast && skill)
 	{
-		cooldownRemain = runtime->Cooldown;
-		cooldownDuration = std::max(skill->Cooldown, runtime->Cooldown);
+		for (TechnoClass* unit : *unitList)
+		{
+			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(skillId) : nullptr;
+			if (!unitRuntime)
+			{
+				continue;
+			}
+			if (skill->MaxCharges > 0 && skill->ChargeTime > 0
+				&& unitRuntime->ChargeCount < skill->MaxCharges)
+			{
+				chargeRemain = std::max(chargeRemain,
+					std::max(0, unitRuntime->RechargeTimer));
+				chargeDuration = skill->ChargeTime;
+			}
+			if (skill->Cooldown > 0 && unitRuntime->Cooldown > 0)
+			{
+				cooldownRemain = std::max(cooldownRemain, unitRuntime->Cooldown);
+				cooldownDuration = std::max(skill->Cooldown, unitRuntime->Cooldown);
+			}
+		}
 	}
 
 	int indicatorRemain = std::max(chargeRemain, cooldownRemain);
@@ -1563,6 +1576,9 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 			? !AnyUnitCanCast(castUnits, entry->Data)
 			: !requirementsOk;
 		button->Disabled = false;
+		Debug::Log("[SkillState] build button=%s units=%d disabled=%d\n",
+			entry->Data->ID.c_str(), static_cast<int>(castUnits.size()),
+			button->CastDisabled ? 1 : 0);
 	}
 	return true;
 }
@@ -1886,6 +1902,98 @@ void SkillUIManager::Update()
 		lastShiftDown = shiftDown;
 	}
 
+	int selectedNow = 0;
+	TechnoClass* firstNow = nullptr;
+	for (int i = 0; i < ObjectClass::CurrentObjects->Count; ++i)
+	{
+		TechnoClass* techno = abstract_cast<TechnoClass*>(ObjectClass::CurrentObjects->GetItem(i));
+		if (!techno || !techno->IsAlive || techno->InLimbo)
+		{
+			continue;
+		}
+		++selectedNow;
+		if (!firstNow)
+		{
+			firstNow = techno;
+		}
+	}
+	if (selectedNow != this->LastSelectedCount || firstNow != this->LastSelectedSubject)
+	{
+		this->LastSelectedCount = selectedNow;
+		this->LastSelectedSubject = firstNow;
+		std::vector<TechnoClass*> currentUnits{};
+		for (int i = 0; i < ObjectClass::CurrentObjects->Count; ++i)
+		{
+			TechnoClass* techno = abstract_cast<TechnoClass*>(ObjectClass::CurrentObjects->GetItem(i));
+			if (techno && techno->IsAlive && !techno->InLimbo)
+			{
+				currentUnits.push_back(techno);
+			}
+		}
+		auto contains = [](const std::vector<TechnoClass*>& list, TechnoClass* unit)
+		{
+			return std::find(list.begin(), list.end(), unit) != list.end();
+		};
+		bool onlyDeadRemoved = !currentUnits.empty();
+		for (TechnoClass* oldUnit : this->SelectedUnits)
+		{
+			if (!contains(currentUnits, oldUnit) && oldUnit
+				&& oldUnit->IsAlive && !oldUnit->InLimbo)
+			{
+				onlyDeadRemoved = false;
+				break;
+			}
+		}
+		this->SelectedUnits = currentUnits;
+		this->UnitDirty = true;
+		if (this->Targeting || this->PlacementMode)
+		{
+			if (!onlyDeadRemoved)
+			{
+				this->CancelTargetingAndPending();
+			}
+			else
+			{
+				auto stillSelected = [&](TechnoClass* unit)
+				{
+					return unit && unit->IsAlive && !unit->InLimbo
+						&& contains(currentUnits, unit);
+				};
+				this->TargetingUnits.erase(
+					std::remove_if(this->TargetingUnits.begin(), this->TargetingUnits.end(),
+						[&](TechnoClass* unit) { return !stillSelected(unit); }),
+					this->TargetingUnits.end());
+				this->TargetingPool.erase(
+					std::remove_if(this->TargetingPool.begin(), this->TargetingPool.end(),
+						[&](TechnoClass* unit) { return !stillSelected(unit); }),
+					this->TargetingPool.end());
+				if (this->TargetingUnits.empty())
+				{
+					this->CancelTargetingAndPending();
+				}
+			}
+		}
+	}
+	if (this->Targeting && this->TargetingSkill)
+	{
+		std::vector<TechnoClass*> refreshed{};
+		for (TechnoClass* unit : this->SelectedUnits)
+		{
+			if (!unit || !unit->IsAlive || unit->InLimbo)
+			{
+				continue;
+			}
+			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (status && status->HasSkill(this->TargetingSkill)
+				&& status->CanCast(this->TargetingSkill))
+			{
+				refreshed.push_back(unit);
+			}
+		}
+		this->TargetingUnits = refreshed;
+		this->TargetingPool = refreshed;
+	}
 	this->UpdateGlobalPanel();
 	this->RefreshHoverButton();
 	this->ValidateActiveSkill();
@@ -2028,6 +2136,19 @@ void SkillUIManager::Update()
 			}
 		}
 		MouseClass::Instance->UpdateCursor(cursor, false);
+	}
+	if (GetAsyncKeyState(this->GroupSwitchKey) & 0x8000)
+	{
+		this->UnitDirty = true;
+	}
+
+	const bool rebuildUnit = this->UnitDirty;
+	const bool rebuildExtra = this->ExtraDirty;
+	this->UnitDirty = false;
+	this->ExtraDirty = false;
+	if (!rebuildUnit && !rebuildExtra)
+	{
+		return;
 	}
 	struct CasterGroup
 	{
@@ -3008,6 +3129,22 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 	const std::vector<TechnoClass*>& candidates = this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
 	for (TechnoClass* unit : candidates)
 	{
+		if (!unit)
+		{
+			continue;
+		}
+		{
+			TechnoExt::ExtData* logExt = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* logStatus = logExt ? logExt->GetScript<SkillStatus>() : nullptr;
+			SkillRuntime* logRuntime = logStatus ? logStatus->GetRuntime(skillId) : nullptr;
+			Debug::Log("[SkillTarget] candidate unit=%s canCast=%d pending=%d cd=%d charge=%d ready=%d\n",
+				unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
+				logStatus && logStatus->CanCast(skillId) ? 1 : 0,
+				logStatus && logStatus->HasPendingCast() ? 1 : 0,
+				logRuntime ? logRuntime->Cooldown : -1,
+				logRuntime ? logRuntime->ChargeCount : -1,
+				logStatus ? logStatus->GetProductionReadyCount(skillId) : -1);
+		}
 		if (!unit)
 		{
 			continue;
