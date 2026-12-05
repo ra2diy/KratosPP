@@ -279,6 +279,7 @@ namespace
 			data.AllowGround = reader->Get("Skill.Target.AllowGround", legacyGround);
 			data.AllowAir = reader->Get("Skill.Target.AllowAir", true);
 			data.AllowGroundTarget = reader->Get("Skill.Target.AllowGroundTarget", true);
+			data.UseOnSelf = reader->Get("Skill.UseOnSelf", false);
 		}
 		else
 		{
