@@ -26,6 +26,66 @@ namespace SkillPerf
 #include <unordered_set>
 #include <unordered_map>
 #include <climits>
+namespace SkillUiReport
+{
+	uint64_t Emitted = 0;
+	uint64_t Unique = 0;
+
+	struct Key
+	{
+		TechnoClass* Unit;
+		uint64_t SkillId;
+		bool operator==(const Key& other) const
+		{
+			return Unit == other.Unit && SkillId == other.SkillId;
+		}
+	};
+
+	struct KeyHash
+	{
+		size_t operator()(const Key& key) const
+		{
+			return std::hash<uintptr_t>{}(reinterpret_cast<uintptr_t>(key.Unit))
+				^ (std::hash<uint64_t>{}(key.SkillId) << 1);
+		}
+	};
+
+	std::unordered_map<Key, SkillUiChangeReport, KeyHash> Pending;
+
+	void Emit(TechnoClass* unit, uint64_t skillId, SkillUiChangeKind kind,
+		int oldValue, int newValue, int oldExpire, int newExpire,
+		bool structural, const char* source)
+	{
+		if (!unit)
+		{
+			return;
+		}
+		++Emitted;
+		SkillUiChangeReport report{};
+		report.Unit = unit;
+		report.SkillId = skillId;
+		report.Kind = kind;
+		report.OldValue = oldValue;
+		report.NewValue = newValue;
+		report.OldExpire = oldExpire;
+		report.NewExpire = newExpire;
+		report.Structural = structural;
+		report.Source = source ? source : "";
+		Pending[Key{ unit, skillId }] = report;
+	}
+
+	void LogStats()
+	{
+		Unique += Pending.size();
+		Debug::Log("[SkillReport] emitted=%llu unique=%llu pending=%d\n",
+			static_cast<unsigned long long>(Emitted),
+			static_cast<unsigned long long>(Unique),
+			static_cast<int>(Pending.size()));
+		Pending.clear();
+		Emitted = 0;
+		Unique = 0;
+	}
+}
 
 #include <Helpers/Enumerators.h>
 
@@ -180,9 +240,12 @@ void SkillStatus::OnUpdate()
 		++SkillPerf::StatusUpdateTicks;
 		if (runtime.Cooldown > 0)
 		{
+			const int oldValue = runtime.Cooldown;
 			--runtime.Cooldown;
 			if (runtime.Cooldown == 0)
 			{
+				this->ReportUiChange(skillId, SkillUiChangeKind::CooldownExpire,
+					oldValue, 0, "onupdate");
 				this->NotifyUIChanged();
 			}
 		}
@@ -200,8 +263,11 @@ void SkillStatus::OnUpdate()
 			}
 			if (runtime.RechargeTimer <= 0)
 			{
+				const int oldValue = runtime.ChargeCount;
 				++runtime.ChargeCount;
 				runtime.RechargeTimer = data->ChargeTime;
+				this->ReportUiChange(skillId, SkillUiChangeKind::ChargeGain,
+					oldValue, runtime.ChargeCount, "onupdate");
 				this->NotifyUIChanged();
 			}
 		}
@@ -965,6 +1031,8 @@ void SkillStatus::StartProduction(uint64_t skillId)
 
 	prod.State = SkillProductionState::Producing;
 	prod.ProducingActive = true;
+	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionStart,
+		0, 1, "start-production");
 	this->NotifyUIChanged();
 	this->PlayEVA("EVA_Building");
 	Debug::Log("[SkillProduction] [%s] start duration=%d totalSteps=%d global=%d mult=%.2f cost=%d\n",
@@ -1016,6 +1084,8 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 		|| this->IsProductionQueueHeld(data->QueueName))
 	{
 		queue.push_back(skillId);
+		this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange,
+			0, 1, "queue-active");
 		this->NotifyUIChanged();
 		Debug::Log("[SkillProduction] [%s] queued behind active queue [%s] size=%d\n",
 			data->ID.c_str(), data->QueueName.c_str(),
@@ -1037,6 +1107,8 @@ auto it = this->Productions.find(skillId);
 	}
 
 	this->ProductionQueues[data->QueueName].push_back(skillId);
+	this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange,
+		0, 1, "queue");
 	this->NotifyUIChanged();
 	Debug::Log("[SkillProduction] [%s] queued in [%s] size=%d\n",
 		data->ID.c_str(), data->QueueName.c_str(),
@@ -1071,6 +1143,8 @@ void SkillStatus::SuspendProduction(uint64_t skillId, bool manual)
 		prod.ProducingActive = false;
 		prod.State = manual ? SkillProductionState::OnHoldManual
 			: SkillProductionState::OnHoldNoFunds;
+		this->ReportUiChange(skillId, SkillUiChangeKind::ProductionSuspend,
+			1, 0, "suspend-production");
 		if (manual)
 		{
 			this->PlayEVA("EVA_OnHold");
@@ -1095,6 +1169,8 @@ void SkillStatus::ResumeProduction(uint64_t skillId)
 	{
 		it->second.State = SkillProductionState::Producing;
 		it->second.ProducingActive = true;
+		this->ReportUiChange(skillId, SkillUiChangeKind::ProductionResume,
+			0, 1, "resume-production");
 		this->NotifyUIChanged();
 	}
 }
@@ -1121,6 +1197,8 @@ void SkillStatus::CancelQueuedProduction(uint64_t skillId)
 		data->ID.c_str(), data->QueueName.c_str(),
 		static_cast<int>(queueIt->second.size()));
 	this->PlayEVA("EVA_Canceled");
+	this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange,
+		1, 0, "cancel-queued");
 	this->NotifyUIChanged();
 	if (!this->IsProductionQueueBusy(data->QueueName))
 	{
@@ -1148,6 +1226,8 @@ void SkillStatus::CancelProductionOrder(uint64_t skillId)
 	prod.Balance = prod.TotalCost;
 	prod.ProducingActive = false;
 	this->PlayEVA("EVA_Canceled");
+	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionCancel,
+		1, 0, "cancel-order");
 	this->NotifyUIChanged();
 }
 
@@ -1160,7 +1240,10 @@ void SkillStatus::CancelProductionReady(uint64_t skillId)
 		return;
 	}
 	auto& prod = it->second;
+	const int oldReady = prod.ReadyCount;
 	--prod.ReadyCount;
+	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionCancel,
+		oldReady, prod.ReadyCount, "cancel-ready");
 	if (prod.TotalCost > 0 && this->pTechno && this->pTechno->Owner)
 	{
 		this->pTechno->Owner->GiveMoney(prod.TotalCost);
@@ -1603,6 +1686,8 @@ if (this->TryStartClearingFootprint(skillId, cell))
 	it->second.Paid = 0;
 	it->second.Balance = it->second.TotalCost;
 	this->LogProductionState("placed", skillId);
+	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionPlace,
+		1, 0, "place");
 	Debug::Log("[SkillProduction] [%s] gift-placed at %d,%d\n",
 		data->ID.c_str(), pCell->MapCoords.X, pCell->MapCoords.Y);
 	return true;
@@ -1788,7 +1873,10 @@ void SkillStatus::UpdateProductions()
 				prod.ProducingActive = false;
 				prod.State = SkillProductionState::Ready;
 				prod.ReadyNextSkill = nextId;
+				const int oldReady = prod.ReadyCount;
 				++prod.ReadyCount;
+				this->ReportUiChange(skillId, SkillUiChangeKind::ProductionReady,
+					oldReady, prod.ReadyCount, "ready");
 				this->LogProductionState("ready", skillId);
 				this->PlayEVA("EVA_ConstructionComplete");
 				Debug::Log("[SkillProduction] [%s] ready next [%s] count=%d\n",
@@ -1837,6 +1925,12 @@ void SkillStatus::NotifyUIChanged()
 	++this->UIVersion;
 	SkillUIManager::InvalidateAllPanels();
 }
+void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
+	int oldValue, int newValue, const char* source, bool structural)
+{
+	SkillUiReport::Emit(this->pTechno, skillId, kind, oldValue, newValue,
+		0, 0, structural, source);
+}
 bool SkillStatus::GrantSkill(const std::string& skill)
 {
 	SkillTypeData* data = SkillTypeRegistry::GetOrRegister(skill);
@@ -1861,6 +1955,8 @@ bool SkillStatus::GrantSkill(const std::string& skill)
 		{
 			++this->AutoCastEnabledCount;
 		}
+		this->ReportUiChange(data->Id, SkillUiChangeKind::SkillGrant,
+			0, 1, "grant-skill", true);
 	}
 	this->NotifyUIChanged();
 	return true;
@@ -1877,6 +1973,8 @@ bool SkillStatus::GrantCommandSet(const std::string& commandSet)
 		== this->GrantedCommandSets.end())
 	{
 		this->GrantedCommandSets.push_back(commandSet);
+		this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
+			0, 1, "grant-command-set", true);
 	}
 	this->NotifyUIChanged();
 	return true;
@@ -1890,6 +1988,8 @@ bool SkillStatus::RevokeCommandSet(const std::string& commandSet)
 		return false;
 	}
 	this->GrantedCommandSets.erase(it);
+	this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
+		1, 0, "revoke-command-set", true);
 	this->NotifyUIChanged();
 	return true;
 }
@@ -1918,6 +2018,11 @@ bool SkillStatus::RevokeSkill(uint64_t skillId)
 	{
 		this->CancelPendingCast();
 	}
+	if (existed)
+	{
+		this->ReportUiChange(skillId, SkillUiChangeKind::SkillRevoke,
+			1, 0, "revoke-skill", true);
+	}
 	this->NotifyUIChanged();
 	return existed;
 }
@@ -1935,6 +2040,8 @@ bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 	{
 		++this->AutoCastEnabledCount;
 	}
+	this->ReportUiChange(skillId, SkillUiChangeKind::SkillGrant,
+		0, 1, "restore-skill", true);
 	this->NotifyUIChanged();
 	return true;
 }
@@ -1944,7 +2051,17 @@ void SkillStatus::SetSkillCooldown(uint64_t skillId, int cooldown)
 	SkillRuntime* runtime = this->GetRuntime(skillId);
 	if (runtime)
 	{
-		runtime->Cooldown = std::max(0, cooldown);
+		const int oldValue = runtime->Cooldown;
+		const int newValue = std::max(0, cooldown);
+		runtime->Cooldown = newValue;
+		if (oldValue != newValue)
+		{
+			const SkillUiChangeKind kind = newValue <= 0
+				? SkillUiChangeKind::CooldownExpire
+				: (oldValue <= 0 ? SkillUiChangeKind::CooldownStart
+					: SkillUiChangeKind::CooldownChange);
+			this->ReportUiChange(skillId, kind, oldValue, newValue, "set-cooldown");
+		}
 		this->NotifyUIChanged();
 	}
 }
@@ -1956,7 +2073,16 @@ void SkillStatus::SetSkillCharges(uint64_t skillId, int charges)
 	if (runtime && data)
 	{
 		const int maxCharges = std::max(0, data->MaxCharges);
-		runtime->ChargeCount = std::clamp(charges, 0, maxCharges);
+		const int oldValue = runtime->ChargeCount;
+		const int newValue = std::clamp(charges, 0, maxCharges);
+		runtime->ChargeCount = newValue;
+		if (oldValue != newValue)
+		{
+			this->ReportUiChange(skillId,
+				newValue > oldValue ? SkillUiChangeKind::ChargeGain
+					: SkillUiChangeKind::ChargeSpend,
+				oldValue, newValue, "set-charges");
+		}
 		this->NotifyUIChanged();
 	}
 }
@@ -2879,6 +3005,8 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	{
 		return;
 	}
+	this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
+		0, 1, "execute-cast");
 
 	const bool kindOk =
 		((data->Type == SkillType::Self || data->Type == SkillType::Production) && targetKind == 0)
@@ -3094,6 +3222,8 @@ void SkillStatus::SetAutoCastEnabled(uint64_t skillId, bool enabled)
 
 	if (runtime->AutoCastEnabled != enabled)
 	{
+		this->ReportUiChange(skillId, SkillUiChangeKind::AutoCastToggle,
+			runtime->AutoCastEnabled ? 1 : 0, enabled ? 1 : 0, "autocast");
 		if (enabled)
 		{
 			++this->AutoCastEnabledCount;
@@ -3203,7 +3333,14 @@ void SkillStatus::CancelPendingCast()
 			static_cast<int>(this->Pending.Kind), this->Pending.IssuingCommand ? 1 : 0);
 	}
 	this->StopActionAnim();
+	const uint64_t pendingSkill = this->Pending.SkillId;
+	const bool pendingActive = this->Pending.Active;
 	this->Pending = {};
+	if (pendingActive && pendingSkill != 0)
+	{
+		this->ReportUiChange(pendingSkill, SkillUiChangeKind::PendingEnd,
+			1, 0, "cancel-pending");
+	}
 }
 
 bool SkillStatus::IsChanneling(uint64_t skillId) const
