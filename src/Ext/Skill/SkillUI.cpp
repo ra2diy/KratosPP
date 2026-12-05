@@ -633,12 +633,13 @@ bool SkillButton::Draw(bool forced)
 	}
 	const bool noCharges = cast && skill && skill->MaxCharges > 0 && totalCharges <= 0;
 	const bool isProduction = cast && skill && skill->Type == SkillType::Production;
-	const SkillProductionState prodState = isProduction
+	SkillProductionState prodState = isProduction
 		? status->GetProductionState(skillId) : SkillProductionState::Idle;
 
 	int totalOrders = 0;
 	int totalActive = 0;
 	int totalHeld = 0;
+	int totalNoFunds = 0;
 	int totalReady = 0;
 	if (isProduction)
 	{
@@ -656,13 +657,34 @@ bool SkillButton::Draw(bool forced)
 			{
 				++totalActive;
 			}
-			const SkillProductionState state = unitStatus->GetProductionState(skillId);
-			if (state == SkillProductionState::OnHoldManual
-				|| state == SkillProductionState::OnHoldNoFunds)
+			if (unitStatus->IsProductionHeld(skillId))
 			{
 				++totalHeld;
 			}
+			if (unitStatus->IsProductionNoFunds(skillId))
+			{
+				++totalNoFunds;
+			}
 			totalReady += unitStatus->GetProductionReadyCount(skillId);
+		}
+		if (isProduction)
+		{
+			if (totalHeld > 0)
+			{
+				prodState = SkillProductionState::OnHoldManual;
+			}
+			else if (totalActive > 0)
+			{
+				prodState = SkillProductionState::Producing;
+			}
+			else if (totalNoFunds > 0)
+			{
+				prodState = SkillProductionState::OnHoldNoFunds;
+			}
+			else if (totalReady > 0)
+			{
+				prodState = SkillProductionState::Ready;
+			}
 		}
 	}
 
@@ -741,7 +763,7 @@ bool SkillButton::Draw(bool forced)
 		{
 			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
 			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (!unitStatus || !unitStatus->IsProductionActive(skillId))
+			if (!unitStatus || !unitStatus->HasProductionOrder(skillId))
 			{
 				continue;
 			}
@@ -814,10 +836,6 @@ bool SkillButton::Draw(bool forced)
 		COLORREF color = Drawing::RGB_To_Int(220, 220, 220);
 		switch (prodState)
 		{
-		case SkillProductionState::Ready:
-			label = L"READY";
-			color = Drawing::RGB_To_Int(80, 255, 80);
-			break;
 		case SkillProductionState::OnHoldManual:
 			label = L"HOLD";
 			color = Drawing::RGB_To_Int(255, 220, 80);
@@ -874,15 +892,7 @@ bool SkillButton::Draw(bool forced)
 		const int heldForBadge = (totalOrders + totalActive + totalReady > 0)
 			? totalHeld : 0;
 		const int total = totalOrders + totalActive + heldForBadge;
-	static uint64_t badgeSkill = 0;
-	static int badgeTotal = -1;
-	if (badgeSkill != skillId || badgeTotal != total)
-	{
-		badgeSkill = skillId;
-		badgeTotal = total;
-		Debug::Log("[SkillBadge] orders=%d active=%d held=%d ready=%d display=%d\n",
-			totalOrders, totalActive, totalHeld, totalReady, total);
-	}		RectangleStruct fullBounds = surface->GetRect();
+		RectangleStruct fullBounds = surface->GetRect();
 		if (total > 1 || (total == 1 && totalActive == 0))
 		{
 			std::wstring count = std::to_wstring(total);
@@ -895,9 +905,9 @@ bool SkillButton::Draw(bool forced)
 		{
 			std::wstring ready = std::to_wstring(totalReady);
 			const int boxWidth = 6 * static_cast<int>(ready.size()) + 4;
-			RectangleStruct bg{ this->X + 2, this->Y + 1, boxWidth, 12 };
+			RectangleStruct bg{ this->X + 2, this->Y + 5, boxWidth, 12 };
 			surface->FillRect(&bg, Drawing::RGB_To_Int(0, 0, 0));
-			Point2D readyPos{ bg.X + 2, bg.Y + 1 };
+			Point2D readyPos{ bg.X + 2, this->Y + 2 };
 			surface->DrawText(ready.c_str(), &fullBounds, &readyPos,
 				Drawing::RGB_To_Int(80, 255, 80), 0,
 				TextPrintType::Point8 | TextPrintType::FullShadow);
@@ -1720,26 +1730,12 @@ void SkillUIManager::UpdateGlobalPanel()
 
 	if (!this->GlobalDirty)
 	{
-		if (++this->GlobalReconcileTimer < 15)
+		if (++this->GlobalReconcileTimer < 60)
 		{
 			return;
 		}
 		this->GlobalReconcileTimer = 0;
-
-		for (SkillPanel& panel : this->GlobalPanels)
-		{
-			for (SkillButton* button : panel.Buttons)
-			{
-				if (!button || !button->Button)
-				{
-					continue;
-				}
-				const bool anyCanCast = button->Button->Action != CommandAction::CastSkill
-					|| AnyUnitCanCast(button->Units, button->Button);
-				button->CastDisabled = button->Button->Action == CommandAction::CastSkill && !anyCanCast;
-			}
-		}
-		return;
+		this->GlobalDirty = true;
 	}
 
 	for (SkillPanel& panel : this->GlobalPanels)
@@ -2602,8 +2598,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		bool resumed = false;
 		for (SkillStatus* status : statuses)
 		{
-			const SkillProductionState state = status->GetProductionState(button->Button->SkillId);
-			if (state == SkillProductionState::OnHoldManual)
+			if (status->IsProductionHeld(button->Button->SkillId))
 			{
 				Debug::Log("[SkillHold] left resume skill=%llu\n",
 					static_cast<unsigned long long>(button->Button->SkillId));
@@ -2619,8 +2614,8 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 // Ready has priority: placement never adds a new order.
 		for (SkillStatus* status : statuses)
 		{
-			if (status->GetProductionState(button->Button->SkillId)
-				!= SkillProductionState::Ready || status->HasPendingCast())
+			if (status->GetProductionReadyCount(button->Button->SkillId) <= 0
+				|| status->HasPendingCast())
 			{
 				continue;
 			}
@@ -2828,15 +2823,15 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 		int holdCount = 0;
 		for (SkillStatus* status : statuses)
 		{
-			const SkillProductionState state = status->GetProductionState(button->Button->SkillId);
-			Debug::Log("[SkillHold] unit=%s state=%d queue=%d ready=%d active=%d\n",
+			const bool activeFlag = status->IsProductionActive(button->Button->SkillId);
+			Debug::Log("[SkillHold] unit=%s queue=%d ready=%d active=%d held=%d nofunds=%d\n",
 				status->pTechno && status->pTechno->GetTechnoType()
 					? status->pTechno->GetTechnoType()->ID : "none",
-				static_cast<int>(state),
 				status->GetProductionOrderCount(button->Button->SkillId),
 				status->GetProductionReadyCount(button->Button->SkillId),
-				status->IsProductionActive(button->Button->SkillId) ? 1 : 0);
-			const bool activeFlag = status->IsProductionActive(button->Button->SkillId);
+				activeFlag ? 1 : 0,
+				status->IsProductionHeld(button->Button->SkillId) ? 1 : 0,
+				status->IsProductionNoFunds(button->Button->SkillId) ? 1 : 0);
 			if (status->IsProductionHeld(button->Button->SkillId))
 			{
 				hasHold = true;
@@ -2846,7 +2841,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			{
 				hasReady = true;
 			}
-			if (activeFlag || state == SkillProductionState::OnHoldNoFunds)
+			if (activeFlag || status->IsProductionNoFunds(button->Button->SkillId))
 			{
 				hasActive = true;
 				hasExecuting = true;
@@ -2860,9 +2855,8 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 		{
 			for (SkillStatus* status : statuses)
 			{
-				const SkillProductionState state = status->GetProductionState(button->Button->SkillId);
 				if (status->IsProductionActive(button->Button->SkillId)
-					|| state == SkillProductionState::OnHoldNoFunds)
+					|| status->IsProductionNoFunds(button->Button->SkillId))
 				{
 					status->SuspendProduction(button->Button->SkillId, true);
 				}
@@ -2876,49 +2870,37 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			Debug::Log("[SkillHold] production without hold, cancel refused\n");
 			return;
 		}
-		if (!hasHold)
-		{
-			if (hasReady)
-			{
-				for (SkillStatus* status : statuses)
-				{
-					if (status->GetProductionReadyCount(button->Button->SkillId) > 0)
-					{
-						Debug::Log("[SkillHold] cancel ready without production\n");
-						status->CancelProduction(button->Button->SkillId);
-						return;
-					}
-				}
-			}
-			Debug::Log("[SkillHold] nothing to hold or cancel\n");
-			return;
-		}
-for (SkillStatus* status : statuses)
+		for (SkillStatus* status : statuses)
 		{
 			if (status->GetProductionOrderCount(button->Button->SkillId) > 0)
 			{
 				Debug::Log("[SkillHold] cancel one queued\n");
-				status->CancelProduction(button->Button->SkillId);
+				status->CancelQueuedProduction(button->Button->SkillId);
 				return;
 			}
 		}
-		for (SkillStatus* status : statuses)
+		if (hasHold)
 		{
-			if (status->GetProductionReadyCount(button->Button->SkillId) > 0)
+			for (SkillStatus* status : statuses)
 			{
-				Debug::Log("[SkillHold] cancel one ready\n");
-				status->CancelProduction(button->Button->SkillId);
-				return;
+				if (status->IsProductionHeld(button->Button->SkillId))
+				{
+					Debug::Log("[SkillHold] cancel one held\n");
+					status->CancelProductionOrder(button->Button->SkillId);
+					return;
+				}
 			}
 		}
-		for (SkillStatus* status : statuses)
+		if (hasReady)
 		{
-			if (status->GetProductionState(button->Button->SkillId)
-				== SkillProductionState::OnHoldManual)
+			for (SkillStatus* status : statuses)
 			{
-				Debug::Log("[SkillHold] cancel one held\n");
-				status->CancelProduction(button->Button->SkillId);
-				return;
+				if (status->GetProductionReadyCount(button->Button->SkillId) > 0)
+				{
+					Debug::Log("[SkillHold] cancel one ready\n");
+					status->CancelProductionReady(button->Button->SkillId);
+					return;
+				}
 			}
 		}
 		Debug::Log("[SkillHold] nothing to hold or cancel\n");
@@ -3104,7 +3086,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
 		if (unitStatus && unitStatus->HasSkill(skillId)
-			&& unitStatus->GetProductionState(skillId) == SkillProductionState::Ready)
+			&& unitStatus->GetProductionReadyCount(skillId) > 0)
 		{
 			this->TargetingUnits.push_back(unit);
 		}
@@ -3114,7 +3096,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 		if (status && status->HasSkill(skillId)
-			&& status->GetProductionState(skillId) == SkillProductionState::Ready)
+			&& status->GetProductionReadyCount(skillId) > 0)
 		{
 			this->TargetingUnits.push_back(this->Subject);
 		}
