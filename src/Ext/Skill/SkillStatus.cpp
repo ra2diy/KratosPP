@@ -109,7 +109,7 @@ namespace
 void SkillStatus::Awake()
 {
 	RebuildRuntimes();
-	SkillUIManager::InvalidateGlobalPanel();
+	this->NotifyUIChanged();
 }
 
 void SkillStatus::OnUpdate()
@@ -144,6 +144,10 @@ void SkillStatus::OnUpdate()
 		if (runtime.Cooldown > 0)
 		{
 			--runtime.Cooldown;
+			if (runtime.Cooldown == 0)
+			{
+				this->NotifyUIChanged();
+			}
 		}
 
 		if (runtime.AutoCastEnabled && runtime.AutoCastTimer > 0)
@@ -161,7 +165,7 @@ void SkillStatus::OnUpdate()
 			{
 				++runtime.ChargeCount;
 				runtime.RechargeTimer = data->ChargeTime;
-				SkillUIManager::InvalidateGlobalPanel();
+				this->NotifyUIChanged();
 			}
 		}
 	}
@@ -516,7 +520,7 @@ void SkillStatus::Clean()
 	TechnoScript::Clean();
 	this->CancelPendingCast();
 	this->Runtimes.clear();
-	SkillUIManager::InvalidateGlobalPanel();
+	this->NotifyUIChanged();
 }
 
 void SkillStatus::RebuildRuntimes()
@@ -655,6 +659,12 @@ bool SkillStatus::IsReadyNextBlocked(uint64_t nextSkillId) const
 		}
 	}
 	return referenced;
+}
+bool SkillStatus::IsProductionHeld(uint64_t skillId) const
+{
+	auto it = this->Productions.find(skillId);
+	return it != this->Productions.end()
+		&& it->second.State == SkillProductionState::OnHoldManual;
 }
 bool SkillStatus::IsProductionActive(uint64_t skillId) const
 {
@@ -944,7 +954,7 @@ void SkillStatus::SuspendProduction(uint64_t skillId, bool manual)
 	}
 	auto& prod = it->second;
 	this->LogProductionState("suspend", skillId);
-	if (prod.State == SkillProductionState::Producing)
+	if (prod.State == SkillProductionState::Producing || prod.ProducingActive)
 	{
 		prod.ProducingActive = false;
 		prod.State = manual ? SkillProductionState::OnHoldManual
@@ -995,7 +1005,7 @@ void SkillStatus::CancelProduction(uint64_t skillId)
 				data->ID.c_str(), data->QueueName.c_str(),
 				static_cast<int>(queueIt->second.size()));
 			this->PlayEVA("EVA_Canceled");
-			SkillUIManager::InvalidateGlobalPanel();
+			this->NotifyUIChanged();
 			if (!this->IsProductionQueueBusy(data->QueueName))
 			{
 				this->StartNextInQueue(data->QueueName);
@@ -1011,25 +1021,34 @@ void SkillStatus::CancelProduction(uint64_t skillId)
 	}
 	auto& prod = it->second;
 	this->LogProductionState("cancel", skillId);
-	if (prod.State == SkillProductionState::Ready)
+	if (prod.ReadyCount > 0)
 	{
-		if (prod.ReadyCount > 0)
+		--prod.ReadyCount;
+		if (prod.TotalCost > 0 && this->pTechno && this->pTechno->Owner)
 		{
-			--prod.ReadyCount;
-			if (prod.TotalCost > 0 && this->pTechno && this->pTechno->Owner)
-			{
-				this->pTechno->Owner->GiveMoney(prod.TotalCost);
-			}
+			this->pTechno->Owner->GiveMoney(prod.TotalCost);
 		}
 		if (prod.ReadyCount <= 0)
 		{
 			prod.ReadyNextSkill = 0;
-			prod.State = SkillProductionState::Idle;
+			if (prod.State == SkillProductionState::Ready)
+			{
+				prod.State = SkillProductionState::Idle;
+			}
 		}
 		this->PlayEVA("EVA_Canceled");
+		this->NotifyUIChanged();
 		return;
 	}
 
+	if (prod.State == SkillProductionState::Ready)
+	{
+		prod.ReadyNextSkill = 0;
+		prod.State = SkillProductionState::Idle;
+		this->PlayEVA("EVA_Canceled");
+		this->NotifyUIChanged();
+		return;
+	}
 	if (prod.State == SkillProductionState::Producing
 		|| prod.State == SkillProductionState::OnHoldManual
 		|| prod.State == SkillProductionState::OnHoldNoFunds)
@@ -1137,7 +1156,7 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 					Debug::Log("[SkillCharge] production=%llu charge=%d\\n", static_cast<unsigned long long>(productionId), runtime->ChargeCount);
 				}
 			}
-			SkillUIManager::InvalidateGlobalPanel();
+			this->NotifyUIChanged();
 			if (prod.ReadyCount <= 0 && !prod.ProducingActive)
 			{
 				prod.State = SkillProductionState::Idle;
@@ -1696,6 +1715,11 @@ bool SkillStatus::HasSkill(uint64_t skillId) const
 	return this->Runtimes.find(skillId) != this->Runtimes.end();
 }
 
+void SkillStatus::NotifyUIChanged()
+{
+	++this->UIVersion;
+	SkillUIManager::InvalidateAllPanels();
+}
 bool SkillStatus::GrantSkill(const std::string& skill)
 {
 	SkillTypeData* data = SkillTypeRegistry::GetOrRegister(skill);
@@ -1717,7 +1741,7 @@ bool SkillStatus::GrantSkill(const std::string& skill)
 		}
 		this->Runtimes[data->Id] = runtime;
 	}
-	SkillUIManager::InvalidateGlobalPanel();
+	this->NotifyUIChanged();
 	return true;
 }
 
@@ -1733,7 +1757,7 @@ bool SkillStatus::GrantCommandSet(const std::string& commandSet)
 	{
 		this->GrantedCommandSets.push_back(commandSet);
 	}
-	SkillUIManager::InvalidateGlobalPanel();
+	this->NotifyUIChanged();
 	return true;
 }
 
@@ -1745,7 +1769,7 @@ bool SkillStatus::RevokeCommandSet(const std::string& commandSet)
 		return false;
 	}
 	this->GrantedCommandSets.erase(it);
-	SkillUIManager::InvalidateGlobalPanel();
+	this->NotifyUIChanged();
 	return true;
 }
 
@@ -1763,14 +1787,14 @@ bool SkillStatus::RevokeSkill(uint64_t skillId)
 	{
 		this->CancelPendingCast();
 	}
-	SkillUIManager::InvalidateGlobalPanel();
+	this->NotifyUIChanged();
 	return existed;
 }
 
 bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 {
 	this->Runtimes[skillId] = runtime;
-	SkillUIManager::InvalidateGlobalPanel();
+	this->NotifyUIChanged();
 	return true;
 }
 
@@ -1780,7 +1804,7 @@ void SkillStatus::SetSkillCooldown(uint64_t skillId, int cooldown)
 	if (runtime)
 	{
 		runtime->Cooldown = std::max(0, cooldown);
-		SkillUIManager::InvalidateGlobalPanel();
+		this->NotifyUIChanged();
 	}
 }
 
@@ -1792,7 +1816,7 @@ void SkillStatus::SetSkillCharges(uint64_t skillId, int charges)
 	{
 		const int maxCharges = std::max(0, data->MaxCharges);
 		runtime->ChargeCount = std::clamp(charges, 0, maxCharges);
-		SkillUIManager::InvalidateGlobalPanel();
+		this->NotifyUIChanged();
 	}
 }
 

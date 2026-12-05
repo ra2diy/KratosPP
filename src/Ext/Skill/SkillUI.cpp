@@ -871,8 +871,18 @@ bool SkillButton::Draw(bool forced)
 
 	if (isProduction)
 	{
-		const int total = totalOrders + totalActive + totalHeld;
-		RectangleStruct fullBounds = surface->GetRect();
+		const int heldForBadge = (totalOrders + totalActive + totalReady > 0)
+			? totalHeld : 0;
+		const int total = totalOrders + totalActive + heldForBadge;
+	static uint64_t badgeSkill = 0;
+	static int badgeTotal = -1;
+	if (badgeSkill != skillId || badgeTotal != total)
+	{
+		badgeSkill = skillId;
+		badgeTotal = total;
+		Debug::Log("[SkillBadge] orders=%d active=%d held=%d ready=%d display=%d\n",
+			totalOrders, totalActive, totalHeld, totalReady, total);
+	}		RectangleStruct fullBounds = surface->GetRect();
 		if (total > 1 || (total == 1 && totalActive == 0))
 		{
 			std::wstring count = std::to_wstring(total);
@@ -1420,6 +1430,13 @@ void SkillUIManager::RefreshHoverButton()
 
 void SkillUIManager::InvalidateGlobalPanel()
 {
+	SkillUIManager::Instance.GlobalDirty = true;
+}
+
+void SkillUIManager::InvalidateAllPanels()
+{
+	SkillUIManager::Instance.UnitDirty = true;
+	SkillUIManager::Instance.ExtraDirty = true;
 	SkillUIManager::Instance.GlobalDirty = true;
 }
 
@@ -2805,45 +2822,78 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 		}
 
 		bool hasActive = false;
+		bool hasExecuting = false;
 		bool hasHold = false;
+		bool hasReady = false;
 		int holdCount = 0;
 		for (SkillStatus* status : statuses)
 		{
 			const SkillProductionState state = status->GetProductionState(button->Button->SkillId);
-			Debug::Log("[SkillHold] state=%d queue=%d ready=%d active=%d\n",
+			Debug::Log("[SkillHold] unit=%s state=%d queue=%d ready=%d active=%d\n",
+				status->pTechno && status->pTechno->GetTechnoType()
+					? status->pTechno->GetTechnoType()->ID : "none",
 				static_cast<int>(state),
 				status->GetProductionOrderCount(button->Button->SkillId),
 				status->GetProductionReadyCount(button->Button->SkillId),
 				status->IsProductionActive(button->Button->SkillId) ? 1 : 0);
-			if (state == SkillProductionState::OnHoldManual)
+			const bool activeFlag = status->IsProductionActive(button->Button->SkillId);
+			if (status->IsProductionHeld(button->Button->SkillId))
 			{
 				hasHold = true;
 				++holdCount;
 			}
-			else if (state == SkillProductionState::Producing
-				|| state == SkillProductionState::OnHoldNoFunds)
+			if (status->GetProductionReadyCount(button->Button->SkillId) > 0)
+			{
+				hasReady = true;
+			}
+			if (activeFlag || state == SkillProductionState::OnHoldNoFunds)
 			{
 				hasActive = true;
+				hasExecuting = true;
 			}
 		}
-		Debug::Log("[SkillHold] active=%d hold=%d\n", hasActive ? 1 : 0, hasHold ? 1 : 0);
+		Debug::Log("[SkillHold] aggregate exec=%d active=%d hold=%d holdCount=%d ready=%d\n",
+			hasExecuting ? 1 : 0, hasActive ? 1 : 0, hasHold ? 1 : 0,
+			holdCount, hasReady ? 1 : 0);
 
-		if (hasActive)
+		if (hasExecuting)
 		{
 			for (SkillStatus* status : statuses)
 			{
 				const SkillProductionState state = status->GetProductionState(button->Button->SkillId);
-				if (state == SkillProductionState::Producing
+				if (status->IsProductionActive(button->Button->SkillId)
 					|| state == SkillProductionState::OnHoldNoFunds)
 				{
 					status->SuspendProduction(button->Button->SkillId, true);
 				}
 			}
-			Debug::Log("[SkillHold] suspend all active\n");
+			Debug::Log("[SkillHold] suspend all producing\n");
 			return;
 		}
 
-		for (SkillStatus* status : statuses)
+		if (hasActive && !hasHold)
+		{
+			Debug::Log("[SkillHold] production without hold, cancel refused\n");
+			return;
+		}
+		if (!hasHold)
+		{
+			if (hasReady)
+			{
+				for (SkillStatus* status : statuses)
+				{
+					if (status->GetProductionReadyCount(button->Button->SkillId) > 0)
+					{
+						Debug::Log("[SkillHold] cancel ready without production\n");
+						status->CancelProduction(button->Button->SkillId);
+						return;
+					}
+				}
+			}
+			Debug::Log("[SkillHold] nothing to hold or cancel\n");
+			return;
+		}
+for (SkillStatus* status : statuses)
 		{
 			if (status->GetProductionOrderCount(button->Button->SkillId) > 0)
 			{
