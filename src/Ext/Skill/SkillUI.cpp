@@ -1964,6 +1964,8 @@ void SkillUIManager::UpdateGlobalPanel()
 	{
 		this->GlobalUnitCount = unitCount;
 		this->GlobalDirty = true;
+		this->UnitDirty = true;
+		this->ExtraDirty = true;
 	}
 
 	if (!this->GlobalSetsRegistered)

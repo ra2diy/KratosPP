@@ -110,6 +110,7 @@ public:
 	void NotifyUIChanged();
 	void ReportUiChange(uint64_t skillId, SkillUiChangeKind kind, int oldValue, int newValue, const char* source, bool structural = false);
 	SkillAvailability EvaluateAvailability(const SkillTypeData* data);
+	SkillAvailability EvaluateAvailabilityRaw(const SkillTypeData* data);
 	SkillRuntime* GetRuntime(uint64_t skillId);
 	bool GrantSkill(const std::string& skill);
 	bool GrantCommandSet(const std::string& commandSet);

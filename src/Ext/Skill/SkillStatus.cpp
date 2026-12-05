@@ -2361,7 +2361,7 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 	return true;
 }
 
-SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
+SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data)
 {
 	if (!data || !this->pTechno || !this->pTechno->Owner)
 	{
@@ -2519,6 +2519,32 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 		return SkillAvailability::Disable;
 	}
 	return data->DefaultAvailability;
+}
+
+SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
+{
+	const SkillAvailability result = this->EvaluateAvailabilityRaw(data);
+	if (data)
+	{
+		SkillRuntime* runtime = this->GetRuntime(data->Id);
+		if (runtime)
+		{
+			const int oldValue = runtime->LastAvailability;
+			const int newValue = static_cast<int>(result);
+			if (oldValue != newValue)
+			{
+				runtime->LastAvailability = newValue;
+				if (oldValue >= 0)
+				{
+					const bool structural = oldValue == static_cast<int>(SkillAvailability::Hide)
+						|| newValue == static_cast<int>(SkillAvailability::Hide);
+					this->ReportUiChange(data->Id, SkillUiChangeKind::RequirementChange,
+						oldValue, newValue, "availability", structural);
+				}
+			}
+		}
+	}
+	return result;
 }
 
 bool SkillStatus::CanCast(uint64_t skillId)
