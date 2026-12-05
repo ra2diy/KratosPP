@@ -4336,6 +4336,8 @@ void SkillUIManager::ProcessTargetingInput()
 			return;
 		}
 
+		const SkillTypeData* data = SkillTypeRegistry::Get(this->TargetingSkill);
+		TechnoClass* selfCaster = nullptr;
 		uint8_t kind = this->TargetingKind;
 		CellClass* pCell = MapClass::Instance->GetCellAt(cell);
 		TargetClass target{};
@@ -4344,20 +4346,58 @@ void SkillUIManager::ProcessTargetingInput()
 			ObjectClass* object = pCell ? pCell->GetContent() : nullptr;
 			if (object)
 			{
-				TechnoClass* caster = this->TargetingUnits.empty()
-					? this->Subject
-					: this->TargetingUnits.front();
-				TechnoExt::ExtData* casterExt = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
-				SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
-				if (!casterStatus || !casterStatus->IsValidTarget(this->TargetingSkill, object))
+				TechnoClass* objectTechno = abstract_cast<TechnoClass*>(object);
+				bool clickedCaster = false;
+				for (TechnoClass* unit : this->TargetingUnits)
 				{
-					Debug::Log("[SkillUI] invalid target for skill\n");
-					leftWasDown = leftDown;
-					return;
+					if (unit == objectTechno)
+					{
+						clickedCaster = true;
+						break;
+					}
 				}
+				if (!clickedCaster)
+				{
+					for (TechnoClass* unit : this->SelectedUnits)
+					{
+						if (unit == objectTechno)
+						{
+							clickedCaster = true;
+							break;
+						}
+					}
+				}
+				if (clickedCaster && data)
+				{
+					if (!data->UseOnSelf)
+					{
+						PlaySkillFailSound(data);
+						this->TargetingWaitRelease = true;
+						this->SuppressNextClick = true;
+						leftWasDown = leftDown;
+						return;
+					}
+					selfCaster = objectTechno;
+					kind = 2;
+					target = TargetClass(objectTechno);
+				}
+				else
+				{
+					TechnoClass* caster = this->TargetingUnits.empty()
+						? this->Subject
+						: this->TargetingUnits.front();
+					TechnoExt::ExtData* casterExt = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
+					SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
+					if (!casterStatus || !casterStatus->IsValidTarget(this->TargetingSkill, object))
+					{
+						Debug::Log("[SkillUI] invalid target for skill\n");
+						leftWasDown = leftDown;
+						return;
+					}
 
-				kind = 2;
-				target = TargetClass(object);
+					kind = 2;
+					target = TargetClass(object);
+				}
 			}
 			else if (kind == 3)
 			{
@@ -4376,7 +4416,6 @@ void SkillUIManager::ProcessTargetingInput()
 			target = TargetClass(cell);
 		}
 
-		const SkillTypeData* data = SkillTypeRegistry::Get(this->TargetingSkill);
 		std::vector<TechnoClass*> casters{};
 		if (this->TargetingSingle)
 		{
@@ -4400,7 +4439,10 @@ void SkillUIManager::ProcessTargetingInput()
 		else
 		{
 			casters = this->TargetingUnits;
-			FilterCasterUnits(data, casters, cell);
+			if (kind != 0)
+			{
+				FilterCasterUnits(data, casters, cell);
+			}
 		}
 			if (casters.empty())
 			{
@@ -4432,9 +4474,18 @@ void SkillUIManager::ProcessTargetingInput()
 				continue;
 			}
 
+			CellStruct castCell = cell;
+			AbstractClass* castTarget = kind == 2
+				? static_cast<AbstractClass*>(pCell->GetContent()) : nullptr;
+			uint8_t castKind = kind;
+			if (selfCaster && unit == selfCaster)
+			{
+				castKind = 0;
+				castCell = CellClass::Coord2Cell(unit->GetCoords());
+				castTarget = unit;
+			}
 			SkillCastEvent::Raise(unit, this->TargetingSkill,
-				static_cast<SkillCastEvent::TargetKind>(kind), cell,
-				kind == 2 ? static_cast<AbstractClass*>(pCell->GetContent()) : nullptr);
+				static_cast<SkillCastEvent::TargetKind>(castKind), castCell, castTarget);
 			raised = true;
 		}
 		if (!raised)

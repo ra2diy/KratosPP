@@ -2763,7 +2763,9 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	const bool kindOk =
 		((data->Type == SkillType::Self || data->Type == SkillType::Production) && targetKind == 0)
 		|| (data->Type == SkillType::Target
-			&& (targetKind == 2 || (data->AllowGround && targetKind == 1)));
+			&& (targetKind == 2
+				|| (data->AllowGround && targetKind == 1)
+				|| (data->UseOnSelf && targetKind == 0)));
 	if (!kindOk)
 	{
 		Debug::Log("[Skill] [%s] cast ignored: target kind %d does not match TargetType\n",
@@ -2899,7 +2901,9 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	const bool kindOk =
 		((data->Type == SkillType::Self || data->Type == SkillType::Production) && targetKind == 0)
 		|| (data->Type == SkillType::Target
-			&& (targetKind == 2 || (data->AllowGround && targetKind == 1)));
+			&& (targetKind == 2
+				|| (data->AllowGround && targetKind == 1)
+				|| (data->UseOnSelf && targetKind == 0)));
 	if (!kindOk)
 	{
 		return;
