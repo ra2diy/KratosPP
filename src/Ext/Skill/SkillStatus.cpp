@@ -1345,6 +1345,8 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 				continue;
 			}
 			--prod.ReadyCount;
+			this->ReportUiChange(productionId, SkillUiChangeKind::ProductionPlace,
+				prod.ReadyCount + 1, prod.ReadyCount, "consume-ready");
 			SkillTypeData* productionData = SkillTypeRegistry::Get(productionId);
 			if (productionData && productionData->MaxCharges > 0)
 			{
