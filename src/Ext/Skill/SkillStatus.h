@@ -44,6 +44,7 @@ public:
 	virtual void Clean() override;
 
 	bool HasSkill(uint64_t skillId) const;
+	void NotifyUIChanged();
 	SkillAvailability EvaluateAvailability(const SkillTypeData* data);
 	SkillRuntime* GetRuntime(uint64_t skillId);
 	bool GrantSkill(const std::string& skill);
@@ -102,6 +103,7 @@ public:
 	int GetProductionReadyCount(uint64_t skillId) const;
 	int GetProductionOrderCount(uint64_t skillId) const;
 	bool IsProductionActive(uint64_t skillId) const;
+	bool IsProductionHeld(uint64_t skillId) const;
 	bool IsProductionQueueBusy(const std::string& queueName) const;
 	bool IsProductionQueueHeld(const std::string& queueName) const;
 	void StartNextInQueue(const std::string& queueName);
@@ -168,6 +170,7 @@ public:
 	int ActionLoopTimer = 0;
 	int ActionLoopInterval = 0;
 
+	uint64_t UIVersion = 0;
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	bool RuntimesInitialized = false;
 	std::vector<std::string> GrantedCommandSets{};

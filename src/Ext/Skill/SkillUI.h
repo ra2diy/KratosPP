@@ -92,6 +92,7 @@ public:
 		const std::vector<TechnoClass*>& units);
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void InvalidateGlobalPanel();
+	static void InvalidateAllPanels();
 
 	void OnButtonClick(SkillButton* button);
 	void OnButtonRightClick(SkillButton* button);
@@ -119,6 +120,8 @@ public:
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsRegistered = false;
 	bool GlobalDirty = true;
+	bool UnitDirty = true;
+	bool ExtraDirty = true;
 	int GlobalUnitCount = -1;
 	int GlobalReconcileTimer = 0;
 
