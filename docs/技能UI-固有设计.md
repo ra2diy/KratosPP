@@ -348,6 +348,10 @@ Hide -> 清空订阅和待处理报告
 非结构报告：
   无订阅 -> 不 Enqueue，不 Emit，不更新贡献
 
+UnitLifecycle：
+  必须先过 HasSubscription(unit)
+  无面板订阅 -> 不记录
+
 结构报告：
   始终放行，由面板重建处理
 ```
