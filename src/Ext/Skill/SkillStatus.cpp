@@ -3508,23 +3508,38 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			return;
 		}
 
-		if (data->ApproachTarget)
+		if (data->ApproachTarget && targetKind == 2)
 		{
-			// ApproachTarget=Yes means the direct target-cell move.
-			this->Pending.RangeApproach = true;
-			this->MoveToRange(cell, data->Range);
+			AbstractClass* approachTarget = target.As_Object();
+			if (!approachTarget || !this->StartEngineApproach(approachTarget))
+			{
+				this->CancelPendingCast();
+				Debug::Log("[Skill] [%s] no engine ApproachTarget entry\n", data->ID.c_str());
+			}
 			return;
 		}
 
-		AbstractClass* approachTarget = target.As_Object();
-		if (!approachTarget)
+		this->Pending.RangeApproach = true;
+		bool issued = false;
+		this->Pending.IssuingCommand = true;
+		if (targetKind == 2)
 		{
-			approachTarget = MapClass::Instance->GetCellAt(cell);
+			ObjectClass* object = target.As_Object()
+				? abstract_cast<ObjectClass*>(target.As_Object()) : nullptr;
+			issued = object && this->pTechno->ClickedMission(
+				Mission::Attack, object, nullptr, nullptr);
 		}
-		if (!this->StartEngineApproach(approachTarget))
+		else
+		{
+			CellClass* targetCell = MapClass::Instance->GetCellAt(cell);
+			issued = targetCell && this->pTechno->ClickedMission(
+				Mission::Attack, nullptr, targetCell, nullptr);
+		}
+		this->Pending.IssuingCommand = false;
+		if (!issued)
 		{
 			this->CancelPendingCast();
-			Debug::Log("[Skill] [%s] no engine ApproachTarget entry\n", data->ID.c_str());
+			Debug::Log("[Skill] [%s] no engine attack move\n", data->ID.c_str());
 		}
 		return;
 	}

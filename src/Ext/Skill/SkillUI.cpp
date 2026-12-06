@@ -397,6 +397,48 @@ static SkillStatus* FindNearestPendingCaster(const std::vector<TechnoClass*>& un
 	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(nearest);
 	return ext ? ext->GetScript<SkillStatus>() : nullptr;
 }
+static bool RetargetPendingCasters(const SkillTypeData* data,
+	const std::vector<TechnoClass*>& pool, uint8_t kind,
+	const CellStruct& cell, TargetClass target)
+{
+	if (!data || pool.empty())
+	{
+		return false;
+	}
+	std::vector<SkillStatus*> pending{};
+	for (TechnoClass* unit : pool)
+	{
+		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status && status->HasPendingCast())
+		{
+			pending.push_back(status);
+		}
+	}
+	if (pending.empty())
+	{
+		return false;
+	}
+	int retargeted = 0;
+	if (data->SelectCaster == SkillSelectCaster::All)
+	{
+		for (SkillStatus* status : pending)
+		{
+			RetargetPendingCaster(status, data, kind, cell, target);
+			++retargeted;
+		}
+	}
+	else
+	{
+		RetargetPendingCaster(pending.front(), data, kind, cell, target);
+		retargeted = 1;
+	}
+	Debug::Log("[SkillRetarget] skill=%s mode=%d pending=%d retargeted=%d cell=%d,%d\n",
+		data->ID.c_str(), static_cast<int>(data->SelectCaster),
+		static_cast<int>(pending.size()), retargeted, cell.X, cell.Y);
+	return retargeted > 0;
+}
+
 static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 	const std::vector<TechnoClass*>& pool, const CellStruct& cell, TechnoClass* exclude)
 {
@@ -5062,9 +5104,8 @@ void SkillUIManager::ProcessTargetingInput()
 			TechnoClass* chosen = ChooseCasterFromPool(data, this->TargetingPool, cell, nullptr);
 			if (!chosen)
 			{
-				if (SkillStatus* pending = FindNearestPendingCaster(this->TargetingPool, cell))
+				if (RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
 				{
-					RetargetPendingCaster(pending, data, kind, cell, target);
 					this->TargetingWaitRelease = true;
 					this->SuppressNextClick = true;
 					return;
@@ -5087,9 +5128,8 @@ void SkillUIManager::ProcessTargetingInput()
 		Debug::Log("[SkillTarget] casters=%d\n", static_cast<int>(casters.size()));
 			if (casters.empty())
 			{
-				if (SkillStatus* pending = FindNearestPendingCaster(this->TargetingPool, cell))
+				if (RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
 				{
-					RetargetPendingCaster(pending, data, kind, cell, target);
 					this->TargetingWaitRelease = true;
 					this->SuppressNextClick = true;
 					return;
@@ -5115,7 +5155,8 @@ void SkillUIManager::ProcessTargetingInput()
 
 			CellStruct castCell = cell;
 			AbstractClass* castTarget = kind == 2
-				? static_cast<AbstractClass*>(pCell->GetContent()) : nullptr;
+				? static_cast<AbstractClass*>(pCell->GetContent())
+				: static_cast<AbstractClass*>(pCell);
 			uint8_t castKind = kind;
 			if (selfCaster && unit == selfCaster)
 			{
@@ -5129,9 +5170,8 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 		if (!raised)
 		{
-			if (SkillStatus* pending = FindNearestPendingCaster(this->TargetingPool, cell))
+			if (RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
 			{
-				RetargetPendingCaster(pending, data, kind, cell, target);
 				this->TargetingWaitRelease = true;
 				this->SuppressNextClick = true;
 				return;
