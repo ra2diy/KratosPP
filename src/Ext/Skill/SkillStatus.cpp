@@ -1963,9 +1963,8 @@ void SkillStatus::NotifyUIChanged()
 void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 	int oldValue, int newValue, const char* source, bool structural)
 {
-	SkillUiReport::Emit(this->pTechno, skillId, kind, oldValue, newValue,
-		0, 0, structural, source);
-	SkillUIManager::OnSkillChanged(this->pTechno, skillId);
+	SkillUIManager::EnqueueReport(this->pTechno, skillId,
+		static_cast<uint8_t>(kind), oldValue, newValue, structural, source);
 }
 
 void SkillStatus::CheckCostReports(int availableMoney)
@@ -2333,6 +2332,19 @@ void SkillStatus::SetSkillCharges(uint64_t skillId, int charges)
 		const int oldValue = runtime->ChargeCount;
 		const int newValue = std::clamp(charges, 0, maxCharges);
 		runtime->ChargeCount = newValue;
+		if (newValue < maxCharges)
+		{
+			if (runtime->RechargeTimer <= 0)
+			{
+				runtime->RechargeTimer = data->ChargeTime;
+			}
+			runtime->ChargeExpire = runtime->RechargeTimer > 0
+				? static_cast<int>(SkillPerf::Frames) + runtime->RechargeTimer : 0;
+		}
+		else
+		{
+			runtime->ChargeExpire = 0;
+		}
 		if (oldValue != newValue)
 		{
 			this->ReportUiChange(skillId,
@@ -2622,7 +2634,11 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 		if (runtime->ChargeCount < data->MaxCharges && runtime->RechargeTimer <= 0)
 		{
 			runtime->RechargeTimer = data->ChargeTime;
-			runtime->ChargeExpire = static_cast<int>(SkillPerf::Frames) + runtime->RechargeTimer;
+		}
+		if (runtime->ChargeCount < data->MaxCharges)
+		{
+			runtime->ChargeExpire = runtime->RechargeTimer > 0
+				? static_cast<int>(SkillPerf::Frames) + runtime->RechargeTimer : 0;
 		}
 		this->ReportUiChange(data->Id, SkillUiChangeKind::ChargeSpend,
 			oldCharges, runtime->ChargeCount, "pay-charge");

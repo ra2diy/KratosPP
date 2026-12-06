@@ -302,9 +302,13 @@ SkillRuntime::AutoCastEnabled    单位 x 技能的开关
 
 ```text
 ReportUiChange
+  -> EnqueueReport(unit, skillId)
+  -> 本帧队列按 unit + skill 合并
+  -> Update 开头 FlushReports
+  -> SkillUiReport::Emit
   -> OnSkillChanged(unit, skillId)
   -> 更新该单位 contribution
-  -> 更新面板 aggregate
+  -> 刷新该单位所属按钮
 ```
 
 结构变化才重建面板：
@@ -317,6 +321,44 @@ RequirementChange
 ```
 
 生产、冷却、充能、队列、autocast、cost 变化不整面板重建。
+
+## 10.1 订阅与报告过滤
+
+订阅按以下层级建立：
+
+```text
+unit -> skillId -> { panelId, group }
+```
+
+注册来源：
+
+```text
+UnitPanel / ExtraPanel / TypedPanels / GlobalPanels
+每个可用按钮的 button->Units
+```
+
+规则：
+
+```text
+面板激活 -> 注册自己的 unit + skill
+ClearPanel -> 精确注销该 panelId
+Hide -> 清空订阅和待处理报告
+面板/GlobalPanel 重建 -> 重建订阅
+
+非结构报告：
+  无订阅 -> 不 Enqueue，不 Emit，不更新贡献
+
+结构报告：
+  始终放行，由面板重建处理
+```
+
+报告队列：
+
+```text
+同一 unit + skill 本帧只保留一条
+structural 会覆盖成强制处理
+Flush 前再次检查订阅，避免面板在排队后隐藏
+```
 
 ## 11. 绝对到期
 
@@ -338,9 +380,8 @@ remain = max(0, expire - now)
 ```text
 没有最小堆，只有绝对时间字段
 CooldownExpire / ChargeExpire 尚未序列化，读档后可能丢失 gclock
-没有订阅表（无订阅不报告）
 值变化仍可能触发部分全量重建
 GlobalPanel 仍有 60 帧兜底
 ```
 
-这些属于后续阶段，不要用局部补丁绕开本文规则。
+订阅与报告队列已经在 P4 完成；剩余性能项属于 P5/P6。

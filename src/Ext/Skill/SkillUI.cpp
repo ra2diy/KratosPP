@@ -542,6 +542,146 @@ namespace
 
 }
 
+uint64_t SkillUIManager::EnsurePanelId(SkillPanel& panel)
+{
+	if (!panel.Id)
+	{
+		panel.Id = this->NextPanelId++;
+	}
+	return panel.Id;
+}
+
+void SkillUIManager::RegisterPanelSubscriptions(SkillPanel& panel)
+{
+	if (!panel.Set)
+	{
+		return;
+	}
+	const uint64_t panelId = this->EnsurePanelId(panel);
+	for (SkillButton* button : panel.Buttons)
+	{
+		if (!button || !button->Button || button->Disabled
+			|| button->Button->Action != CommandAction::CastSkill
+			|| !button->Button->SkillId)
+		{
+			continue;
+		}
+		for (TechnoClass* unit : button->Units)
+		{
+			if (!unit)
+			{
+				continue;
+			}
+			auto& refs = this->Subscriptions[unit][button->Button->SkillId];
+			const bool exists = std::any_of(refs.begin(), refs.end(),
+				[&](const SubscriptionRef& ref) { return ref.PanelId == panelId; });
+			if (!exists)
+			{
+				refs.push_back(SubscriptionRef{ panelId, panel.Type });
+			}
+		}
+	}
+}
+
+void SkillUIManager::UnregisterPanelSubscriptions(SkillPanel& panel)
+{
+	if (!panel.Id)
+	{
+		return;
+	}
+	const uint64_t panelId = panel.Id;
+	for (auto unitIt = this->Subscriptions.begin(); unitIt != this->Subscriptions.end();)
+	{
+		for (auto skillIt = unitIt->second.begin(); skillIt != unitIt->second.end();)
+		{
+			auto& refs = skillIt->second;
+			refs.erase(std::remove_if(refs.begin(), refs.end(),
+				[&](const SubscriptionRef& ref) { return ref.PanelId == panelId; }),
+				refs.end());
+			skillIt = refs.empty() ? unitIt->second.erase(skillIt) : std::next(skillIt);
+		}
+		unitIt = unitIt->second.empty() ? this->Subscriptions.erase(unitIt) : std::next(unitIt);
+	}
+}
+
+bool SkillUIManager::ShouldReport(TechnoClass* unit, uint64_t skillId)
+{
+	if (!unit || !skillId)
+	{
+		return false;
+	}
+	auto unitIt = SkillUIManager::Instance.Subscriptions.find(unit);
+	if (unitIt == SkillUIManager::Instance.Subscriptions.end())
+	{
+		return false;
+	}
+	auto skillIt = unitIt->second.find(skillId);
+	return skillIt != unitIt->second.end() && !skillIt->second.empty();
+}
+
+void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
+	int oldValue, int newValue, bool structural, const char* source)
+{
+	if (!unit)
+	{
+		return;
+	}
+	if (!structural && !SkillUIManager::ShouldReport(unit, skillId))
+	{
+		return;
+	}
+	for (SkillUiPendingReport& report : SkillUIManager::Instance.PendingReports)
+	{
+		if (report.Unit == unit && report.SkillId == skillId)
+		{
+			report.Kind = kind;
+			report.NewValue = newValue;
+			report.Structural = report.Structural || structural;
+			report.Source = source;
+			return;
+		}
+	}
+	SkillUIManager::Instance.PendingReports.push_back(
+		SkillUiPendingReport{ unit, skillId, kind, oldValue, newValue, structural, source });
+}
+
+void SkillUIManager::FlushReports()
+{
+	if (this->PendingReports.empty())
+	{
+		return;
+	}
+	std::vector<SkillUiPendingReport> pending = std::move(this->PendingReports);
+	this->PendingReports.clear();
+	for (const SkillUiPendingReport& report : pending)
+	{
+		if (!report.Structural && !ShouldReport(report.Unit, report.SkillId))
+		{
+			continue;
+		}
+		SkillUiReport::Emit(report.Unit, report.SkillId,
+			static_cast<SkillUiChangeKind>(report.Kind),
+			report.OldValue, report.NewValue, 0, 0,
+			report.Structural, report.Source);
+		OnSkillChanged(report.Unit, report.SkillId);
+	}
+}
+
+void SkillUIManager::RebuildSubscriptions()
+{
+	this->Subscriptions.clear();
+	this->RegisterPanelSubscriptions(this->UnitPanel);
+	this->RegisterPanelSubscriptions(this->ExtraPanel);
+	for (SkillPanel& panel : this->TypedPanels)
+	{
+		this->RegisterPanelSubscriptions(panel);
+	}
+	for (SkillPanel& panel : this->GlobalPanels)
+	{
+		this->RegisterPanelSubscriptions(panel);
+	}
+}
+
 void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
 {
 	if (!unit || !skillId)
@@ -1600,6 +1740,8 @@ void SkillUIManager::InitIO()
 void SkillUIManager::Hide()
 {
 	this->Visible = false;
+	this->Subscriptions.clear();
+	this->PendingReports.clear();
 	this->Subject = nullptr;
 	this->ActiveGroupType = nullptr;
 	this->ActiveUnits.clear();
@@ -1788,6 +1930,7 @@ void SkillUIManager::InvalidateAllPanels()
 
 void SkillUIManager::ClearPanel(SkillPanel& panel)
 {
+	this->UnregisterPanelSubscriptions(panel);
 	panel.CastCache.clear();
 	panel.Aggregates.clear();
 	for (SkillButton* button : panel.Buttons)
@@ -2289,11 +2432,13 @@ this->GlobalDirty = false;
 	{
 		SkillPerf::GlobalUnitsScanned += panel.Units.size();
 	}
+	this->RebuildSubscriptions();
 }
 
 void SkillUIManager::Update()
 {
 	++SkillPerf::Frames;
+	this->FlushReports();
 	if (SkillPerf::Frames % 100 == 0)
 	{
 		Debug::Log("[Perf] frame=%llu selScan=%llu statusCalls=%llu statusTicks=%llu panelBuilds=%llu anyCalls=%llu anyUnits=%llu globalRebuilds=%llu globalUnits=%llu statusUs=%llu uiUs=%llu drawUs=%llu\n",
@@ -2927,6 +3072,7 @@ void SkillUIManager::Update()
 	this->ClearPanel(this->ExtraPanel);
 	this->Subject = subject;
 	this->Visible = true;
+	this->RebuildSubscriptions();
 }
 
 void SkillUIManager::OnButtonClick(SkillButton* button)

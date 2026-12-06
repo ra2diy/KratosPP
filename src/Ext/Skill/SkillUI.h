@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <GadgetClass.h>
 #include <TechnoClass.h>
@@ -108,6 +109,7 @@ struct SkillContribution
 
 struct SkillPanel
 {
+	uint64_t Id = 0;
 	std::string Type{};
 	CommandSetData* Set = nullptr;
 	SkillBar* Bar = nullptr;
@@ -116,6 +118,17 @@ struct SkillPanel
 	std::vector<TechnoClass*> Units{};
 	std::unordered_map<uint64_t, bool> CastCache{};
 	std::unordered_map<uint64_t, SkillAggregate> Aggregates{};
+};
+
+struct SkillUiPendingReport
+{
+	TechnoClass* Unit = nullptr;
+	uint64_t SkillId = 0;
+	uint8_t Kind = 0;
+	int OldValue = 0;
+	int NewValue = 0;
+	bool Structural = false;
+	const char* Source = nullptr;
 };
 
 class SkillUIManager
@@ -140,6 +153,11 @@ public:
 	bool RefreshPanel(SkillPanel& panel, CommandSetData* set, SkillStatus* status,
 		TechnoClass* subject, const std::vector<TechnoClass*>& units);
 	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId);
+	static bool ShouldReport(TechnoClass* unit, uint64_t skillId);
+	static void EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
+		int oldValue, int newValue, bool structural, const char* source);
+	void FlushReports();
+	void RebuildSubscriptions();
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void InvalidateGlobalPanel();
 	static void InvalidateAllPanels();
@@ -213,14 +231,28 @@ public:
 
 private:
 	friend class SkillButton;
+
+	struct SubscriptionRef
+	{
+		uint64_t PanelId = 0;
+		std::string Group{};
+	};
+
 	void Hide();
 	void EnsureDynamicPanel(SkillPanel& panel);
 	SkillStatus* GetSubjectStatus() const;
+	uint64_t EnsurePanelId(SkillPanel& panel);
+	void RegisterPanelSubscriptions(SkillPanel& panel);
+	void UnregisterPanelSubscriptions(SkillPanel& panel);
 	void EnsureContributions(const std::vector<TechnoClass*>& units);
 	void RescanContributions(const std::vector<TechnoClass*>& units);
 	SkillAggregate BuildAggregate(const std::vector<TechnoClass*>& units, uint64_t skillId) const;
 
 	std::vector<SkillContribution> Contributions{};
 	std::vector<TechnoClass*> ContributionUnits{};
+	std::unordered_map<TechnoClass*,
+		std::unordered_map<uint64_t, std::vector<SubscriptionRef>>> Subscriptions{};
+	std::vector<SkillUiPendingReport> PendingReports{};
+	uint64_t NextPanelId = 1;
 	bool ContributionsDirty = true;
 };
