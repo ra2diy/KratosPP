@@ -542,6 +542,86 @@ namespace
 
 }
 
+void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
+{
+	if (!unit || !skillId)
+	{
+		return;
+	}
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (!status || !status->HasSkill(skillId))
+	{
+		return;
+	}
+	SkillRuntime* runtime = status->GetRuntime(skillId);
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!runtime || !data)
+	{
+		return;
+	}
+	SkillContribution contribution{};
+	contribution.Unit = unit;
+	contribution.SkillId = skillId;
+	contribution.Visible = status->IsVisible(skillId);
+	contribution.CanCast = contribution.Visible && status->CanCast(skillId);
+	contribution.Charges = runtime->ChargeCount;
+	contribution.Cooldown = runtime->Cooldown;
+	contribution.ChargeTimer = runtime->RechargeTimer;
+	contribution.Production = data->Type == SkillType::Production;
+	if (contribution.Production)
+	{
+		contribution.Orders = status->GetProductionOrderCount(skillId);
+		contribution.Active = status->IsProductionActive(skillId) ? 1 : 0;
+		contribution.Held = status->IsProductionHeld(skillId) ? 1 : 0;
+		contribution.NoFunds = status->IsProductionNoFunds(skillId) ? 1 : 0;
+		contribution.Ready = status->GetProductionReadyCount(skillId);
+		contribution.Progress = status->GetProductionProgress(skillId);
+		contribution.ProductionDuration = data->ProductionDuration;
+	}
+	auto existing = std::find_if(SkillUIManager::Instance.Contributions.begin(),
+		SkillUIManager::Instance.Contributions.end(),
+		[&](const SkillContribution& item)
+		{
+			return item.Unit == unit && item.SkillId == skillId;
+		});
+	if (existing != SkillUIManager::Instance.Contributions.end())
+	{
+		*existing = contribution;
+	}
+	else
+	{
+		SkillUIManager::Instance.Contributions.push_back(contribution);
+	}
+
+	auto updatePanel = [&](SkillPanel& panel)
+	{
+		if (std::find(panel.Units.begin(), panel.Units.end(), unit) == panel.Units.end())
+		{
+			return;
+		}
+		const SkillAggregate aggregate =
+			SkillUIManager::Instance.BuildAggregate(panel.Units, skillId);
+		panel.Aggregates[skillId] = aggregate;
+		for (SkillButton* button : panel.Buttons)
+		{
+			if (button && button->Button && button->Button->SkillId == skillId)
+			{
+				button->CastDisabled = !aggregate.CanCast;
+			}
+		}
+	};
+	updatePanel(SkillUIManager::Instance.UnitPanel);
+	for (SkillPanel& panel : SkillUIManager::Instance.TypedPanels)
+	{
+		updatePanel(panel);
+	}
+	for (SkillPanel& panel : SkillUIManager::Instance.GlobalPanels)
+	{
+		updatePanel(panel);
+	}
+}
+
 void SkillUIManager::EnsureContributions(const std::vector<TechnoClass*>& units)
 {
 	bool changed = this->ContributionsDirty || units.size() != this->ContributionUnits.size();
@@ -628,7 +708,9 @@ SkillAggregate SkillUIManager::BuildAggregate(
 		aggregate.Visible = aggregate.Visible || contribution.Visible;
 		aggregate.CanCast = aggregate.CanCast || contribution.CanCast;
 		aggregate.TotalCharges += contribution.Charges;
-		aggregate.TotalOrders += contribution.Orders;
+		const int inFlight = (contribution.Active > 0 || contribution.Held > 0
+			|| contribution.NoFunds > 0) ? 1 : 0;
+		aggregate.TotalOrders += contribution.Orders + inFlight;
 		aggregate.TotalActive += contribution.Active;
 		aggregate.TotalHeld += contribution.Held;
 		aggregate.TotalNoFunds += contribution.NoFunds;
@@ -643,7 +725,9 @@ SkillAggregate SkillUIManager::BuildAggregate(
 		{
 			aggregate.MinChargeTimer = contribution.ChargeTimer;
 		}
-		if (contribution.Production && contribution.Orders > 0)
+		if (contribution.Production
+			&& (contribution.Orders > 0 || contribution.Active > 0
+				|| contribution.Held > 0 || contribution.NoFunds > 0))
 		{
 			const int duration = std::max(1, contribution.ProductionDuration);
 			const int remain = std::clamp(duration - contribution.Progress, 0, duration);
@@ -733,159 +817,73 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
-	int totalCharges = runtime ? runtime->ChargeCount : 0;
-	std::vector<TechnoClass*> localUnits{};
-	const std::vector<TechnoClass*>* unitList = nullptr;
-	if (this->GlobalPanel && !this->Units.empty())
-	{
-		unitList = &this->Units;
-	}
-	else
-	{
-		unitList = &(SkillUIManager::Instance.SelectedUnits.empty()
-			? SkillUIManager::Instance.ActiveUnits : SkillUIManager::Instance.SelectedUnits);
-	}
-	const SkillDrawData* drawData = nullptr;
+	const SkillAggregate* aggregate = nullptr;
 	if (this->Panel)
 	{
-		auto it = this->Panel->DrawCache.find(skillId);
-		if (it != this->Panel->DrawCache.end())
+		auto it = this->Panel->Aggregates.find(skillId);
+		if (it != this->Panel->Aggregates.end())
 		{
-			drawData = &it->second;
+			aggregate = &it->second;
 		}
 	}
-	if (drawData)
-	{
-		totalCharges = drawData->TotalCharges;
-	}
-	if (!drawData && cast && skill && skill->MaxCharges > 0)
-	{
-		const std::vector<TechnoClass*>& chargeUnits = *unitList;
-		int sum = 0;
-		for (TechnoClass* unit : chargeUnits)
-		{
-			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(skillId) : nullptr;
-			if (unitRuntime)
-			{
-				sum += unitRuntime->ChargeCount;
-			}
-		}
-		totalCharges = sum;
-	}
+	int totalCharges = aggregate ? aggregate->TotalCharges : (runtime ? runtime->ChargeCount : 0);
 	const bool noCharges = cast && skill && skill->MaxCharges > 0 && totalCharges <= 0;
 	const bool isProduction = cast && skill && skill->Type == SkillType::Production;
-	SkillProductionState prodState = isProduction
-		? status->GetProductionState(skillId) : SkillProductionState::Idle;
-
-	int totalOrders = 0;
-	int totalActive = 0;
-	int totalHeld = 0;
-	int totalNoFunds = 0;
-	int totalReady = 0;
-	if (!drawData && isProduction)
+	SkillProductionState prodState = aggregate
+		? aggregate->ProdState : SkillProductionState::Idle;
+	const bool productionBuilding = isProduction
+		&& (prodState == SkillProductionState::Producing
+			|| prodState == SkillProductionState::OnHoldManual
+			|| prodState == SkillProductionState::OnHoldNoFunds);
+	int totalOrders = aggregate ? aggregate->TotalOrders : 0;
+	int totalActive = aggregate ? aggregate->TotalActive : 0;
+	int totalHeld = aggregate ? aggregate->TotalHeld : 0;
+	int totalNoFunds = aggregate ? aggregate->TotalNoFunds : 0;
+	int totalReady = aggregate ? aggregate->TotalReady : 0;
+	int productionRemain = aggregate ? aggregate->ProductionRemain : -1;
+	int productionDuration = aggregate ? aggregate->ProductionDuration : 0;
+	int chargeRemain = aggregate ? aggregate->MinChargeTimer : -1;
+	int chargeDuration = skill ? skill->ChargeTime : 0;
+	int cooldownRemain = aggregate ? aggregate->MinCooldown : -1;
+	int cooldownDuration = skill ? skill->Cooldown : 0;
+	int indicatorRemain = std::max(chargeRemain, cooldownRemain);
+	int indicatorDuration = chargeRemain >= cooldownRemain ? chargeDuration : cooldownDuration;
+	if (productionRemain >= 0)
 	{
-		const std::vector<TechnoClass*>& units = *unitList;
-		for (TechnoClass* unit : units)
-		{
-			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (!unitStatus || !unitStatus->HasSkill(skillId))
-			{
-				continue;
-			}
-			totalOrders += unitStatus->GetProductionOrderCount(skillId);
-			if (unitStatus->HasProductionOrder(skillId))
-			{
-				++totalOrders;
-			}
-			if (unitStatus->IsProductionActive(skillId))
-			{
-				++totalActive;
-			}
-			if (unitStatus->IsProductionHeld(skillId))
-			{
-				++totalHeld;
-			}
-			if (unitStatus->IsProductionNoFunds(skillId))
-			{
-				++totalNoFunds;
-			}
-			totalReady += unitStatus->GetProductionReadyCount(skillId);
-		}
-		if (isProduction)
-		{
-			if (totalHeld > 0)
-			{
-				prodState = SkillProductionState::OnHoldManual;
-			}
-			else if (totalActive > 0)
-			{
-				prodState = SkillProductionState::Producing;
-			}
-			else if (totalNoFunds > 0)
-			{
-				prodState = SkillProductionState::OnHoldNoFunds;
-			}
-			else if (totalReady > 0)
-			{
-				prodState = SkillProductionState::Ready;
-			}
-		}
+		indicatorRemain = productionRemain;
+		indicatorDuration = productionDuration;
 	}
-
-	if (drawData && isProduction)
-	{
-		totalOrders = drawData->TotalOrders;
-		totalActive = drawData->TotalActive;
-		totalHeld = drawData->TotalHeld;
-		totalNoFunds = drawData->TotalNoFunds;
-		totalReady = drawData->TotalReady;
-		prodState = drawData->ProdState;
-	}
-
 	DSurface* surface = DSurface::Composite;
+	if (!surface)
+	{
+		return false;
+	}
 	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
 	surface->FillRect(&rect, Drawing::RGB_To_Int(32, 32, 32));
-
-	bool drewIcon = false;
-
 	if (!this->Button->Icon.empty())
 	{
 		if (!this->Button->IconSHPLoaded)
 		{
 			this->Button->IconSHPLoaded = true;
 			this->Button->IconSHP = FileSystem::LoadSHPFile(this->Button->Icon.c_str());
-			if (!this->Button->IconSHP)
-			{
-				Debug::Log("[CommandButton] SHP icon [%s] not found for [%s]\n",
-					this->Button->Icon.c_str(), this->Button->ID.c_str());
-			}
 		}
 		if (this->Button->IconSHP)
 		{
 			Point2D location{ this->X, this->Y };
 			RectangleStruct bounds = surface->GetRect();
-			surface->DrawSHP(FileSystem::CAMEO_PAL, this->Button->IconSHP, this->Button->IconFrame,
-				&location, &bounds, BlitterFlags::bf_400, 0, 0,
-				ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
-			drewIcon = true;
+			surface->DrawSHP(FileSystem::CAMEO_PAL, this->Button->IconSHP,
+				this->Button->IconFrame, &location, &bounds,
+				BlitterFlags::bf_400, 0, 0, ZGradient::Ground, 1000,
+				0, nullptr, 0, 0, 0);
 		}
 	}
-
-	if (!drewIcon && !this->Button->IconPCX.empty())
+	else if (!this->Button->IconPCX.empty())
 	{
 		if (!this->Button->IconLoaded)
 		{
 			this->Button->IconLoaded = true;
 			PCX::Instance->LoadFile(this->Button->IconPCX.c_str());
 			this->Button->IconSurface = PCX::Instance->GetSurface(this->Button->IconPCX.c_str());
-			if (!this->Button->IconSurface)
-			{
-				Debug::Log("[CommandButton] PCX icon [%s] not found for [%s]\n",
-					this->Button->IconPCX.c_str(), this->Button->ID.c_str());
-			}
 		}
 		if (this->Button->IconSurface)
 		{
@@ -893,7 +891,6 @@ bool SkillButton::Draw(bool forced)
 			PCX::Instance->BlitToSurface(&iconRect, surface, this->Button->IconSurface);
 		}
 	}
-
 	const bool castBlocked = cast && this->CastDisabled;
 	if (noCharges || castBlocked)
 	{
@@ -906,94 +903,47 @@ bool SkillButton::Draw(bool forced)
 		{
 			Point2D location{ this->X, this->Y };
 			RectangleStruct bounds = surface->GetRect();
-			surface->DrawSHP(FileSystem::SIDEBAR_PAL, darken, 0,
-				&location, &bounds, BlitterFlags::bf_400 | BlitterFlags::Darken,
-				0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+			surface->DrawSHP(FileSystem::SIDEBAR_PAL, darken, 0, &location, &bounds,
+				BlitterFlags::bf_400 | BlitterFlags::Darken, 0, 0,
+				ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
 		}
 	}
-
-	int productionRemain = -1;
-	int productionDuration = 0;
-	if (!drawData && isProduction)
+	if (productionBuilding)
 	{
-		for (TechnoClass* unit : *unitList)
+		int liveRemain = -1;
+		int liveDuration = productionDuration;
+		for (TechnoClass* unit : this->Units)
 		{
-			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (!unitStatus || !unitStatus->HasProductionOrder(skillId))
+			TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
+			if (!unitStatus || !unitStatus->HasSkill(skillId))
 			{
 				continue;
 			}
-			productionDuration = std::max(1, skill->ProductionDuration);
-			productionRemain = std::clamp(
-				productionDuration - unitStatus->GetProductionProgress(skillId),
-				0, productionDuration);
-			break;
-		}
-	}
-	if (drawData)
-	{
-		productionRemain = drawData->ProductionRemain;
-		productionDuration = drawData->ProductionDuration;
-	}
-
-	int chargeRemain = -1;
-	int chargeDuration = 0;
-	int cooldownRemain = -1;
-	int cooldownDuration = 0;
-	if (!drawData && cast && skill)
-	{
-		for (TechnoClass* unit : *unitList)
-		{
-			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(skillId) : nullptr;
-			if (!unitRuntime)
+			if (!unitStatus->IsProductionActive(skillId)
+				&& !unitStatus->IsProductionHeld(skillId)
+				&& !unitStatus->IsProductionNoFunds(skillId)
+				&& !unitStatus->HasProductionOrder(skillId))
 			{
 				continue;
 			}
-			if (skill->MaxCharges > 0 && skill->ChargeTime > 0
-				&& unitRuntime->ChargeCount < skill->MaxCharges)
+			const int duration = std::max(1, skill->ProductionDuration);
+			const int progress = std::clamp(unitStatus->GetProductionProgress(skillId), 0, duration);
+			const int remain = std::clamp(duration - progress, 0, duration);
+			if (liveRemain < 0 || remain < liveRemain)
 			{
-				const int remain = std::max(0, unitRuntime->RechargeTimer);
-				if (chargeRemain < 0 || remain < chargeRemain)
-				{
-					chargeRemain = remain;
-				}
-				chargeDuration = skill->ChargeTime;
-			}
-			if (skill->Cooldown > 0 && unitRuntime->Cooldown > 0
-				&& (cooldownRemain < 0 || unitRuntime->Cooldown < cooldownRemain))
-			{
-				cooldownRemain = unitRuntime->Cooldown;
-				cooldownDuration = std::max(skill->Cooldown, unitRuntime->Cooldown);
+				liveRemain = remain;
+				liveDuration = duration;
 			}
 		}
-	}
-	if (drawData)
-	{
-		chargeRemain = drawData->ChargeRemain;
-		chargeDuration = drawData->ChargeDuration;
-		cooldownRemain = drawData->CooldownRemain;
-		cooldownDuration = drawData->CooldownDuration;
-	}
-	if (chargeRemain == 0)
-	{
-		chargeRemain = -1;
-	}
-	if (cooldownRemain == 0)
-	{
-		cooldownRemain = -1;
+		if (liveRemain >= 0)
+		{
+			productionRemain = liveRemain;
+			productionDuration = liveDuration;
+		}
 	}
 
-	int indicatorRemain = std::max(chargeRemain, cooldownRemain);
-	int indicatorDuration = chargeRemain >= cooldownRemain ? chargeDuration : cooldownDuration;
-	if (productionRemain >= 0)
-	{
-		indicatorRemain = productionRemain;
-		indicatorDuration = productionDuration;
-	}
-	if (indicatorRemain >= 0 && indicatorDuration > 0)
+	if (productionBuilding)
 	{
 		static SHPStruct* clockSHP = nullptr;
 		static bool clockChecked = false;
@@ -1001,21 +951,16 @@ bool SkillButton::Draw(bool forced)
 		{
 			clockChecked = true;
 			clockSHP = FileSystem::LoadSHPFile("gclock2.shp");
-			if (!clockSHP)
-			{
-				Debug::Log("[CommandButton] gclock2.shp not found, charge/cooldown clock disabled\n");
-			}
 		}
-
 		if (clockSHP && clockSHP->Frames > 1)
 		{
-			const int remain = std::clamp(indicatorRemain, 0, indicatorDuration);
-			const float progress = 1.0f - static_cast<float>(remain) / static_cast<float>(indicatorDuration);
+			const int duration = std::max(1, productionDuration);
+			const int remain = std::clamp(productionRemain < 0 ? 0 : productionRemain, 0, duration);
+			const float progress = 1.0f - static_cast<float>(remain) / static_cast<float>(duration);
 			const int lastFrame = std::max(1, static_cast<int>(clockSHP->Frames) - 1);
 			const int frame = std::clamp(
 				1 + static_cast<int>(progress * static_cast<float>(lastFrame - 1)),
 				1, lastFrame);
-
 			Point2D location{ this->X, this->Y };
 			RectangleStruct bounds = surface->GetRect();
 			surface->DrawSHP(FileSystem::SIDEBAR_PAL, clockSHP, frame,
@@ -1085,7 +1030,7 @@ bool SkillButton::Draw(bool forced)
 	{
 		const int total = totalOrders;
 		RectangleStruct fullBounds = surface->GetRect();
-		if (total > 1 || (total == 1 && totalActive == 0))
+		if (total > 1 || (total == 1 && !productionBuilding))
 		{
 			std::wstring count = std::to_wstring(total);
 			Point2D countPos{ this->X + this->Width - 14, this->Y + 2 };
@@ -1306,10 +1251,6 @@ bool SkillBar::Draw(bool forced)
 	if (!buttonList)
 	{
 		return false;
-	}
-	if (this->Panel)
-	{
-		SkillUIManager::Instance.BuildDrawCache(*this->Panel);
 	}
 	const std::vector<SkillButton*>& buttons = *buttonList;
 	for (SkillButton* button : buttons)
@@ -1756,7 +1697,6 @@ void SkillUIManager::InvalidateAllPanels()
 void SkillUIManager::ClearPanel(SkillPanel& panel)
 {
 	panel.CastCache.clear();
-	panel.DrawCache.clear();
 	panel.Aggregates.clear();
 	panel.DrawDirty = true;
 	for (SkillButton* button : panel.Buttons)
@@ -1950,6 +1890,8 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 		button->Button = entry->Data;
 		button->Subject = entry->Subject;
 		button->Units = castUnits;
+		button->Panel = &panel;
+		button->GlobalPanel = panel.Bar ? panel.Bar->GlobalPanel : false;
 		bool anyCanCast = false;
 		if (entry->Data->Action == CommandAction::CastSkill)
 		{
@@ -1967,163 +1909,6 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 	return true;
 }
 
-void SkillUIManager::BuildDrawCache(SkillPanel& panel)
-{
-	if (!panel.DrawDirty && !panel.DrawCache.empty())
-	{
-		for (auto& [skillId, data] : panel.DrawCache)
-		{
-			if (data.CooldownRemain > 0)
-			{
-				--data.CooldownRemain;
-			}
-			if (data.ChargeRemain > 0)
-			{
-				--data.ChargeRemain;
-			}
-			if (data.ProdState == SkillProductionState::Producing
-				&& data.ProductionRemain > 0)
-			{
-				--data.ProductionRemain;
-			}
-		}
-		return;
-	}
-	panel.DrawCache.clear();
-	panel.DrawCacheFrame = SkillPerf::Frames;
-
-	struct Entry
-	{
-		uint64_t SkillId;
-		SkillTypeData* Skill;
-		bool Production;
-	};
-	std::vector<Entry> entries{};
-	for (SkillButton* button : panel.Buttons)
-	{
-		if (!button || !button->Button
-			|| button->Button->Action != CommandAction::CastSkill)
-		{
-			continue;
-		}
-		const uint64_t skillId = button->Button->SkillId;
-		if (panel.DrawCache.find(skillId) != panel.DrawCache.end())
-		{
-			continue;
-		}
-		SkillTypeData* skill = SkillTypeRegistry::Get(skillId);
-		if (!skill)
-		{
-			continue;
-		}
-		panel.DrawCache[skillId] = SkillDrawData{};
-		entries.push_back({ skillId, skill, skill->Type == SkillType::Production });
-	}
-	if (entries.empty())
-	{
-		return;
-	}
-
-	for (TechnoClass* unit : panel.Units)
-	{
-		if (!unit || !unit->IsAlive || unit->InLimbo)
-		{
-			continue;
-		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status)
-		{
-			continue;
-		}
-		for (const Entry& entry : entries)
-		{
-			if (!status->HasSkill(entry.SkillId))
-			{
-				continue;
-			}
-			SkillDrawData& data = panel.DrawCache[entry.SkillId];
-			SkillRuntime* runtime = status->GetRuntime(entry.SkillId);
-			if (runtime)
-			{
-				data.TotalCharges += runtime->ChargeCount;
-				if (entry.Skill->MaxCharges > 0
-					&& runtime->ChargeCount < entry.Skill->MaxCharges)
-				{
-					const int remain = std::max(0, runtime->RechargeTimer);
-					if (data.ChargeRemain < 0 || remain < data.ChargeRemain)
-					{
-						data.ChargeRemain = remain;
-					}
-					data.ChargeDuration = entry.Skill->ChargeTime;
-				}
-				if (entry.Skill->Cooldown > 0 && runtime->Cooldown > 0
-					&& (data.CooldownRemain < 0 || runtime->Cooldown < data.CooldownRemain))
-				{
-					data.CooldownRemain = runtime->Cooldown;
-					data.CooldownDuration = std::max(entry.Skill->Cooldown, runtime->Cooldown);
-				}
-			}
-			if (!entry.Production)
-			{
-				continue;
-			}
-			data.TotalOrders += status->GetProductionOrderCount(entry.SkillId);
-			const bool hasOrder = status->HasProductionOrder(entry.SkillId);
-			if (hasOrder)
-			{
-				++data.TotalOrders;
-			}
-			if (status->IsProductionActive(entry.SkillId))
-			{
-				++data.TotalActive;
-			}
-			if (status->IsProductionHeld(entry.SkillId))
-			{
-				++data.TotalHeld;
-			}
-			if (status->IsProductionNoFunds(entry.SkillId))
-			{
-				++data.TotalNoFunds;
-			}
-			data.TotalReady += status->GetProductionReadyCount(entry.SkillId);
-			if (hasOrder && data.ProductionRemain < 0)
-			{
-				const int duration = std::max(1, entry.Skill->ProductionDuration);
-				data.ProductionDuration = duration;
-				data.ProductionRemain = std::clamp(
-					duration - status->GetProductionProgress(entry.SkillId),
-					0, duration);
-			}
-		}
-	}
-
-	for (const Entry& entry : entries)
-	{
-		if (!entry.Production)
-		{
-			continue;
-		}
-		SkillDrawData& data = panel.DrawCache[entry.SkillId];
-		if (data.TotalHeld > 0)
-		{
-			data.ProdState = SkillProductionState::OnHoldManual;
-		}
-		else if (data.TotalActive > 0)
-		{
-			data.ProdState = SkillProductionState::Producing;
-		}
-		else if (data.TotalNoFunds > 0)
-		{
-			data.ProdState = SkillProductionState::OnHoldNoFunds;
-		}
-		else if (data.TotalReady > 0)
-		{
-			data.ProdState = SkillProductionState::Ready;
-		}
-	}
-	panel.DrawDirty = false;
-}
 void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverride)
 {
 	if (!panel.Set || !panel.Bar)

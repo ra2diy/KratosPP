@@ -1964,6 +1964,7 @@ void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 {
 	SkillUiReport::Emit(this->pTechno, skillId, kind, oldValue, newValue,
 		0, 0, structural, source);
+	SkillUIManager::OnSkillChanged(this->pTechno, skillId);
 }
 
 void SkillStatus::CheckCostReports(int availableMoney)

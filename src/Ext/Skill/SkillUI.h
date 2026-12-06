@@ -40,22 +40,6 @@ public:
 	SkillPanel* Panel = nullptr;
 };
 
-struct SkillDrawData
-{
-	int TotalCharges = 0;
-	SkillProductionState ProdState = SkillProductionState::Idle;
-	int TotalOrders = 0;
-	int TotalActive = 0;
-	int TotalHeld = 0;
-	int TotalNoFunds = 0;
-	int TotalReady = 0;
-	int ProductionRemain = -1;
-	int ProductionDuration = 0;
-	int ChargeRemain = -1;
-	int ChargeDuration = 0;
-	int CooldownRemain = -1;
-	int CooldownDuration = 0;
-};
 struct SkillPanel;
 
 class SkillBar : public GadgetClass
@@ -128,9 +112,7 @@ struct SkillPanel
 	TechnoClass* Subject = nullptr;
 	std::vector<TechnoClass*> Units{};
 	std::unordered_map<uint64_t, bool> CastCache{};
-	std::unordered_map<uint64_t, SkillDrawData> DrawCache{};
 	std::unordered_map<uint64_t, SkillAggregate> Aggregates{};
-	uint64_t DrawCacheFrame = 0;
 	bool DrawDirty = true;
 };
 
@@ -153,9 +135,9 @@ public:
 	bool BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 		const std::vector<PanelSlotEntry>& entries, TechnoClass* subject,
 		const std::vector<TechnoClass*>& units);
-	void BuildDrawCache(SkillPanel& panel);
 	bool RefreshPanel(SkillPanel& panel, CommandSetData* set, SkillStatus* status,
 		TechnoClass* subject, const std::vector<TechnoClass*>& units);
+	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId);
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void InvalidateGlobalPanel();
 	static void InvalidateAllPanels();
