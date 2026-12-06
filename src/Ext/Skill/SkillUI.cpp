@@ -623,6 +623,27 @@ void SkillUIManager::UnregisterPanelSubscriptions(SkillPanel& panel)
 	}
 }
 
+bool SkillUIManager::HasSubscription(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return false;
+	}
+	auto it = SkillUIManager::Instance.Subscriptions.find(unit);
+	if (it == SkillUIManager::Instance.Subscriptions.end())
+	{
+		return false;
+	}
+	for (const auto& [skillId, refs] : it->second)
+	{
+		if (!refs.empty())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool SkillUIManager::ShouldReport(TechnoClass* unit, uint64_t skillId)
 {
 	if (!unit || !skillId)
@@ -1235,7 +1256,8 @@ bool SkillButton::Draw(bool forced)
 				1 + static_cast<int>(progress * static_cast<float>(lastFrame - 1)),
 				1, lastFrame);
 			Point2D location{ this->X, this->Y };
-			RectangleStruct bounds{ 0, 0, this->Width, this->Height };
+			RectangleStruct bounds{ 0, 0,
+				this->X + this->Width, this->Y + this->Height };
 			surface->DrawSHP(FileSystem::SIDEBAR_PAL, clockSHP, frame,
 				&location, &bounds, BlitterFlags::bf_400 | BlitterFlags::TransLucent50,
 				0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);

@@ -716,7 +716,8 @@ void SkillStatus::ProcessAutoCast()
 void SkillStatus::OnRemove()
 {
 	SkillUiReport::MoneyWatchers.erase(this->pTechno);
-	if (!this->Runtimes.empty())
+	if (!this->Runtimes.empty()
+		&& SkillUIManager::HasSubscription(this->pTechno))
 	{
 		SkillUiReport::Emit(this->pTechno, 0, SkillUiChangeKind::UnitLifecycle,
 			1, 0, 0, 0, true, "remove");

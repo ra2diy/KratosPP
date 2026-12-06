@@ -153,6 +153,7 @@ public:
 	bool RefreshPanel(SkillPanel& panel, CommandSetData* set, SkillStatus* status,
 		TechnoClass* subject, const std::vector<TechnoClass*>& units);
 	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId);
+	static bool HasSubscription(TechnoClass* unit);
 	static bool ShouldReport(TechnoClass* unit, uint64_t skillId);
 	static void EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
 		int oldValue, int newValue, bool structural, const char* source);
