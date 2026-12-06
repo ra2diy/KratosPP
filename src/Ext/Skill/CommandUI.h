@@ -106,7 +106,7 @@ struct CommandSetData
 	SHPStruct* BackgroundSHP = nullptr;
 	bool BackgroundLoaded = false;
 
-	std::string VisibleSelection{ "Single" };
+	std::string VisibleSelection{ "Any" };
 	bool Combine = false;
 
 	std::vector<std::string> Buttons{};

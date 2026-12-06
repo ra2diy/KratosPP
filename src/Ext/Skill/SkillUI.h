@@ -82,6 +82,43 @@ struct PanelSlotEntry
 	TechnoClass* Subject = nullptr;
 };
 
+struct SkillContribution
+{
+	TechnoClass* Unit = nullptr;
+	uint64_t SkillId = 0;
+	bool Visible = false;
+	bool CanCast = false;
+	int Charges = 0;
+	int Cooldown = 0;
+	int ChargeTimer = 0;
+	bool Production = false;
+	int Orders = 0;
+	int Active = 0;
+	int Held = 0;
+	int NoFunds = 0;
+	int Ready = 0;
+	int Progress = 0;
+	int ProductionDuration = 0;
+};
+
+struct SkillAggregate
+{
+	bool Visible = false;
+	bool CanCast = false;
+	int TotalCharges = 0;
+	int MinCooldown = -1;
+	int MinChargeTimer = -1;
+	int TotalOrders = 0;
+	int TotalActive = 0;
+	int TotalHeld = 0;
+	int TotalNoFunds = 0;
+	int TotalReady = 0;
+	int ProductionRemain = -1;
+	int ProductionDuration = 0;
+	SkillProductionState ProdState = SkillProductionState::Idle;
+	std::vector<TechnoClass*> Casters{};
+};
+
 struct SkillPanel
 {
 	CommandSetData* Set = nullptr;
@@ -91,6 +128,7 @@ struct SkillPanel
 	std::vector<TechnoClass*> Units{};
 	std::unordered_map<uint64_t, bool> CastCache{};
 	std::unordered_map<uint64_t, SkillDrawData> DrawCache{};
+	std::unordered_map<uint64_t, SkillAggregate> Aggregates{};
 	uint64_t DrawCacheFrame = 0;
 	bool DrawDirty = true;
 };
@@ -115,6 +153,8 @@ public:
 		const std::vector<PanelSlotEntry>& entries, TechnoClass* subject,
 		const std::vector<TechnoClass*>& units);
 	void BuildDrawCache(SkillPanel& panel);
+	bool RefreshPanel(SkillPanel& panel, CommandSetData* set, SkillStatus* status,
+		TechnoClass* subject, const std::vector<TechnoClass*>& units);
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void InvalidateGlobalPanel();
 	static void InvalidateAllPanels();
@@ -191,4 +231,11 @@ public:
 private:
 	void Hide();
 	SkillStatus* GetSubjectStatus() const;
+	void EnsureContributions(const std::vector<TechnoClass*>& units);
+	void RescanContributions(const std::vector<TechnoClass*>& units);
+	SkillAggregate BuildAggregate(const std::vector<TechnoClass*>& units, uint64_t skillId) const;
+
+	std::vector<SkillContribution> Contributions{};
+	std::vector<TechnoClass*> ContributionUnits{};
+	bool ContributionsDirty = true;
 };

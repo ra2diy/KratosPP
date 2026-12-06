@@ -529,32 +529,141 @@ namespace
 		return fallback;
 	}
 
-bool AnyUnitCanCast(const std::vector<TechnoClass*>& units, CommandButtonData* data)
+}
+
+void SkillUIManager::EnsureContributions(const std::vector<TechnoClass*>& units)
+{
+	bool changed = this->ContributionsDirty || units.size() != this->ContributionUnits.size();
+	if (!changed)
 	{
-		++SkillPerf::AnyCanCastCalls;
-		SkillPerf::AnyCanCastUnits += units.size();
-		if (!data || data->SkillId == 0)
+		for (size_t i = 0; i < units.size(); ++i)
 		{
-			return false;
+			if (units[i] != this->ContributionUnits[i])
+			{
+				changed = true;
+				break;
+			}
 		}
-		for (TechnoClass* unit : units)
+	}
+	if (!changed)
+	{
+		return;
+	}
+	this->RescanContributions(units);
+}
+
+void SkillUIManager::RescanContributions(const std::vector<TechnoClass*>& units)
+{
+	this->Contributions.clear();
+	this->ContributionUnits = units;
+	this->ContributionsDirty = false;
+	for (TechnoClass* unit : units)
+	{
+		if (!unit)
 		{
-			if (!unit)
+			continue;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (!status)
+		{
+			continue;
+		}
+		for (const auto& [skillId, data] : SkillTypeRegistry::GetAll())
+		{
+			SkillRuntime* runtime = status->GetRuntime(skillId);
+			if (!runtime)
 			{
 				continue;
 			}
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (status
-				&& status->HasSkill(data->SkillId)
-				&& status->CheckRequirements(data->RequireAE, data->RequireMark, data->RequireMode)
-				&& status->CanCast(data->SkillId))
+			SkillContribution contribution{};
+			contribution.Unit = unit;
+			contribution.SkillId = skillId;
+			contribution.Visible = status->IsVisible(skillId);
+			contribution.CanCast = contribution.Visible && status->CanCast(skillId);
+			contribution.Charges = runtime->ChargeCount;
+			contribution.Cooldown = runtime->Cooldown;
+			contribution.ChargeTimer = runtime->RechargeTimer;
+			contribution.Production = data.Type == SkillType::Production;
+			if (contribution.Production)
 			{
-				return true;
+				contribution.Orders = status->GetProductionOrderCount(skillId);
+				contribution.Active = status->IsProductionActive(skillId) ? 1 : 0;
+				contribution.Held = status->IsProductionHeld(skillId) ? 1 : 0;
+				contribution.NoFunds = status->IsProductionNoFunds(skillId) ? 1 : 0;
+				contribution.Ready = status->GetProductionReadyCount(skillId);
+				contribution.Progress = status->GetProductionProgress(skillId);
+				contribution.ProductionDuration = data.ProductionDuration;
 			}
+			this->Contributions.push_back(contribution);
 		}
-		return false;
 	}
+}
+
+SkillAggregate SkillUIManager::BuildAggregate(
+	const std::vector<TechnoClass*>& units, uint64_t skillId) const
+{
+	SkillAggregate aggregate{};
+	for (const SkillContribution& contribution : this->Contributions)
+	{
+		if (contribution.SkillId != skillId)
+		{
+			continue;
+		}
+		if (std::find(units.begin(), units.end(), contribution.Unit) == units.end())
+		{
+			continue;
+		}
+		aggregate.Visible = aggregate.Visible || contribution.Visible;
+		aggregate.CanCast = aggregate.CanCast || contribution.CanCast;
+		aggregate.TotalCharges += contribution.Charges;
+		aggregate.TotalOrders += contribution.Orders;
+		aggregate.TotalActive += contribution.Active;
+		aggregate.TotalHeld += contribution.Held;
+		aggregate.TotalNoFunds += contribution.NoFunds;
+		aggregate.TotalReady += contribution.Ready;
+		if (contribution.Cooldown > 0
+			&& (aggregate.MinCooldown < 0 || contribution.Cooldown < aggregate.MinCooldown))
+		{
+			aggregate.MinCooldown = contribution.Cooldown;
+		}
+		if (contribution.ChargeTimer > 0
+			&& (aggregate.MinChargeTimer < 0 || contribution.ChargeTimer < aggregate.MinChargeTimer))
+		{
+			aggregate.MinChargeTimer = contribution.ChargeTimer;
+		}
+		if (contribution.Production && contribution.Orders > 0)
+		{
+			const int duration = std::max(1, contribution.ProductionDuration);
+			const int remain = std::clamp(duration - contribution.Progress, 0, duration);
+			if (aggregate.ProductionRemain < 0 || remain < aggregate.ProductionRemain)
+			{
+				aggregate.ProductionRemain = remain;
+			}
+			aggregate.ProductionDuration = std::max(aggregate.ProductionDuration, duration);
+		}
+		if (contribution.CanCast)
+		{
+			aggregate.Casters.push_back(contribution.Unit);
+		}
+	}
+	if (aggregate.TotalHeld > 0)
+	{
+		aggregate.ProdState = SkillProductionState::OnHoldManual;
+	}
+	else if (aggregate.TotalActive > 0)
+	{
+		aggregate.ProdState = SkillProductionState::Producing;
+	}
+	else if (aggregate.TotalNoFunds > 0)
+	{
+		aggregate.ProdState = SkillProductionState::OnHoldNoFunds;
+	}
+	else if (aggregate.TotalReady > 0)
+	{
+		aggregate.ProdState = SkillProductionState::Ready;
+	}
+	return aggregate;
 }
 
 SkillButton::SkillButton(int slot, int x, int y, int width, int height)
@@ -584,20 +693,25 @@ bool SkillButton::Draw(bool forced)
 	if (cast)
 	{
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
-		if (!ext)
-		{
-			return false;
-		}
-
-		status = ext->GetScript<SkillStatus>();
-		if (!status)
-		{
-			return false;
-		}
-
-		runtime = status->GetRuntime(skillId);
+		status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		runtime = status ? status->GetRuntime(skillId) : nullptr;
 		skill = SkillTypeRegistry::Get(skillId);
 		if (!runtime || !skill)
+		{
+			for (TechnoClass* unit : this->Units)
+			{
+				TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+				SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
+				SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(skillId) : nullptr;
+				if (unitStatus && unitRuntime && unitStatus->HasSkill(skillId))
+				{
+					status = unitStatus;
+					runtime = unitRuntime;
+					break;
+				}
+			}
+		}
+		if (!runtime || !skill || !status)
 		{
 			return false;
 		}
@@ -1076,10 +1190,7 @@ bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 		this->CastDisabled ? 1 : 0, static_cast<int>(flags));
 	if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::LeftPress))
 	{
-		if (!this->CastDisabled)
-		{
-			SkillUIManager::Instance.OnButtonClick(this);
-		}
+		SkillUIManager::Instance.OnButtonClick(this);
 	}
 	else if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::RightPress))
 	{
@@ -1261,6 +1372,9 @@ void SkillUIManager::InitClear()
 		}
 	}
 	this->GlobalPanels.clear();
+	this->Contributions.clear();
+	this->ContributionUnits.clear();
+	this->ContributionsDirty = true;
 
 	this->Visible = false;
 	this->Subject = nullptr;
@@ -1526,6 +1640,7 @@ void SkillUIManager::InvalidateAllPanels()
 	SkillUIManager::Instance.UnitDirty = true;
 	SkillUIManager::Instance.ExtraDirty = true;
 	SkillUIManager::Instance.GlobalDirty = true;
+	SkillUIManager::Instance.ContributionsDirty = true;
 	SkillUIManager::Instance.UnitPanel.DrawDirty = true;
 	SkillUIManager::Instance.ExtraPanel.DrawDirty = true;
 	for (SkillPanel& panel : SkillUIManager::Instance.GlobalPanels)
@@ -1537,6 +1652,8 @@ void SkillUIManager::InvalidateAllPanels()
 void SkillUIManager::ClearPanel(SkillPanel& panel)
 {
 	panel.CastCache.clear();
+	panel.DrawCache.clear();
+	panel.Aggregates.clear();
 	panel.DrawDirty = true;
 	for (SkillButton* button : panel.Buttons)
 	{
@@ -1566,6 +1683,21 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set, SkillSta
 		return false;
 	}
 	int slot = 0;
+	std::vector<SkillStatus*> ownerStatuses{};
+	if (status)
+	{
+		ownerStatuses.push_back(status);
+	}
+	for (TechnoClass* unit : units)
+	{
+		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (unitStatus
+			&& std::find(ownerStatuses.begin(), ownerStatuses.end(), unitStatus) == ownerStatuses.end())
+		{
+			ownerStatuses.push_back(unitStatus);
+		}
+	}
 	auto add = [&](CommandButtonData* button)
 	{
 		if (button && slot < this->MaxSlots)
@@ -1577,7 +1709,15 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set, SkillSta
 	{
 		for (const auto& [slotNumber, ids] : set->SlotButtons)
 		{
-			add(PickSlotButton(ids, status, true));
+			for (SkillStatus* ownerStatus : ownerStatuses)
+			{
+				CommandButtonData* button = PickSlotButton(ids, ownerStatus, true);
+				if (button)
+				{
+					add(button);
+					break;
+				}
+			}
 		}
 	}
 	else
@@ -1585,13 +1725,78 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set, SkillSta
 		for (const std::string& id : set->Buttons)
 		{
 			CommandButtonData* button = CommandSetRegistry::GetButton(id);
-			if (button && IsCommandButtonVisible(button, status, true))
+			if (!button)
 			{
-				add(button);
+				continue;
+			}
+			for (SkillStatus* ownerStatus : ownerStatuses)
+			{
+				if (IsCommandButtonVisible(button, ownerStatus, true))
+				{
+					add(button);
+					break;
+				}
 			}
 		}
 	}
 	return BuildPanelEntries(panel, set, entries, subject, units);
+}
+
+bool SkillUIManager::RefreshPanel(SkillPanel& panel, CommandSetData* set,
+	SkillStatus* status, TechnoClass* subject, const std::vector<TechnoClass*>& units)
+{
+	if (!set || !status || !subject || units.empty())
+	{
+		ClearPanel(panel);
+		return false;
+	}
+	if (!BuildPanel(panel, set, status, subject, units))
+	{
+		return false;
+	}
+	int count = 0;
+	for (SkillButton* button : panel.Buttons)
+	{
+		if (button && button->Button)
+		{
+			++count;
+		}
+	}
+	if (count <= 0)
+	{
+		ClearPanel(panel);
+		return false;
+	}
+	const int columns = set->Columns > 0 ? set->Columns : std::max(1, count);
+	const int rows = set->Rows > 0 ? set->Rows : (count + columns - 1) / columns;
+	const int spacing = ClampInt(set->Spacing, 0, 32);
+	const int gridWidth = columns * ClampInt(set->ButtonWidth, 16, 128)
+		+ (columns - 1) * spacing;
+	const int gridHeight = rows * ClampInt(set->ButtonHeight, 16, 128)
+		+ (rows - 1) * spacing;
+	int x = 0;
+	int y = 0;
+	if (set->Anchor == CommandAnchor::Unit && subject && TacticalClass::Instance)
+	{
+		Point2D screen{};
+		if (TacticalClass::Instance->CoordsToClient(subject->GetCoords(), &screen))
+		{
+			x = screen.X + set->X;
+			y = screen.Y + set->Y;
+		}
+	}
+	else if (set->Anchor == CommandAnchor::Parent && !this->SetStack.empty())
+	{
+		x = this->SubMenuX;
+		y = this->SubMenuY;
+	}
+	else if (!TryResolveScreenPosition(set, gridWidth, gridHeight, x, y))
+	{
+		ClearPanel(panel);
+		return false;
+	}
+	LayoutPanel(panel, x, y, count);
+	return true;
 }
 
 bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
@@ -1608,6 +1813,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 	panel.Subject = subject;
 	panel.Units = units;
 	const std::vector<TechnoClass*>& castUnits = units.empty() ? std::vector<TechnoClass*>{ subject } : units;
+	this->EnsureContributions(castUnits);
 
 	for (int i = 0; i < static_cast<int>(panel.Buttons.size()); ++i)
 	{
@@ -1648,20 +1854,14 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 		bool anyCanCast = false;
 		if (entry->Data->Action == CommandAction::CastSkill)
 		{
-			auto cached = panel.CastCache.find(entry->Data->SkillId);
-			if (cached == panel.CastCache.end())
-			{
-				anyCanCast = AnyUnitCanCast(castUnits, entry->Data);
-				panel.CastCache[entry->Data->SkillId] = anyCanCast;
-			}
-			else
-			{
-				anyCanCast = cached->second;
-			}
+			const SkillAggregate aggregate = this->BuildAggregate(castUnits, entry->Data->SkillId);
+			panel.Aggregates[entry->Data->SkillId] = aggregate;
+			anyCanCast = aggregate.CanCast;
+			panel.CastCache[entry->Data->SkillId] = anyCanCast;
 		}
 		button->CastDisabled = entry->Data->Action == CommandAction::CastSkill
 			? !anyCanCast
-			: !requirementsOk;
+			: false;
 		button->Disabled = false;
 	}
 	panel.DrawDirty = true;
@@ -2096,36 +2296,10 @@ void SkillUIManager::UpdateGlobalPanel()
 			continue;
 		}
 		SkillPanel& panel = this->GlobalPanels[panelIndex];
-		if (!BuildPanel(panel, set, status, units.front(), units))
+		if (!this->RefreshPanel(panel, set, status, units.front(), units))
 		{
 			continue;
 		}
-		int count = 0;
-		for (SkillButton* button : panel.Buttons)
-		{
-			if (button && button->Button)
-			{
-				++count;
-			}
-		}
-		if (count <= 0)
-		{
-			continue;
-		}
-		const int columns = set->Columns > 0 ? set->Columns : std::max(1, count);
-		const int rows = set->Rows > 0 ? set->Rows : (count + columns - 1) / columns;
-		const int spacing = ClampInt(set->Spacing, 0, 32);
-		const int gridWidth = columns * ClampInt(set->ButtonWidth, 16, 128) + (columns - 1) * spacing;
-		const int gridHeight = rows * ClampInt(set->ButtonHeight, 16, 128) + (rows - 1) * spacing;
-		int x = 0;
-		int y = 0;
-		if (!TryResolveScreenPosition(set, gridWidth, gridHeight, x, y))
-		{
-			Debug::Log("[CommandSet] [%s] ScreenAnchor=%s is not implemented yet\n",
-				set->ID.c_str(), set->ScreenAnchor.c_str());
-			continue;
-		}
-		LayoutPanel(panel, x, y, count);
 		++panelIndex;
 	}
 	for (size_t i = panelIndex; i < this->GlobalPanels.size(); ++i)
@@ -2180,8 +2354,7 @@ void SkillUIManager::Update()
 		lastShiftDown = shiftDown;
 	}
 
-	int selectedNow = 0;
-	TechnoClass* firstNow = nullptr;
+	std::vector<TechnoClass*> currentUnits{};
 	for (int i = 0; i < ObjectClass::CurrentObjects->Count; ++i)
 	{
 		TechnoClass* techno = abstract_cast<TechnoClass*>(ObjectClass::CurrentObjects->GetItem(i));
@@ -2189,26 +2362,22 @@ void SkillUIManager::Update()
 		{
 			continue;
 		}
-		++selectedNow;
+		currentUnits.push_back(techno);
 		++SkillPerf::SelectionScanUnits;
-		if (!firstNow)
-		{
-			firstNow = techno;
-		}
 	}
-	if (selectedNow != this->LastSelectedCount || firstNow != this->LastSelectedSubject)
+	const int selectedNow = static_cast<int>(currentUnits.size());
+	TechnoClass* firstNow = currentUnits.empty() ? nullptr : currentUnits.front();
+	for (TechnoClass* unit : currentUnits)
+	{
+		Debug::Log("[SkillSet] selectedUnit=%s\n",
+			unit && unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none");
+	}
+	if (currentUnits != this->SelectedUnits
+		|| selectedNow != this->LastSelectedCount
+		|| firstNow != this->LastSelectedSubject)
 	{
 		this->LastSelectedCount = selectedNow;
 		this->LastSelectedSubject = firstNow;
-		std::vector<TechnoClass*> currentUnits{};
-		for (int i = 0; i < ObjectClass::CurrentObjects->Count; ++i)
-		{
-			TechnoClass* techno = abstract_cast<TechnoClass*>(ObjectClass::CurrentObjects->GetItem(i));
-			if (techno && techno->IsAlive && !techno->InLimbo)
-			{
-				currentUnits.push_back(techno);
-			}
-		}
 		auto contains = [](const std::vector<TechnoClass*>& list, TechnoClass* unit)
 		{
 			return std::find(list.begin(), list.end(), unit) != list.end();
@@ -2225,6 +2394,11 @@ void SkillUIManager::Update()
 		}
 		this->SelectedUnits = currentUnits;
 		this->UnitDirty = true;
+		this->ExtraDirty = true;
+		this->GlobalDirty = true;
+		this->ContributionsDirty = true;
+		this->SetStack.clear();
+		this->CurrentSet = nullptr;
 		if (this->Targeting || this->PlacementMode)
 		{
 			if (!onlyDeadRemoved)
@@ -2502,7 +2676,8 @@ void SkillUIManager::Update()
 		this->CurrentSet = nullptr;
 	}
 	this->ActiveGroupType = groups[activeGroup].Type;
-	this->ActiveUnits = groups[activeGroup].Units;
+	this->ActiveUnits = this->SelectedUnits.empty()
+		? groups[activeGroup].Units : this->SelectedUnits;
 	TechnoClass* subject = this->ActiveUnits.front();
 
 	if (subject != this->Subject)
@@ -2533,19 +2708,55 @@ void SkillUIManager::Update()
 		return;
 	}
 
-	CommandSetData* set = this->CurrentSet;
-	Debug::Log("[SkillSet] build current=%s subject=%s\n",
+	CommandSetData* set = this->SetStack.empty() ? nullptr : this->CurrentSet;
+	Debug::Log("[SkillSet] build current=%s subject=%s selected=%d stack=%d\n",
 		set ? set->ID.c_str() : "none",
-		subject && subject->GetTechnoType() ? subject->GetTechnoType()->ID : "none");
-	if (!set && typeData)
+		subject && subject->GetTechnoType() ? subject->GetTechnoType()->ID : "none",
+		static_cast<int>(this->SelectedUnits.size()),
+		static_cast<int>(this->SetStack.size()));
+	if (!set)
 	{
-		for (const auto& setId : typeData->CommandSets)
+		std::vector<std::string> candidateIds{};
+		for (TechnoClass* unit : this->SelectedUnits)
 		{
-			CommandSetData* candidate = CommandSetRegistry::GetOrRegister(setId);
+			if (!unit)
+			{
+				continue;
+			}
+			TechnoTypeExt::TypeData* unitTypeData =
+				GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
+			if (unitTypeData)
+			{
+				for (const std::string& id : unitTypeData->CommandSets)
+				{
+					if (std::find(candidateIds.begin(), candidateIds.end(), id) == candidateIds.end())
+					{
+						candidateIds.push_back(id);
+					}
+				}
+			}
+			TechnoExt::ExtData* unitExt = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
+			if (unitStatus)
+			{
+				for (const std::string& id : unitStatus->GetGrantedCommandSets())
+				{
+					if (std::find(candidateIds.begin(), candidateIds.end(), id) == candidateIds.end())
+					{
+						candidateIds.push_back(id);
+					}
+				}
+			}
+		}
+		for (const std::string& id : candidateIds)
+		{
+			CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
 			if (!candidate || candidate->Scope != CommandScope::Unit || candidate->IsGlobal)
 			{
 				continue;
 			}
+			Debug::Log("[SkillSet] candidate=%s priority=%d\n",
+				candidate->ID.c_str(), candidate->Priority);
 			if (!set || candidate->Priority > set->Priority)
 			{
 				set = candidate;
@@ -2581,312 +2792,11 @@ void SkillUIManager::Update()
 		return;
 	}
 
-	if (!status->CheckRequirements(set->RequireAE, set->RequireMark, set->RequireMode))
-	{
-		this->Hide();
-		return;
-	}
-
-
-
-	std::vector<PanelSlotEntry> entries{};
-	bool occupied[32]{};
-
-	auto isVisibleButton = [&](CommandButtonData* button, SkillStatus* ownerStatus) -> bool
-	{
-		return IsCommandButtonVisible(button, ownerStatus, !this->SetStack.empty());
-	};
-
-	auto fillBase = [&](CommandSetData* source, SkillStatus* ownerStatus, TechnoClass* owner)
-	{
-		auto add = [&](int slot, const std::string& id)
-		{
-			CommandButtonData* button = CommandSetRegistry::GetButton(id);
-			if (!button || slot < 0 || slot >= this->MaxSlots || occupied[slot])
-			{
-				return;
-			}
-
-			// The base Set owns its slots even when this button is currently hidden.
-			occupied[slot] = true;
-			if (isVisibleButton(button, ownerStatus))
-			{
-				entries.push_back(PanelSlotEntry{ button, slot, owner });
-			}
-		};
-
-				auto addSlot = [&](int slot, const std::vector<std::string>& ids)
-		{
-			if (slot < 0 || slot >= this->MaxSlots || occupied[slot])
-			{
-				return;
-			}
-			CommandButtonData* button = PickSlotButton(ids, ownerStatus, !this->SetStack.empty());
-			if (button)
-			{
-				occupied[slot] = true;
-				entries.push_back(PanelSlotEntry{ button, slot, owner });
-			}
-		};
-
-		if (!source->SlotButtons.empty())
-		{
-			for (const auto& [slotNumber, ids] : source->SlotButtons)
-			{
-				addSlot(slotNumber - 1, ids);
-			}
-		}
-		else
-		{
-			for (int i = 0; i < static_cast<int>(source->Buttons.size()); ++i)
-			{
-				add(i, source->Buttons[i]);
-			}
-		}
-	};
-
-	auto fillLower = [&](CommandSetData* source, SkillStatus* ownerStatus, TechnoClass* owner)
-	{
-		auto add = [&](int slot, const std::string& id)
-		{
-			CommandButtonData* button = CommandSetRegistry::GetButton(id);
-			if (!button || !isVisibleButton(button, ownerStatus) || slot < 0 || slot >= this->MaxSlots || occupied[slot])
-			{
-				return;
-			}
-
-			occupied[slot] = true;
-			entries.push_back(PanelSlotEntry{ button, slot, owner });
-		};
-
-				auto addSlot = [&](int slot, const std::vector<std::string>& ids)
-		{
-			if (slot < 0 || slot >= this->MaxSlots || occupied[slot])
-			{
-				return;
-			}
-			CommandButtonData* button = PickSlotButton(ids, ownerStatus, !this->SetStack.empty());
-			if (button)
-			{
-				occupied[slot] = true;
-				entries.push_back(PanelSlotEntry{ button, slot, owner });
-			}
-		};
-
-		if (!source->SlotButtons.empty())
-		{
-			for (const auto& [slotNumber, ids] : source->SlotButtons)
-			{
-				addSlot(slotNumber - 1, ids);
-			}
-		}
-		else
-		{
-			for (int i = 0; i < static_cast<int>(source->Buttons.size()); ++i)
-			{
-				add(i, source->Buttons[i]);
-			}
-		}
-	};
-
-	fillBase(set, status, subject);
-
-	// Combine fills buttons from other selected unit types, never from the
-	// same type's lower-priority CommandSets. A unit type has one panel.
-	this->SelectedUnits.clear();
-	for (const CasterGroup& group : groups)
-	{
-		this->SelectedUnits.insert(this->SelectedUnits.end(), group.Units.begin(), group.Units.end());
-	}
-
-	if (set->Combine && this->SetStack.empty())
-	{
-		struct OtherPanel
-		{
-			CommandSetData* Set;
-			SkillStatus* Status;
-			TechnoClass* Subject;
-		};
-
-		std::vector<OtherPanel> others{};
-		for (const CasterGroup& group : groups)
-		{
-			if (!group.Type || group.Units.empty() || group.Type == subject->GetTechnoType())
-			{
-				continue;
-			}
-
-			TechnoClass* otherSubject = group.Units.front();
-			TechnoExt::ExtData* otherExt = TechnoExt::ExtMap.Find(otherSubject);
-			if (!otherExt)
-			{
-				continue;
-			}
-
-			SkillStatus* otherStatus = otherExt->GetScript<SkillStatus>();
-			TechnoTypeExt::TypeData* otherTypeData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(group.Type);
-			if (!otherStatus || !otherTypeData)
-			{
-				continue;
-			}
-
-			CommandSetData* otherSet = nullptr;
-			for (const auto& setId : otherTypeData->CommandSets)
-			{
-				CommandSetData* candidate = CommandSetRegistry::GetOrRegister(setId);
-				if (!candidate || candidate->Scope != CommandScope::Unit || candidate == set)
-				{
-					continue;
-				}
-				if (!otherSet || candidate->Priority > otherSet->Priority)
-				{
-					otherSet = candidate;
-				}
-			}
-
-			if (!otherSet)
-			{
-				continue;
-			}
-			if (uppercase(otherSet->VisibleSelection) == "SINGLE" && selectedCount != 1)
-			{
-				continue;
-			}
-			if (!otherStatus->CheckRequirements(otherSet->RequireAE, otherSet->RequireMark, otherSet->RequireMode))
-			{
-				continue;
-			}
-
-			others.push_back(OtherPanel{ otherSet, otherStatus, otherSubject });
-		}
-
-		std::stable_sort(others.begin(), others.end(),
-			[](const OtherPanel& a, const OtherPanel& b)
-			{
-				return a.Set->Priority > b.Set->Priority;
-			});
-
-		for (const OtherPanel& other : others)
-		{
-			fillLower(other.Set, other.Status, other.Subject);
-		}
-	}
-	if (entries.empty() && grantedSets.empty())
-	{
-		this->Hide();
-		return;
-	}
-
-	int slotCount = 0;
-	for (int i = 0; i < this->MaxSlots; ++i)
-	{
-		if (occupied[i])
-		{
-			slotCount = i + 1;
-		}
-	}
-	if (slotCount <= 0 && grantedSets.empty())
-	{
-		this->Hide();
-		return;
-	}
-
-	int columns = 1;
-	int rows = slotCount;
-	if (set->Columns > 0 && set->Rows > 0)
-	{
-		// Fixed panel: X*Y physical slots, row-major from the top-left.
-		columns = set->Columns;
-		rows = set->Rows;
-		slotCount = columns * rows;
-		if (slotCount > this->MaxSlots)
-		{
-			this->Hide();
-			return;
-		}
-	}
-	else if (set->Layout == CommandLayout::Horizontal)
-	{
-		columns = slotCount;
-		rows = 1;
-	}
-	else if (set->Layout == CommandLayout::Grid)
-	{
-		columns = set->Columns > 0 ? set->Columns : std::min(4, slotCount);
-		columns = std::max(1, std::min(columns, slotCount));
-		rows = (slotCount + columns - 1) / columns;
-	}
-
-	const int buttonWidth = ClampInt(set->ButtonWidth, 16, 128);
-	const int buttonHeight = ClampInt(set->ButtonHeight, 16, 128);
-	const int spacing = ClampInt(set->Spacing, 0, 32);
-	const bool noBasePanel = entries.empty() && set->ID == "__DefaultUnitSet";
-	const int gridWidth = noBasePanel ? 0 : columns * buttonWidth + (columns - 1) * spacing;
-	const int gridHeight = noBasePanel ? 0 : rows * buttonHeight + (rows - 1) * spacing;
-
-	const RectangleStruct& view = DSurface::ViewBounds.get();
-	int x = view.X + set->X;
-	int y = view.Y + set->Y;
-
-	if (set->Anchor == CommandAnchor::Unit && subject && TacticalClass::Instance)
-	{
-		Point2D screen{};
-		if (TacticalClass::Instance->CoordsToClient(subject->GetCoords(), &screen))
-		{
-			x = screen.X + set->X;
-			y = screen.Y + set->Y;
-		}
-	}
-	else if (set->Anchor == CommandAnchor::Parent && !this->SetStack.empty())
-	{
-		x = this->SubMenuX;
-		y = this->SubMenuY;
-	}
-	else
-	{
-		const std::string anchor = uppercase(set->ScreenAnchor);
-		if (anchor == "BOTTOMRIGHT")
-		{
-			x = view.X + view.Width + set->X - gridWidth;
-			y = view.Y + view.Height + set->Y - gridHeight;
-		}
-		else if (anchor == "BOTTOMLEFT")
-		{
-			y = view.Y + view.Height + set->Y - gridHeight;
-		}
-		else if (anchor == "TOPRIGHT")
-		{
-			x = view.X + view.Width + set->X - gridWidth;
-		}
-		else if (anchor != "TOPLEFT")
-		{
-			Debug::Log("[CommandSet] [%s] ScreenAnchor=%s is not implemented yet\n",
-				set->ID.c_str(), set->ScreenAnchor.c_str());
-			this->Hide();
-			return;
-		}
-	}
-
-	this->UnitPanel.Set = set;
-	this->UnitPanel.Subject = subject;
-	this->UnitPanel.Units = this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
-
-	this->BuildPanelEntries(this->UnitPanel, set, entries, subject,
-		this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits);
-	this->LayoutPanel(this->UnitPanel, x, y, slotCount);
-	if (noBasePanel)
-	{
-		this->BarX = x - 4;
-		this->BarY = y - 4;
-		this->BarW = 0;
-		this->BarH = 0;
-		if (this->UnitPanel.Bar)
-		{
-			this->UnitPanel.Bar->SetDimension(0, 0);
-			this->UnitPanel.Bar->Disabled = true;
-		}
-	}
-	this->UpdateExtraPanel(status, subject);
+	std::vector<TechnoClass*> panelUnits =
+		this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+	this->RefreshPanel(this->UnitPanel, set, status, subject, panelUnits);
+	this->ClearPanel(this->ExtraPanel);
+ClearPanel(this->ExtraPanel);
 	this->Subject = subject;
 	this->CurrentSet = set;
 	this->Visible = true;
@@ -3070,7 +2980,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			double nearestDistance = 0.0;
 			for (SkillStatus* status : statuses)
 			{
-				if (!status || !status->pTechno || !status->CanCast(button->Button->SkillId))
+				if (!status || !status->pTechno)
 				{
 					continue;
 				}
@@ -3124,8 +3034,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		}
 
 		SkillStatus* status = ext->GetScript<SkillStatus>();
-		if (!status || !status->HasSkill(button->Button->SkillId)
-			|| !status->CanCast(button->Button->SkillId))
+		if (!status || !status->HasSkill(button->Button->SkillId))
 		{
 			continue;
 		}
@@ -3260,6 +3169,14 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			hasExecuting ? 1 : 0, hasActive ? 1 : 0, hasHold ? 1 : 0,
 			holdCount, hasReady ? 1 : 0);
 
+		if (!hasExecuting && !hasActive && !hasHold && !hasReady && skill->AutoCast)
+		{
+			for (SkillStatus* status : statuses)
+			{
+				status->SetAutoCastEnabled(button->Button->SkillId, true);
+			}
+			return;
+		}
 		if (hasExecuting)
 		{
 			for (SkillStatus* status : statuses)
@@ -3313,14 +3230,6 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			}
 		}
 		Debug::Log("[SkillHold] nothing to hold or cancel\n");
-		return;
-		for (SkillStatus* status : statuses)
-		{
-			if (skill->AutoCast)
-			{
-				status->SetAutoCastEnabled(button->Button->SkillId, true);
-			}
-		}
 		return;
 	}
 
@@ -3390,7 +3299,12 @@ void SkillUIManager::OpenSet(const std::string& id)
 	if (this->CurrentSet)
 	{
 		this->SubMenuX = this->BarX + 4;
-		this->SubMenuY = this->BarY + 4;
+		this->SubMenuY = this->BarY + this->BarH + this->Spacing;
+		const RectangleStruct& view = DSurface::ViewBounds.get();
+		if (this->SubMenuY + this->ButtonHeight > view.Y + view.Height)
+		{
+			this->SubMenuY = std::max(view.Y, this->BarY - this->ButtonHeight - this->Spacing);
+		}
 		this->SetStack.push_back(this->CurrentSet);
 	}
 	this->CurrentSet = next;
@@ -3442,7 +3356,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 		}
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (unitStatus && unitStatus->HasSkill(skillId) && unitStatus->CanCast(skillId))
+		if (unitStatus && unitStatus->HasSkill(skillId))
 		{
 			this->TargetingUnits.push_back(unit);
 		}
@@ -3451,7 +3365,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 	{
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status && status->HasSkill(skillId) && status->CanCast(skillId))
+		if (status && status->HasSkill(skillId))
 		{
 			this->TargetingUnits.push_back(this->Subject);
 		}

@@ -141,7 +141,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.Spacing = ReadInt(reader, "Spacing", data.Spacing);
 	data.Background = ReadString(reader, "Background", "");
 	data.Palette = ReadString(reader, "Palette", "");
-	data.VisibleSelection = ReadString(reader, "VisibleSelection", "Single");
+	data.VisibleSelection = ReadString(reader, "VisibleSelection", "Any");
 	const std::string combine = uppercase(ReadString(reader, "Combine", "No"));
 	data.Combine = combine == "YES" || combine == "TRUE" || combine == "1";
 	data.Buttons = reader->GetList<std::string>("UI.Buttons", {});
