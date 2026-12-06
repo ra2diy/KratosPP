@@ -33,6 +33,7 @@
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/StringEx.h>
 #include <Ext/Skill/CommandUI.h>
+#include <Ext/Common/PlacementManager.h>
 #include <Ext/Skill/SkillCastEvent.h>
 #include <Ext/Skill/SkillStatus.h>
 #include <Ext/Skill/SkillTypeData.h>
@@ -1055,7 +1056,14 @@ static SHPStruct* GetPanelDarken(CommandSetData* set)
 		}
 		return set->DarkenSHP;
 	}
-	return FileSystem::DARKEN_SHP;
+	static SHPStruct* fallback = nullptr;
+	static bool loaded = false;
+	if (!loaded)
+	{
+		loaded = true;
+		fallback = FileSystem::LoadSHPFile("darken.shp");
+	}
+	return fallback;
 }
 
 bool SkillButton::Draw(bool forced)
@@ -4106,7 +4114,8 @@ namespace
 		if (pCell->OverlayTypeIndex >= 0)
 		{
 			OverlayTypeClass* overlay = OverlayTypeClass::Array->GetItemOrDefault(pCell->OverlayTypeIndex);
-			if (overlay && overlay->Wall)
+			if (overlay && (overlay->Wall || overlay->Tiberium || overlay->Crate
+				|| overlay->IsVeins || overlay->IsVeinholeMonster))
 			{
 				return true;
 			}
@@ -4121,18 +4130,11 @@ namespace
 		for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
 		{
 			TechnoClass* techno = abstract_cast<TechnoClass*>(object);
-			if (!techno)
+			if (!techno || !techno->IsAlive || techno->InLimbo)
 			{
 				continue;
 			}
-			if (techno->WhatAmI() == AbstractType::Building)
-			{
-				return true;
-			}
-			if (owner && techno->Owner && !owner->IsAlliedWith(techno->Owner))
-			{
-				return true;
-			}
+			return true;
 		}
 		return false;
 	}
@@ -4178,22 +4180,35 @@ namespace
 			std::fill(hard.begin(), hard.end(), true);
 			anyHard = true;
 		}
-		if (!anyHard)
+		static CellStruct loggedOrigin{ -32768, -32768 };
+		static bool loggedHard = false;
+		if (origin.X != loggedOrigin.X || origin.Y != loggedOrigin.Y || anyHard != loggedHard)
 		{
-			return;
+			loggedOrigin = origin;
+			loggedHard = anyHard;
+			Debug::Log("[SkillPreview] footprint type=%s origin=%d,%d cells=%d anyHard=%d\n",
+				type->ID, origin.X, origin.Y,
+				static_cast<int>(cells.size()), anyHard ? 1 : 0);
+			for (size_t i = 0; i < cells.size(); ++i)
+			{
+				CellClass* pCell = MapClass::Instance->TryGetCellAt(cells[i]);
+				Debug::Log("[SkillPreview] cell=%d,%d hard=%d land=%d overlay=%d flags=%X\n",
+					cells[i].X, cells[i].Y, hard[i] ? 1 : 0,
+					pCell ? static_cast<int>(pCell->LandType) : -1,
+					pCell ? pCell->OverlayTypeIndex : -1,
+					pCell ? pCell->OccupationFlags : 0);
+			}
 		}
 		ColorStruct red{ 255, 0, 0 };
+		ColorStruct green{ 0, 255, 0 };
 		for (size_t i = 0; i < cells.size(); ++i)
 		{
-			if (!hard[i])
-			{
-				continue;
-			}
 			CellClass* pCell = MapClass::Instance->TryGetCellAt(cells[i]);
 			if (!pCell)
 			{
 				continue;
 			}
+			ColorStruct* color = hard[i] ? &red : &green;
 			const CoordStruct base = CellClass::Cell2Coord(cells[i]);
 const int cornerX[4] = { -128, 128, 128, -128 };
 const int cornerY[4] = { -128, -128, 128, 128 };
@@ -4228,7 +4243,7 @@ for (int y = minY; y <= maxY; ++y)
 	for (size_t c = 0; c + 1 < crossings.size(); c += 2)
 	{
 		RectangleStruct row{ crossings[c], y, std::max(1, crossings[c + 1] - crossings[c]), 1 };
-		surface->FillRectTrans(&row, &red, 80);
+		surface->FillRectTrans(&row, color, 80);
 	}
 }
 }
@@ -4282,8 +4297,11 @@ void SkillUIManager::DrawPlacementPreview()
 		}
 	}
 	TechnoTypeClass* previewType = TechnoTypeClass::Find(buildingType.c_str());
+	BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
+	bool customDrawn = false;
 	if (previewStage)		Debug::Log("[SkillPreview] configured file=%s\n",
 			previewStage->SpawnUnitPreviewSHP.c_str());
+	if (previewStage)
 	{
 		Debug::Log("[SkillPreview] load file=%s\n",
 			previewStage->SpawnUnitPreviewSHP.c_str());		SHPStruct* previewImage = FileSystem::LoadSHPFile(
@@ -4313,6 +4331,7 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			return;
 		}
+		const CellStruct origin = PlacementManager::GetBuildingAnchor(type, cell);
 		const int frames = std::max(1, static_cast<int>(previewImage->Frames));
 		const int low = std::clamp(previewStage->PreviewLow, 0, frames - 1);
 		const int high = std::clamp(previewStage->PreviewHigh, low, frames - 1);
@@ -4350,15 +4369,18 @@ void SkillUIManager::DrawPlacementPreview()
 		RectangleStruct rect = DSurface::Temp->GetRect();
 		rect.Height -= 32;
 		Point2D point = tactical->CoordsToClient(
-			CellClass::Cell2Coord(cell, 1 + pCell->GetFloorHeight(Point2D::Empty)));
+			CellClass::Cell2Coord(origin, 1 + pCell->GetFloorHeight(Point2D::Empty)));
 		point.Y -= 15;
 		DSurface::Temp->DrawSHP(palette, previewImage, frame, &point, &rect, flags,
 			0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
-		return;
+		customDrawn = true;
 	}
-	BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
 	if (!type)
 	{
+		if (customDrawn)
+		{
+			return;
+		}
 		TechnoTypeClass* spawnType = TechnoTypeClass::Find(buildingType.c_str());
 		if (!spawnType)
 		{
@@ -4432,7 +4454,12 @@ void SkillUIManager::DrawPlacementPreview()
 		return;
 	}
 
-		DrawFoundationBlockers(type, cell, owner, tactical, DSurface::Temp);
+		const CellStruct origin = PlacementManager::GetBuildingAnchor(type, cell);
+		DrawFoundationBlockers(type, origin, owner, tactical, DSurface::Temp);
+		if (customDrawn)
+		{
+			return;
+		}
 
 SHPStruct* image = type->LoadBuildup();
 	int frame = 0;
@@ -4454,7 +4481,7 @@ SHPStruct* image = type->LoadBuildup();
 	RectangleStruct rect = DSurface::Temp->GetRect();
 	rect.Height -= 32;
 	Point2D point = tactical->CoordsToClient(
-		CellClass::Cell2Coord(cell, 1 + pCell->GetFloorHeight(Point2D::Empty)));
+		CellClass::Cell2Coord(origin, 1 + pCell->GetFloorHeight(Point2D::Empty)));
 	point.Y -= 15;
 
 	const int colorIndex = owner->ColorSchemeIndex;

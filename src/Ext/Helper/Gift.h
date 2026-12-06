@@ -23,9 +23,9 @@ void BeginBuildingConstruction(BuildingClass* pBuilding);
 
 bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell = nullptr, bool virtualUnit = false, bool forceCreate = true, bool noBuildup = false, bool boomBuilding = true, BuildingClass* pExclude = nullptr, bool* pDeferred = nullptr, const CellStruct* pAnchor = nullptr);
 
-TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup = false, bool boomBuilding = true, BuildingClass* pExclude = nullptr, bool* pDeferred = nullptr);
+TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup = false, bool boomBuilding = true, BuildingClass* pExclude = nullptr, bool* pDeferred = nullptr, const CellStruct* pAnchor = nullptr);
 
-TechnoClass* CreateAndPutTechno(std::string id, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup = false, bool boomBuilding = true, BuildingClass* pExclude = nullptr, bool* pDeferred = nullptr);
+TechnoClass* CreateAndPutTechno(std::string id, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup = false, bool boomBuilding = true, BuildingClass* pExclude = nullptr, bool* pDeferred = nullptr, const CellStruct* pAnchor = nullptr);
 
 bool RealReleaseGift(std::string id, ObjectClass* pOwner, HouseClass* pHouse,
 	CoordStruct location, // 预订投放位置

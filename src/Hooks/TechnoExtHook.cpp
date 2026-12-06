@@ -1395,6 +1395,29 @@ DEFINE_HOOK(0x44A04C, BuildingClass_Selling_TransferAE, 0x6)
 	GET(BuildingClass*, pBuilding, EBP);
 	GET(UnitClass*, pUnit, EBX);
 
+	if (pBuilding && pBuilding->Type)
+	{
+		const CellStruct map = pBuilding->GetMapCoords();
+		Debug::Log("[PlacementTrace] sell-before type=%s map=%d,%d location=%d,%d\n",
+			pBuilding->Type->ID, map.X, map.Y,
+			pBuilding->Location.X, pBuilding->Location.Y);
+		if (pBuilding->Type->FoundationData)
+		{
+			for (const CellStruct* p = pBuilding->Type->FoundationData;
+				p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+			{
+				const CellStruct cell{
+					static_cast<short>(map.X + p->X),
+					static_cast<short>(map.Y + p->Y) };
+				if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
+				{
+					Debug::Log("[PlacementTrace] sell-before-cell cell=%d,%d flags=%X\n",
+						cell.X, cell.Y, pCell->OccupationFlags);
+				}
+			}
+		}
+	}
+
 	TechnoStatus* status = nullptr;
 	if (TryGetStatus<TechnoExt>(static_cast<TechnoClass*>(pBuilding), status))
 	{

@@ -19,6 +19,7 @@ namespace SkillPerf
 #include "SkillStatus.h"
 #include <Ext/Skill/SkillUI.h>
 #include <Ext/Skill/CommandUI.h>
+#include <Ext/Common/PlacementManager.h>
 
 #include <algorithm>
 #include <cstring>
@@ -1345,6 +1346,9 @@ bool SkillStatus::IsProductionConstruction(const BuildingClass* building)
 	return building && ProductionBuildings.find(const_cast<BuildingClass*>(building)) != ProductionBuildings.end();
 }
 
+static std::vector<CellStruct> GetFootprintCells(
+	BuildingTypeClass* type, const CellStruct& origin);
+
 static bool IsProductionFootprintFree(
 	BuildingTypeClass* type, const CellStruct& topLeft, HouseClass* owner)
 {
@@ -1353,7 +1357,33 @@ static bool IsProductionFootprintFree(
 		return false;
 	}
 
-	return type->CanCreateHere(topLeft, owner);
+	const CellStruct anchor = PlacementManager::GetBuildingAnchor(type, topLeft);
+	const bool canCreate = type->CanCreateHere(anchor, owner);
+	Debug::Log("[PlacementTrace] footprint type=%s click=%d,%d anchor=%d,%d canCreate=%d\n",
+		type->ID, topLeft.X, topLeft.Y, anchor.X, anchor.Y, canCreate ? 1 : 0);
+	if (!canCreate)
+	{
+		const std::vector<CellStruct> cells = GetFootprintCells(type, anchor);
+		for (const CellStruct& cell : cells)
+		{
+			CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+			if (!pCell)
+			{
+				Debug::Log("[PlacementTrace] footprint-cell cell=%d,%d missing\n",
+					cell.X, cell.Y);
+				continue;
+			}
+			TechnoClass* techno = abstract_cast<TechnoClass*>(pCell->FirstObject);
+			Debug::Log("[PlacementTrace] footprint-cell cell=%d,%d land=%d height=%d level=%d overlay=%d flags=%X object=%s owner=%p\n",
+				cell.X, cell.Y, static_cast<int>(pCell->LandType),
+				pCell->Height, pCell->Level, pCell->OverlayTypeIndex,
+				pCell->OccupationFlags,
+				techno ? techno->GetTechnoType()->ID : "none",
+				techno ? techno->Owner : nullptr);
+		}
+	}
+
+	return canCreate;
 }
 uint64_t SkillStatus::TakeReadyNextSkill(uint64_t productionSkillId)
 {
@@ -1467,7 +1497,7 @@ static bool FootprintContains(const std::vector<CellStruct>& cells, const CellSt
 	return false;
 }
 
-bool SkillStatus::TryStartClearingFootprint(uint64_t skillId, const CellStruct& cell)
+bool SkillStatus::TryStartClearingFootprint(uint64_t skillId, const CellStruct& requestedCell)
 {
 	if (!this->pTechno || !this->pTechno->Owner)
 	{
@@ -1495,6 +1525,7 @@ if (it != this->Productions.end() && it->second.ClearingPlace)
 		return false;
 	}
 
+	const CellStruct cell = PlacementManager::GetBuildingAnchor(type, requestedCell);
 		Debug::Log("[SkillClear] begin skill=%s cell=%d,%d type=%s owner=%p\\n", data->ID.c_str(), cell.X, cell.Y, type->ID, this->pTechno->Owner);
 const std::vector<CellStruct> footprint = GetFootprintCells(type, cell);
 	std::vector<FootClass*> blockers{};
@@ -1627,13 +1658,15 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		return false;
 	}
 
+	const CellStruct placementCell = PlacementManager::GetBuildingAnchor(type, cell);
+
 	// Use Kratos' own GiftBox building delivery path. TryPutTechno raises
-	// Unsorted::IKnowWhatImDoing around Unlimbo and sets up the BuildingClass
+	// Unsorted::ScenarioInit around Unlimbo and sets up the BuildingClass
 	// construction mission exactly like a delivered building.
-	CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+	CellClass* pCell = MapClass::Instance->TryGetCellAt(placementCell);
 	if (!pCell)
 	{
-		CellStruct requested = cell;
+		CellStruct requested = placementCell;
 		for (int radius = 0; radius <= 4 && !pCell; ++radius)
 		{
 			for (int dy = -radius; dy <= radius && !pCell; ++dy)
@@ -1644,7 +1677,7 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 					{
 						continue;
 					}
-					CellStruct candidate = cell + CellStruct{
+					CellStruct candidate = placementCell + CellStruct{
 						static_cast<short>(dx), static_cast<short>(dy) };
 					pCell = MapClass::Instance->TryGetCellAt(candidate);
 				}
@@ -1659,8 +1692,9 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		return false;
 	}
 
-	Debug::Log("[SkillProduction] place type=%s cell=%d,%d pcell=%d,%d owner=%s\n",
-		type->ID, cell.X, cell.Y, pCell->MapCoords.X, pCell->MapCoords.Y,
+	Debug::Log("[SkillProduction] place type=%s click=%d,%d anchor=%d,%d pcell=%d,%d owner=%s\n",
+		type->ID, cell.X, cell.Y, placementCell.X, placementCell.Y,
+		pCell->MapCoords.X, pCell->MapCoords.Y,
 		this->pTechno->Owner->get_ID());
 	if (!IsProductionFootprintFree(type, cell, this->pTechno->Owner))
 	{
@@ -1670,15 +1704,29 @@ if (this->TryStartClearingFootprint(skillId, cell))
 			return false;
 		}
 		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[SkillPlacement] cannot deploy [%s] at %d,%d owner=%s canCreate=%d\n",
-			data->ID.c_str(), cell.X, cell.Y,
+		Debug::Log("[SkillPlacement] cannot deploy [%s] at click=%d,%d anchor=%d,%d owner=%s canCreate=%d\n",
+			data->ID.c_str(), cell.X, cell.Y, placementCell.X, placementCell.Y,
 			this->pTechno->Owner->get_ID(),
-			type->CanCreateHere(cell, this->pTechno->Owner) ? 1 : 0);
+			type->CanCreateHere(placementCell, this->pTechno->Owner) ? 1 : 0);
 		return false;
 	}
+	CellStruct previewAnchor = placementCell;
+	Debug::Log("[PlacementTrace] call-anchor click=%d,%d anchor=%d,%d pcell=%d,%d\n",
+		cell.X, cell.Y, previewAnchor.X, previewAnchor.Y,
+		pCell->MapCoords.X, pCell->MapCoords.Y);
 	TechnoClass* created = CreateAndPutTechno(
-		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell);
+		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell,
+		false, true, nullptr, nullptr, &previewAnchor);
+	Debug::Log("[PlacementTrace] create-return created=%p building=%p\n",
+		created, abstract_cast<BuildingClass*>(created));
 	BuildingClass* building = abstract_cast<BuildingClass*>(created);
+	if (building)
+	{
+		Debug::Log("[PlacementTrace] skill-created type=%s requested=%d,%d map=%d,%d coords=%d,%d\n",
+			building->Type->ID, cell.X, cell.Y,
+			building->GetMapCoords().X, building->GetMapCoords().Y,
+			building->Location.X, building->Location.Y);
+	}
 	if (!building)
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
@@ -1697,7 +1745,6 @@ if (this->TryStartClearingFootprint(skillId, cell))
 			timer->State1 ? 1 : 0, timer->State2 ? 1 : 0,
 			building->HasBuildUp ? 1 : 0);
 	}
-	BeginBuildingConstruction(building);
 
 	{
 		auto timer = reinterpret_cast<TransitionTimer*>(
@@ -2984,6 +3031,7 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 	}
 }
 
+
 bool SkillStatus::CanSpawnAt(const SkillTypeData* data, const CellStruct& cell)
 {
 	if (!data || data->SpawnType.empty())
@@ -3028,26 +3076,32 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 		return;
 	}
 
-	if (type->WhatAmI() == AbstractType::BuildingType
-		&& !IsProductionFootprintFree(
-			static_cast<BuildingTypeClass*>(type), cell, this->pTechno->Owner))
+	CellStruct placementCell = cell;
+	if (type->WhatAmI() == AbstractType::BuildingType)
 	{
-		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[SkillPlacement] cannot spawn [%s] at %d,%d owner=%s canCreate=%d\n",
-			data->ID.c_str(), cell.X, cell.Y,
-			this->pTechno->Owner->get_ID(),
-			static_cast<BuildingTypeClass*>(type)->CanCreateHere(cell, this->pTechno->Owner) ? 1 : 0);
-		return;
+		placementCell = PlacementManager::GetBuildingAnchor(
+			static_cast<BuildingTypeClass*>(type), cell);
+		if (!IsProductionFootprintFree(
+			static_cast<BuildingTypeClass*>(type), cell, this->pTechno->Owner))
+		{
+			this->PlayEVA("EVA_CannotDeployHere");
+			Debug::Log("[SkillPlacement] cannot spawn [%s] at click=%d,%d anchor=%d,%d owner=%s canCreate=%d\n",
+				data->ID.c_str(), cell.X, cell.Y, placementCell.X, placementCell.Y,
+				this->pTechno->Owner->get_ID(),
+				static_cast<BuildingTypeClass*>(type)->CanCreateHere(placementCell, this->pTechno->Owner) ? 1 : 0);
+			return;
+		}
 	}
 
-	CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+	CellClass* pCell = MapClass::Instance->TryGetCellAt(placementCell);
 	if (!pCell)
 	{
 		return;
 	}
 
 	TechnoClass* spawned = CreateAndPutTechno(
-		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell);
+		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell,
+		false, true, nullptr, nullptr, &placementCell);
 	if (!spawned)
 	{
 		Debug::Log("[Skill] [%s] SpawnType %s failed at %d,%d\n",
@@ -4053,9 +4107,9 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 				{
 					continue;
 				}
-				++Unsorted::IKnowWhatImDoing;
+				++Unsorted::ScenarioInit;
 				success = building->Unlimbo(pCell->GetCoordsWithBridge(), DirType::North);
-				--Unsorted::IKnowWhatImDoing;
+				--Unsorted::ScenarioInit;
 				if (success)
 				{
 					building->Place(false);
@@ -4067,10 +4121,10 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 
 		if (!success)
 		{
-			++Unsorted::IKnowWhatImDoing;
+			++Unsorted::ScenarioInit;
 			building->Unlimbo(origin, DirType::North);
 			building->Place(false);
-			--Unsorted::IKnowWhatImDoing;
+			--Unsorted::ScenarioInit;
 			landing = from;
 			Debug::Log("[SkillTeleport] [%s] building placement failed, restored to %d,%d\n",
 				data->ID.c_str(), from.X, from.Y);

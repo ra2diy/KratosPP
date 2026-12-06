@@ -46,6 +46,7 @@ public:
 	static bool SetCallbacks(BuildingClass* pBuilding, std::function<void(BuildingClass*)> onPlaced, std::function<void(BuildingClass*)> onFailed = nullptr);
 
 	// 放置工具
+	static CellStruct GetBuildingAnchor(const BuildingTypeClass* pType, CellStruct center) noexcept;
 	static CellStruct GetBuildingAnchor(const BuildingClass* pBuilding, CellStruct center) noexcept;
 	static CellStruct GetHostBuildingAnchor(const BuildingClass* pBuilding);
 

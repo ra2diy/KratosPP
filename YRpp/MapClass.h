@@ -239,12 +239,6 @@ public:
 	int GetThreatPosed(const CellStruct& cell, HouseClass* pHouse) const
 		{ JMP_THIS(0x56BCD0); }
 
-	CellStruct* Pathfinding_Find(CellStruct& outBuffer, const CellStruct& position,
-		SpeedType speedType, int a5, MovementZone movementZone, bool alt,
-		int spaceSizeX, int spaceSizeY, bool disallowOverlay, bool a11,
-		bool requireBurrowable, bool allowBridge, const CellStruct& closeTo,
-		bool a15, bool buildable)
-		{ JMP_THIS(0x56DC20); }
 	bool IsLocationShrouded(const CoordStruct &crd) const
 		{ JMP_THIS(0x586360); }
 
