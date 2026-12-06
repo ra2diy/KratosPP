@@ -614,6 +614,21 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
 			}
 		}
 	};
+	if (SkillUIManager::Instance.Targeting
+		&& SkillUIManager::Instance.TargetingSkill == skillId)
+	{
+		auto& pool = SkillUIManager::Instance.TargetingPool;
+		auto it = std::find(pool.begin(), pool.end(), unit);
+		const bool usable = status->CanCast(skillId);
+		if (usable && it == pool.end())
+		{
+			pool.push_back(unit);
+		}
+		else if (!usable && it != pool.end())
+		{
+			pool.erase(it);
+		}
+	}
 	updatePanel(SkillUIManager::Instance.UnitPanel);
 	for (SkillPanel& panel : SkillUIManager::Instance.TypedPanels)
 	{
@@ -2360,28 +2375,8 @@ void SkillUIManager::Update()
 	}
 	if (this->Targeting && this->TargetingSkill)
 	{
-		std::vector<TechnoClass*> refreshed{};
-		const std::vector<TechnoClass*>& refreshSource =
-			this->TargetingPool.empty() ? this->SelectedUnits : this->TargetingPool;
-		for (TechnoClass* unit : refreshSource)
-		{
-			if (!unit || !unit->IsAlive || unit->InLimbo)
-			{
-				continue;
-			}
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (status && status->HasSkill(this->TargetingSkill)
-				&& status->CanCast(this->TargetingSkill))
-			{
-				refreshed.push_back(unit);
-			}
-		}
-		if (!refreshed.empty())
-		{
-			this->TargetingUnits = refreshed;
-			this->TargetingPool = refreshed;
-		}
+		// TargetingPool is maintained by OnSkillChanged reports:
+		// cooldown expiry adds the unit, cast start removes it.
 	}
 	this->UpdateGlobalPanel();
 	this->RefreshHoverButton();
@@ -4654,6 +4649,11 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 
 		std::vector<TechnoClass*> casters{};
+		Debug::Log("[SkillTarget] click skill=%llu single=%d pool=%d units=%d\n",
+			static_cast<unsigned long long>(this->TargetingSkill),
+			this->TargetingSingle ? 1 : 0,
+			static_cast<int>(this->TargetingPool.size()),
+			static_cast<int>(this->TargetingUnits.size()));
 		if (this->TargetingSingle)
 		{
 			TechnoClass* chosen = ChooseCasterFromPool(data, this->TargetingPool, cell, nullptr);
@@ -4675,12 +4675,14 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 		else
 		{
-			casters = this->TargetingUnits;
+			casters = this->TargetingPool.empty()
+				? this->TargetingUnits : this->TargetingPool;
 			if (kind != 0)
 			{
 				FilterCasterUnits(data, casters, cell);
 			}
 		}
+		Debug::Log("[SkillTarget] casters=%d\n", static_cast<int>(casters.size()));
 			if (casters.empty())
 			{
 				if (SkillStatus* pending = FindNearestPendingCaster(this->TargetingUnits, cell))

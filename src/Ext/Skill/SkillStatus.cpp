@@ -2859,7 +2859,11 @@ bool SkillStatus::CanCast(uint64_t skillId)
 	}
 
 	const SkillRuntime& runtime = it->second;
-	if (runtime.Cooldown > 0)
+	const int now = static_cast<int>(SkillPerf::Frames);
+	const bool cooldownActive = runtime.CooldownExpire > 0
+		? runtime.CooldownExpire > now
+		: runtime.Cooldown > 0;
+	if (cooldownActive)
 	{
 		return false;
 	}
