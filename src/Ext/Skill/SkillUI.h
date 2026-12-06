@@ -113,7 +113,6 @@ struct SkillPanel
 	std::vector<TechnoClass*> Units{};
 	std::unordered_map<uint64_t, bool> CastCache{};
 	std::unordered_map<uint64_t, SkillAggregate> Aggregates{};
-	bool DrawDirty = true;
 };
 
 class SkillUIManager
@@ -195,10 +194,6 @@ public:
 	bool SuppressNextClick = false;
 	CellStruct TargetClickCell{};
 	bool TargetClickCellValid = false;
-	CommandSetData* CurrentSet = nullptr;
-	std::vector<CommandSetData*> SetStack{};
-	int SubMenuX = 0;
-	int SubMenuY = 0;
 
 	int OffsetX = 8;
 	int OffsetY = 8;

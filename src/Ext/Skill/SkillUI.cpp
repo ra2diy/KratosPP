@@ -1362,8 +1362,6 @@ void SkillUIManager::InitClear()
 
 	this->Visible = false;
 	this->Subject = nullptr;
-	this->CurrentSet = nullptr;
-	this->SetStack.clear();
 	this->ActiveOverrides.clear();
 	this->GlobalSetsRegistered = false;
 	this->GlobalDirty = true;
@@ -1505,8 +1503,6 @@ void SkillUIManager::Hide()
 	this->Subject = nullptr;
 	this->ActiveGroupType = nullptr;
 	this->ActiveUnits.clear();
-	this->CurrentSet = nullptr;
-	this->SetStack.clear();
 	this->ActiveOverrides.clear();
 	if (this->UnitPanel.Bar)
 	{
@@ -1676,8 +1672,7 @@ void SkillUIManager::InvalidateGlobalPanel()
 	SkillUIManager::Instance.GlobalDirty = true;
 	for (SkillPanel& panel : SkillUIManager::Instance.GlobalPanels)
 	{
-		panel.DrawDirty = true;
-	}
+		}
 }
 
 void SkillUIManager::InvalidateAllPanels()
@@ -1686,19 +1681,15 @@ void SkillUIManager::InvalidateAllPanels()
 	SkillUIManager::Instance.ExtraDirty = true;
 	SkillUIManager::Instance.GlobalDirty = true;
 	SkillUIManager::Instance.ContributionsDirty = true;
-	SkillUIManager::Instance.UnitPanel.DrawDirty = true;
-	SkillUIManager::Instance.ExtraPanel.DrawDirty = true;
 	for (SkillPanel& panel : SkillUIManager::Instance.GlobalPanels)
 	{
-		panel.DrawDirty = true;
-	}
+		}
 }
 
 void SkillUIManager::ClearPanel(SkillPanel& panel)
 {
 	panel.CastCache.clear();
 	panel.Aggregates.clear();
-	panel.DrawDirty = true;
 	for (SkillButton* button : panel.Buttons)
 	{
 		if (button)
@@ -1905,7 +1896,6 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 			: false;
 		button->Disabled = false;
 	}
-	panel.DrawDirty = true;
 	return true;
 }
 
@@ -2281,10 +2271,8 @@ void SkillUIManager::Update()
 		this->ExtraDirty = true;
 		this->GlobalDirty = true;
 		this->ContributionsDirty = true;
-		this->SetStack.clear();
-	this->ActiveOverrides.clear();
-		this->CurrentSet = nullptr;
-		if (this->Targeting || this->PlacementMode)
+		this->ActiveOverrides.clear();
+			if (this->Targeting || this->PlacementMode)
 		{
 			if (!onlyDeadRemoved)
 			{
@@ -2550,18 +2538,14 @@ void SkillUIManager::Update()
 	{
 		activeGroup = (activeGroup + 1) % static_cast<int>(groups.size());
 		this->ActiveGroupType = groups[activeGroup].Type;
-		this->SetStack.clear();
-	this->ActiveOverrides.clear();
-		this->CurrentSet = nullptr;
-	}
+		this->ActiveOverrides.clear();
+		}
 	switchWasDown = switchDown;
 
 	if (this->ActiveGroupType != groups[activeGroup].Type)
 	{
-		this->SetStack.clear();
-	this->ActiveOverrides.clear();
-		this->CurrentSet = nullptr;
-	}
+		this->ActiveOverrides.clear();
+		}
 	this->ActiveGroupType = groups[activeGroup].Type;
 	this->ActiveUnits = this->SelectedUnits.empty()
 		? groups[activeGroup].Units : this->SelectedUnits;
@@ -2569,10 +2553,8 @@ void SkillUIManager::Update()
 
 	if (subject != this->Subject)
 	{
-		this->SetStack.clear();
-	this->ActiveOverrides.clear();
-		this->CurrentSet = nullptr;
-	}
+		this->ActiveOverrides.clear();
+		}
 
 	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(subject);
 	if (!ext)
@@ -2597,11 +2579,11 @@ void SkillUIManager::Update()
 	}
 
 	CommandSetData* set = nullptr;
-	Debug::Log("[SkillSet] build current=%s subject=%s selected=%d stack=%d\n",
+	Debug::Log("[SkillSet] build current=%s subject=%s selected=%d overrides=%d\n",
 		set ? set->ID.c_str() : "none",
 		subject && subject->GetTechnoType() ? subject->GetTechnoType()->ID : "none",
 		static_cast<int>(this->SelectedUnits.size()),
-		static_cast<int>(this->SetStack.size()));
+		static_cast<int>(this->ActiveOverrides.size()));
 	if (!set)
 	{
 		std::vector<std::string> candidateIds{};
@@ -2824,7 +2806,6 @@ void SkillUIManager::Update()
 
 	this->ClearPanel(this->ExtraPanel);
 	this->Subject = subject;
-	this->CurrentSet = set;
 	this->Visible = true;
 }
 
@@ -3303,13 +3284,6 @@ void SkillUIManager::OpenSet(const std::string& id)
 	{
 		return;
 	}
-	this->SubMenuX = this->BarX + 4;
-	this->SubMenuY = this->BarY + this->BarH + this->Spacing;
-	const RectangleStruct& view = DSurface::ViewBounds.get();
-	if (this->SubMenuY + this->ButtonHeight > view.Y + view.Height)
-	{
-		this->SubMenuY = std::max(view.Y, this->BarY - this->ButtonHeight - this->Spacing);
-	}
 	if (std::find(this->ActiveOverrides.begin(), this->ActiveOverrides.end(), id)
 		== this->ActiveOverrides.end())
 	{
@@ -3323,8 +3297,6 @@ void SkillUIManager::OpenSet(const std::string& id)
 void SkillUIManager::Cancel()
 {
 	this->ActiveOverrides.clear();
-	this->SubMenuX = 0;
-	this->SubMenuY = 0;
 	this->UnitDirty = true;
 }
 
