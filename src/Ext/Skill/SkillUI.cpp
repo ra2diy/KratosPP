@@ -1105,7 +1105,21 @@ bool SkillButton::Draw(bool forced)
 				TextPrintType::Point8 | TextPrintType::FullShadow);
 		}
 	}
-	if (cast && skill->AutoCast && runtime->AutoCastEnabled)
+	bool autoCastOn = cast && skill && skill->AutoCast && runtime->AutoCastEnabled;
+	if (cast && skill && skill->AutoCast && !autoCastOn)
+	{
+		for (TechnoClass* unit : this->Units)
+		{
+			TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
+			if (unitStatus && unitStatus->IsAutoCastEnabled(skillId))
+			{
+				autoCastOn = true;
+				break;
+			}
+		}
+	}
+	if (autoCastOn)
 	{
 		RectangleStruct dot{ this->X + 4, this->Y + this->Height - 8, 4, 4 };
 		surface->FillRect(&dot, Drawing::RGB_To_Int(80, 255, 80));
@@ -3261,7 +3275,8 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		}
 
 		SkillStatus* status = ext->GetScript<SkillStatus>();
-		if (!status || !status->HasSkill(button->Button->SkillId))
+		if (!status || !status->HasSkill(button->Button->SkillId)
+			|| !status->CanCast(button->Button->SkillId))
 		{
 			continue;
 		}
@@ -3317,7 +3332,6 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 	if (skill && skill->Type == SkillType::Production)
 	{
 		std::vector<SkillStatus*> statuses{};
-		bool anyAuto = false;
 		auto collect = [&](TechnoClass* unit)
 		{
 			if (!unit)
@@ -3329,7 +3343,6 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			if (status && status->HasSkill(button->Button->SkillId))
 			{
 				statuses.push_back(status);
-				anyAuto = anyAuto || status->IsAutoCastEnabled(button->Button->SkillId);
 			}
 		};
 
@@ -3349,15 +3362,6 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 
 		if (statuses.empty())
 		{
-			return;
-		}
-
-		if (anyAuto)
-		{
-			for (SkillStatus* status : statuses)
-			{
-				status->SetAutoCastEnabled(button->Button->SkillId, false);
-			}
 			return;
 		}
 
@@ -3396,14 +3400,6 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			hasExecuting ? 1 : 0, hasActive ? 1 : 0, hasHold ? 1 : 0,
 			holdCount, hasReady ? 1 : 0);
 
-		if (!hasExecuting && !hasActive && !hasHold && !hasReady && skill->AutoCast)
-		{
-			for (SkillStatus* status : statuses)
-			{
-				status->SetAutoCastEnabled(button->Button->SkillId, true);
-			}
-			return;
-		}
 		if (hasExecuting)
 		{
 			for (SkillStatus* status : statuses)
@@ -3466,7 +3462,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 	}
 
 	std::vector<SkillStatus*> statuses{};
-	bool allEnabled = true;
+	bool anyEnabled = false;
 	auto collect = [&](TechnoClass* unit)
 	{
 		if (!unit)
@@ -3485,7 +3481,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			if (status->HasSkill(button->Button->SkillId))
 			{
 				statuses.push_back(status);
-				allEnabled = allEnabled && status->IsAutoCastEnabled(button->Button->SkillId);
+				anyEnabled = anyEnabled || status->IsAutoCastEnabled(button->Button->SkillId);
 			}
 		}
 	};
@@ -3509,7 +3505,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 		return;
 	}
 
-	const bool desired = !allEnabled;
+	const bool desired = !anyEnabled;
 	for (SkillStatus* status : statuses)
 	{
 		status->SetAutoCastEnabled(button->Button->SkillId, desired);
@@ -3581,7 +3577,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 		}
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (unitStatus && unitStatus->HasSkill(skillId))
+		if (unitStatus && unitStatus->HasSkill(skillId) && unitStatus->CanCast(skillId))
 		{
 			this->TargetingUnits.push_back(unit);
 		}
@@ -3590,7 +3586,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 	{
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status && status->HasSkill(skillId))
+		if (status && status->HasSkill(skillId) && status->CanCast(skillId))
 		{
 			this->TargetingUnits.push_back(this->Subject);
 		}
