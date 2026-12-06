@@ -566,8 +566,11 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
 	contribution.Visible = status->IsVisible(skillId);
 	contribution.CanCast = contribution.Visible && status->CanCast(skillId);
 	contribution.Charges = runtime->ChargeCount;
-	contribution.Cooldown = runtime->Cooldown;
-	contribution.ChargeTimer = runtime->RechargeTimer;
+	const int now = static_cast<int>(SkillPerf::Frames);
+	contribution.Cooldown = runtime->CooldownExpire > 0
+		? std::max(0, runtime->CooldownExpire - now) : 0;
+	contribution.ChargeTimer = runtime->ChargeExpire > 0
+		? std::max(0, runtime->ChargeExpire - now) : 0;
 	contribution.Production = data->Type == SkillType::Production;
 	if (contribution.Production)
 	{
@@ -673,8 +676,11 @@ void SkillUIManager::RescanContributions(const std::vector<TechnoClass*>& units)
 			contribution.Visible = status->IsVisible(skillId);
 			contribution.CanCast = contribution.Visible && status->CanCast(skillId);
 			contribution.Charges = runtime->ChargeCount;
-			contribution.Cooldown = runtime->Cooldown;
-			contribution.ChargeTimer = runtime->RechargeTimer;
+			const int now = static_cast<int>(SkillPerf::Frames);
+			contribution.Cooldown = runtime->CooldownExpire > 0
+				? std::max(0, runtime->CooldownExpire - now) : 0;
+			contribution.ChargeTimer = runtime->ChargeExpire > 0
+				? std::max(0, runtime->ChargeExpire - now) : 0;
 			contribution.Production = data.Type == SkillType::Production;
 			if (contribution.Production)
 			{
@@ -961,11 +967,13 @@ bool SkillButton::Draw(bool forced)
 			if (skill->MaxCharges > 0 && skill->ChargeTime > 0
 				&& unitRuntime->ChargeCount < skill->MaxCharges)
 			{
-				maxCharge = std::max(maxCharge, unitRuntime->RechargeTimer);
+				maxCharge = std::max(maxCharge, std::max(0,
+					unitRuntime->ChargeExpire - static_cast<int>(SkillPerf::Frames)));
 			}
 			if (unitRuntime->Cooldown > 0)
 			{
-				maxCooldown = std::max(maxCooldown, unitRuntime->Cooldown);
+				maxCooldown = std::max(maxCooldown, std::max(0,
+					unitRuntime->CooldownExpire - static_cast<int>(SkillPerf::Frames)));
 			}
 		}
 		if (maxCharge > 0 && maxCooldown > 0)

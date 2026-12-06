@@ -261,6 +261,10 @@ void SkillStatus::OnUpdate()
 		{
 			const int oldValue = runtime.Cooldown;
 			--runtime.Cooldown;
+			if (runtime.Cooldown <= 0)
+			{
+				runtime.CooldownExpire = 0;
+			}
 			if (runtime.Cooldown == 0)
 			{
 				this->ReportUiChange(skillId, SkillUiChangeKind::CooldownExpire,
@@ -285,6 +289,7 @@ void SkillStatus::OnUpdate()
 				const int oldValue = runtime.ChargeCount;
 				++runtime.ChargeCount;
 				runtime.RechargeTimer = data->ChargeTime;
+				runtime.ChargeExpire = static_cast<int>(SkillPerf::Frames) + runtime.RechargeTimer;
 				this->ReportUiChange(skillId, SkillUiChangeKind::ChargeGain,
 					oldValue, runtime.ChargeCount, "onupdate");
 				this->NotifyUIChanged();
@@ -358,11 +363,14 @@ SkillRuntime* SkillStatus::EnsureRuntime(const SkillTypeData* data)
 	runtime.SkillId = data->Id;
 	runtime.Order = static_cast<int>(this->Runtimes.size());
 	runtime.Cooldown = std::max(0, data->InitialCooldown);
+	runtime.CooldownExpire = runtime.Cooldown > 0
+		? static_cast<int>(SkillPerf::Frames) + runtime.Cooldown : 0;
 	runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
 	if (data->MaxCharges > 0)
 	{
 		runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
 		runtime.RechargeTimer = data->ChargeTime;
+		runtime.ChargeExpire = static_cast<int>(SkillPerf::Frames) + runtime.RechargeTimer;
 	}
 	auto inserted = this->Runtimes.emplace(data->Id, runtime);
 	return &inserted.first->second;
@@ -737,11 +745,14 @@ void SkillStatus::RebuildRuntimes()
 		runtime.SkillId = data->Id;
 		runtime.Order = order++;
 		runtime.Cooldown = std::max(0, data->InitialCooldown);
+	runtime.CooldownExpire = runtime.Cooldown > 0
+		? static_cast<int>(SkillPerf::Frames) + runtime.Cooldown : 0;
 		runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
 		if (data->MaxCharges > 0)
 		{
 			runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
 			runtime.RechargeTimer = data->ChargeTime;
+		runtime.ChargeExpire = static_cast<int>(SkillPerf::Frames) + runtime.RechargeTimer;
 		}
 		this->Runtimes[data->Id] = runtime;
 	}
@@ -2195,11 +2206,14 @@ bool SkillStatus::GrantSkill(const std::string& skill)
 		runtime.SkillId = data->Id;
 		runtime.Order = static_cast<int>(this->Runtimes.size());
 		runtime.Cooldown = std::max(0, data->InitialCooldown);
+	runtime.CooldownExpire = runtime.Cooldown > 0
+		? static_cast<int>(SkillPerf::Frames) + runtime.Cooldown : 0;
 		runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
 		if (data->MaxCharges > 0)
 		{
 			runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
 			runtime.RechargeTimer = data->ChargeTime;
+		runtime.ChargeExpire = static_cast<int>(SkillPerf::Frames) + runtime.RechargeTimer;
 		}
 		this->Runtimes[data->Id] = runtime;
 		if (runtime.AutoCastEnabled)
@@ -2308,6 +2322,8 @@ void SkillStatus::SetSkillCooldown(uint64_t skillId, int cooldown)
 		const int oldValue = runtime->Cooldown;
 		const int newValue = std::max(0, cooldown);
 		runtime->Cooldown = newValue;
+		runtime->CooldownExpire = newValue > 0
+			? static_cast<int>(SkillPerf::Frames) + newValue : 0;
 		if (oldValue != newValue)
 		{
 			const SkillUiChangeKind kind = newValue <= 0
@@ -2619,10 +2635,13 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 		if (runtime->ChargeCount < data->MaxCharges && runtime->RechargeTimer <= 0)
 		{
 			runtime->RechargeTimer = data->ChargeTime;
+			runtime->ChargeExpire = static_cast<int>(SkillPerf::Frames) + runtime->RechargeTimer;
 		}
 	}
 
 	runtime->Cooldown = std::max(0, data->Cooldown);
+	runtime->CooldownExpire = runtime->Cooldown > 0
+		? static_cast<int>(SkillPerf::Frames) + runtime->Cooldown : 0;
 	this->NotifyUIChanged();
 	return true;
 }
