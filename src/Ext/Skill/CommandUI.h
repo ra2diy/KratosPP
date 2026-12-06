@@ -105,6 +105,12 @@ struct CommandSetData
 	std::string Palette{};
 	SHPStruct* BackgroundSHP = nullptr;
 	bool BackgroundLoaded = false;
+	std::string Cloak{ "gclock2.shp" };
+	std::string Darken{ "darken.shp" };
+	SHPStruct* CloakSHP = nullptr;
+	SHPStruct* DarkenSHP = nullptr;
+	bool CloakLoaded = false;
+	bool DarkenLoaded = false;
 
 	std::string VisibleSelection{ "Any" };
 	std::string Type{};

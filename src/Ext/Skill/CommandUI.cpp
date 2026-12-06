@@ -139,6 +139,8 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.Spacing = ReadInt(reader, "Spacing", data.Spacing);
 	data.Background = ReadString(reader, "Background", "");
 	data.Palette = ReadString(reader, "Palette", "");
+	data.Cloak = ReadString(reader, "Cloak", "gclock2.shp");
+	data.Darken = ReadString(reader, "Darken", "darken.shp");
 	data.VisibleSelection = ReadString(reader, "VisibleSelection", "Any");
 	const std::string rawGroup = uppercase(ReadString(reader, "Group", ""));
 	const std::string rawType = uppercase(ReadString(reader, "Type", ""));

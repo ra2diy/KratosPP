@@ -372,6 +372,8 @@ UI.ButtonHeight=48         ; 按钮高（夹到 16..128） | UI
 UI.Spacing=4               ; 间距（夹到 0..32） | UI
 UI.Background=             ; 面板背景 SHP（第 0 帧）；空=纯色深灰底+灰边 | UI
 UI.Palette=                ; 背景 SHP 调色板；空=默认 PALETTE.PAL | UI
+UI.Cloak=gclock2.shp       ; 充能/冷却表盘 SHP；按钮只取左上角按钮尺寸 | UI
+UI.Darken=darken.shp       ; 标灰 SHP；按钮只取左上角按钮尺寸 | UI
 UI.VisibleSelection=Single ; Single 只在恰好选中 1 个单位时显示 / 其它值=任意选择数（只作用于单位面板） | UI
 UI.Combine=No              ; Yes 把"其它选中单位类型"的按钮补进本面板（只补空槽、不覆盖；只在顶层面板生效） | UI
 UI.Buttons=                ; 顺序按钮列表（占 0..N-1 槽）；写了任意 UI.SlotN 后整个被忽略 | UI

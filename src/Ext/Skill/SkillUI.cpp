@@ -946,6 +946,41 @@ void SkillButton::RefreshAvailability()
 	this->CastDisabled = !this->Availability.CanCast;
 }
 
+static SHPStruct* GetPanelCloak(CommandSetData* set)
+{
+	if (set)
+	{
+		if (!set->CloakLoaded)
+		{
+			set->CloakLoaded = true;
+			set->CloakSHP = FileSystem::LoadSHPFile(set->Cloak.c_str());
+		}
+		return set->CloakSHP;
+	}
+	static SHPStruct* fallback = nullptr;
+	static bool loaded = false;
+	if (!loaded)
+	{
+		loaded = true;
+		fallback = FileSystem::LoadSHPFile("gclock2.shp");
+	}
+	return fallback;
+}
+
+static SHPStruct* GetPanelDarken(CommandSetData* set)
+{
+	if (set)
+	{
+		if (!set->DarkenLoaded)
+		{
+			set->DarkenLoaded = true;
+			set->DarkenSHP = FileSystem::LoadSHPFile(set->Darken.c_str());
+		}
+		return set->DarkenSHP;
+	}
+	return FileSystem::DARKEN_SHP;
+}
+
 bool SkillButton::Draw(bool forced)
 {
 	if (!forced)
@@ -1078,15 +1113,13 @@ bool SkillButton::Draw(bool forced)
 	const bool castBlocked = cast && this->CastDisabled;
 	if (noCharges || castBlocked)
 	{
-		SHPStruct* darken = FileSystem::DARKEN_SHP;
-		if (!darken)
-		{
-			darken = FileSystem::LoadSHPFile("darken.shp");
-		}
+		CommandSetData* panelSet = this->Panel ? this->Panel->Set : nullptr;
+		SHPStruct* darken = GetPanelDarken(panelSet);
 		if (darken)
 		{
 			Point2D location{ this->X, this->Y };
-			RectangleStruct bounds = surface->GetRect();
+			RectangleStruct bounds{ 0, 0,
+				this->X + this->Width, this->Y + this->Height };
 			surface->DrawSHP(FileSystem::SIDEBAR_PAL, darken, 0, &location, &bounds,
 				BlitterFlags::bf_400 | BlitterFlags::Darken, 0, 0,
 				ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
@@ -1181,15 +1214,19 @@ bool SkillButton::Draw(bool forced)
 
 	if (clockRemain > 0 || (productionBuilding && productionRemain >= 0))
 	{
-		static SHPStruct* clockSHP = nullptr;
-		static bool clockChecked = false;
-		if (!clockChecked)
-		{
-			clockChecked = true;
-			clockSHP = FileSystem::LoadSHPFile("gclock2.shp");
-		}
+		CommandSetData* panelSet = this->Panel ? this->Panel->Set : nullptr;
+		SHPStruct* clockSHP = GetPanelCloak(panelSet);
 		if (clockSHP && clockSHP->Frames > 1)
 		{
+			static bool clockLogged = false;
+			if (!clockLogged)
+			{
+				clockLogged = true;
+				Debug::Log("[GClock] shp=%dx%d button=%dx%d x=%d y=%d\n",
+					static_cast<int>(clockSHP->Width),
+					static_cast<int>(clockSHP->Height),
+					this->Width, this->Height, this->X, this->Y);
+			}
 			const int duration = std::max(1, clockDuration);
 			const int remain = std::clamp(clockRemain < 0 ? 0 : clockRemain, 0, duration);
 			const float progress = 1.0f - static_cast<float>(remain) / static_cast<float>(duration);
@@ -1198,7 +1235,7 @@ bool SkillButton::Draw(bool forced)
 				1 + static_cast<int>(progress * static_cast<float>(lastFrame - 1)),
 				1, lastFrame);
 			Point2D location{ this->X, this->Y };
-			RectangleStruct bounds = surface->GetRect();
+			RectangleStruct bounds{ 0, 0, this->Width, this->Height };
 			surface->DrawSHP(FileSystem::SIDEBAR_PAL, clockSHP, frame,
 				&location, &bounds, BlitterFlags::bf_400 | BlitterFlags::TransLucent50,
 				0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
