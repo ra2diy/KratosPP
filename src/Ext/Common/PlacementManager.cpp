@@ -23,14 +23,23 @@
 #include <utility>
 
 // MCV路径，大于2x2的建筑锚点要向左上方偏移1格
-CellStruct PlacementManager::GetBuildingAnchor(const BuildingClass* pBuilding, CellStruct center) noexcept
+CellStruct PlacementManager::GetBuildingAnchor(const BuildingTypeClass* pType, CellStruct center) noexcept
 {
-	if (pBuilding->Type->GetFoundationWidth() > 2 || pBuilding->Type->GetFoundationHeight(false) > 2)
+	if (pType && (pType->GetFoundationWidth() > 2 || pType->GetFoundationHeight(false) > 2))
 	{
 		--center.X;
 		--center.Y;
 	}
 	return center;
+}
+
+CellStruct PlacementManager::GetBuildingAnchor(const BuildingClass* pBuilding, CellStruct center) noexcept
+{
+	if (!pBuilding || !pBuilding->Type)
+	{
+		return center;
+	}
+	return GetBuildingAnchor(pBuilding->Type, center);
 }
 
 // 从已有建筑实际占用的 foundation 格反推左上 anchor
@@ -193,6 +202,15 @@ bool PlacementManager::ClearFoundation(BuildingClass* pBuilding, const CoordStru
 		}
 	}
 
+	Debug::Log("[PlacementTrace] clear type=%s cells=%d buildings=%d foots=%d\n",
+		pBuilding->Type->ID, static_cast<int>(cells.size()),
+		static_cast<int>(buildings.size()), static_cast<int>(foots.size()));
+	for (CellClass* pCell : cells)
+	{
+		Debug::Log("[PlacementTrace] clear-before cell=%d,%d flags=%X\n",
+			pCell->MapCoords.X, pCell->MapCoords.Y, pCell->OccupationFlags);
+	}
+
 	// 快速处理，如果是1x1直接用Scatter处理
 	if (cells.size() == 1)
 	{
@@ -244,6 +262,11 @@ bool PlacementManager::ClearFoundation(BuildingClass* pBuilding, const CoordStru
 		}
 	}
 
+	for (CellClass* pCell : cells)
+	{
+		Debug::Log("[PlacementTrace] clear-after cell=%d,%d flags=%X\n",
+			pCell->MapCoords.X, pCell->MapCoords.Y, pCell->OccupationFlags);
+	}
 	return true;
 }
 
@@ -264,6 +287,24 @@ bool PlacementManager::ForcePlace(BuildingClass* pBuilding, const CoordStruct& l
 	if (!placed || pBuilding->InLimbo)
 	{
 		return false;
+	}
+	Debug::Log("[PlacementTrace] force type=%s coords=%d,%d,%d map=%d,%d\n",
+		pBuilding->Type->ID, pBuilding->Location.X, pBuilding->Location.Y,
+		pBuilding->Location.Z, pBuilding->GetMapCoords().X, pBuilding->GetMapCoords().Y);
+	if (pBuilding->Type->FoundationData)
+	{
+		for (const CellStruct* p = pBuilding->Type->FoundationData;
+			p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+		{
+			const CellStruct cell{
+				static_cast<short>(location.X / 256 + p->X),
+				static_cast<short>(location.Y / 256 + p->Y) };
+			if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
+			{
+				Debug::Log("[PlacementTrace] force-after cell=%d,%d flags=%X\n",
+					cell.X, cell.Y, pCell->OccupationFlags);
+			}
+		}
 	}
 
 	if (!noBuildup)
@@ -422,6 +463,10 @@ bool PlacementManager::PutBuilding(BuildingClass* pBuilding, const CoordStruct& 
 
 	const CellStruct anchor = pAnchor ? *pAnchor : GetBuildingAnchor(pBuilding, pCell->MapCoords);
 	CoordStruct xyz = CellClass::Cell2Coord(anchor, location.Z);
+	Debug::Log("[PlacementTrace] put type=%s click=%d,%d anchor=%d,%d xy=%d,%d,%d force=%d noBuildup=%d\n",
+		pBuilding->Type->ID, pCell->MapCoords.X, pCell->MapCoords.Y,
+		anchor.X, anchor.Y, xyz.X, xyz.Y, xyz.Z,
+		forceCreate ? 1 : 0, noBuildup ? 1 : 0);
 
 	if (forceCreate)
 	{
@@ -432,6 +477,8 @@ bool PlacementManager::PutBuilding(BuildingClass* pBuilding, const CoordStruct& 
 		}
 		// 清完地基后不立即放下：先让单位离开，再延迟放置
 		deferred = QueueBuildingPlacement(pBuilding, xyz, DirType::North, noBuildup, boomBuilding);
+		Debug::Log("[PlacementTrace] put-deferred type=%s deferred=%d\n",
+			pBuilding->Type->ID, deferred ? 1 : 0);
 		return deferred;
 	}
 

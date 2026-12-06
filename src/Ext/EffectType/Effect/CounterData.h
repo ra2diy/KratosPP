@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <string>
 #include <vector>
@@ -11,6 +11,16 @@
 #include <Ext/EffectType/Effect/EffectData.h>
 #include <Ext/Helper/MathEx.h>
 #include <Ext/EffectType/Effect/StackData.h>
+
+class TechnoClass;
+
+namespace CounterChange
+{
+	using Handler = void(*)(TechnoClass* unit, const std::string& mark, double oldValue, double newValue);
+	void Subscribe(Handler handler);
+	void Unsubscribe(Handler handler);
+	void Notify(TechnoClass* unit, const std::string& mark, double oldValue, double newValue);
+}
 
 enum class CounterAction : int
 {
@@ -230,6 +240,8 @@ public:
 	double Max = -1;
 	CounterAction Action = CounterAction::ADD;
 	bool AttachIfNotFound = true;
+	double RecoverAmount = 0;
+	int RecoverRate = 0;
 
 	// 计数器归零自动移除列表，key：0 = 无序号（与 Counter0 同槽，后写覆盖），i = Counter<i> 序号。
 	// 用 map 按键覆写（FeedbackAttach 同款机制）：INI 依赖链多文件重复 Read 同一配置时，
@@ -288,6 +300,8 @@ public:
 		Max = reader->Get(title + "Max", Max);
 		Action = reader->Get(title + "Action", Action);
 		AttachIfNotFound = reader->Get(title + "AttachIfNotFound", AttachIfNotFound);
+		RecoverAmount = reader->Get(title + "RecoverAmount", RecoverAmount);
+		RecoverRate = reader->Get(title + "RecoverRate", RecoverRate);
 
 		// 读取无序号的，挂在 key 0
 		CounterEntity defaultEntity;
@@ -331,6 +345,9 @@ public:
 			.Process(this->Min)
 			.Process(this->Max)
 			.Process(this->Action)
+			.Process(this->AttachIfNotFound)
+			.Process(this->RecoverAmount)
+			.Process(this->RecoverRate)
 			.Process(this->RemoveWhenNums)
 
 			.Process(this->ReactionMode)

@@ -184,4 +184,14 @@ std::vector<std::pair<std::string, AresVersus>> WarheadTypeExt::GetAresArmorValu
 std::vector<std::pair<std::string, std::string>> WarheadTypeExt::_aresArmorArray;
 std::vector<std::pair<std::string, AresVersus>> WarheadTypeExt::_aresArmorValueArray;
 
+std::vector<std::string> WarheadTypeExt::GetArmorNames()
+{
+	std::vector<std::string> names{};
+	for (const auto& entry : GetAresArmorArray())
+	{
+		names.push_back(entry.first);
+	}
+	return names;
+}
+
 WarheadTypeExt::ExtContainer WarheadTypeExt::ExtMap;
