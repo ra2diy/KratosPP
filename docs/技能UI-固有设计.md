@@ -360,6 +360,50 @@ structural 会覆盖成强制处理
 Flush 前再次检查订阅，避免面板在排队后隐藏
 ```
 
+## 10.2 贡献按单位维护
+
+`SkillContribution` 是**单位级缓存**，不是面板级缓存。
+
+```text
+Contributions[unit, skillId]
+```
+
+`RescanContributions(units)` 必须：
+
+```text
+对传入的每个 unit：
+  只删除这个 unit 的旧 contribution
+  重新扫描这个 unit 当前拥有的技能
+其他单位的 contribution 保留
+```
+
+禁止：
+
+```text
+Contributions.clear()
+```
+
+原因：
+
+```text
+一个面板只带一个单位时，
+不能清掉其他面板/其他单位的贡献。
+否则按钮总充能、订单数、聚合可用性会突然只剩最后扫描的单位。
+```
+
+`BuildAggregate(units, skillId)` 只按传入单位集合求和；  
+不在集合里的旧 contribution 不参与显示。
+
+`ContributionsDirty` / `InvalidateAllPanels` 只用于：
+
+```text
+结构变化
+读档/开局
+选择集合变化
+```
+
+不能用于日常冷却、充能、生产进度变化。
+
 ## 11. 绝对到期
 
 ```text
@@ -385,3 +429,39 @@ GlobalPanel 仍有 60 帧兜底
 ```
 
 订阅与报告队列已经在 P4 完成；剩余性能项属于 P5/P6。
+
+### 12.1 仍存在的全量路径
+
+```text
+InvalidateAllPanels
+  来自 Grant/Revoke/Requirement/Awake/Clean
+  结构变化才允许，日常值变化禁止
+
+UpdateGlobalPanel
+  GlobalDirty 或 60 帧兜底时清空并重建全部 GlobalPanels
+  属于 P6 待移除的轮询/全量路径
+
+ContributionsDirty
+  结构/选择变化时触发贡献重扫
+  日常冷却/充能/生产进度变化禁止触发
+
+EnsureContributions
+  不同面板传入不同单位集合时会反复按单位重扫
+  不再清空全体，但仍有重复扫描开销
+```
+
+已经消除：
+
+```text
+RescanContributions 不再 Contributions.clear()
+Cost affordability 变化不再 NotifyUIChanged()
+```
+
+原则：
+
+```text
+单个单位的冷却/充能/生产/cost 变化
+只能更新该单位的 contribution 和包含它的按钮
+不能清空 Contributions
+不能 InvalidateAllPanels
+```

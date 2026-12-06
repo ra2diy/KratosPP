@@ -433,7 +433,11 @@ static void FilterCasterUnits(const SkillTypeData* skill,
 		}
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status || !status->CanExecuteReadyNext(skill->Id) || status->HasPendingCast())
+		const bool canCast = status && status->CanCast(skill->Id);
+		const bool readyNext = status && status->CanExecuteReadyNext(skill->Id);
+		if (!status || (!canCast && !readyNext)
+			|| (canCast && status->IsReadyNextBlocked(skill->Id))
+			|| status->HasPendingCast())
 		{
 			continue;
 		}
@@ -558,6 +562,7 @@ void SkillUIManager::RegisterPanelSubscriptions(SkillPanel& panel)
 		return;
 	}
 	const uint64_t panelId = this->EnsurePanelId(panel);
+	this->UnregisterPanelSubscriptions(panel);
 	for (SkillButton* button : panel.Buttons)
 	{
 		if (!button || !button->Button || button->Disabled
@@ -664,21 +669,6 @@ void SkillUIManager::FlushReports()
 			report.OldValue, report.NewValue, 0, 0,
 			report.Structural, report.Source);
 		OnSkillChanged(report.Unit, report.SkillId);
-	}
-}
-
-void SkillUIManager::RebuildSubscriptions()
-{
-	this->Subscriptions.clear();
-	this->RegisterPanelSubscriptions(this->UnitPanel);
-	this->RegisterPanelSubscriptions(this->ExtraPanel);
-	for (SkillPanel& panel : this->TypedPanels)
-	{
-		this->RegisterPanelSubscriptions(panel);
-	}
-	for (SkillPanel& panel : this->GlobalPanels)
-	{
-		this->RegisterPanelSubscriptions(panel);
 	}
 }
 
@@ -808,7 +798,6 @@ void SkillUIManager::EnsureContributions(const std::vector<TechnoClass*>& units)
 
 void SkillUIManager::RescanContributions(const std::vector<TechnoClass*>& units)
 {
-	this->Contributions.clear();
 	this->ContributionUnits = units;
 	this->ContributionsDirty = false;
 	for (TechnoClass* unit : units)
@@ -817,6 +806,13 @@ void SkillUIManager::RescanContributions(const std::vector<TechnoClass*>& units)
 		{
 			continue;
 		}
+		this->Contributions.erase(
+			std::remove_if(this->Contributions.begin(), this->Contributions.end(),
+				[&](const SkillContribution& contribution)
+				{
+					return contribution.Unit == unit;
+				}),
+			this->Contributions.end());
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 		if (!status)
@@ -2141,6 +2137,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 		button->RefreshAvailability();
 		button->Disabled = false;
 	}
+	this->RegisterPanelSubscriptions(panel);
 	return true;
 }
 
@@ -2432,7 +2429,6 @@ this->GlobalDirty = false;
 	{
 		SkillPerf::GlobalUnitsScanned += panel.Units.size();
 	}
-	this->RebuildSubscriptions();
 }
 
 void SkillUIManager::Update()
@@ -3072,7 +3068,6 @@ void SkillUIManager::Update()
 	this->ClearPanel(this->ExtraPanel);
 	this->Subject = subject;
 	this->Visible = true;
-	this->RebuildSubscriptions();
 }
 
 void SkillUIManager::OnButtonClick(SkillButton* button)
@@ -3253,7 +3248,8 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			double nearestDistance = 0.0;
 			for (SkillStatus* status : statuses)
 			{
-				if (!status || !status->pTechno)
+				if (!status || !status->pTechno
+					|| !status->CanCast(button->Button->SkillId))
 				{
 					continue;
 				}
@@ -3276,7 +3272,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		{
 			for (SkillStatus* status : statuses)
 			{
-				if (status)
+				if (status && status->CanCast(button->Button->SkillId))
 				{
 					status->AddProductionOrder(button->Button->SkillId);
 				}
@@ -3586,8 +3582,10 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 			TechnoExt::ExtData* logExt = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* logStatus = logExt ? logExt->GetScript<SkillStatus>() : nullptr;
 			SkillRuntime* logRuntime = logStatus ? logStatus->GetRuntime(skillId) : nullptr;
-			Debug::Log("[SkillTarget] candidate unit=%s canCast=%d pending=%d cd=%d charge=%d ready=%d\n",
+			Debug::Log("[SkillTarget] candidate unit=%s unique=%d health=%d costHealth=%d skill=%llu canCast=%d pending=%d cd=%d charge=%d ready=%d\n",
 				unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
+				unit->UniqueID, unit->Health, data ? data->CostHealth : 0,
+				static_cast<unsigned long long>(skillId),
 				logStatus && logStatus->CanCast(skillId) ? 1 : 0,
 				logStatus && logStatus->HasPendingCast() ? 1 : 0,
 				logRuntime ? logRuntime->Cooldown : -1,

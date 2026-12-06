@@ -49,6 +49,7 @@ enum class SkillUiChangeKind : uint8_t
 	SkillRevoke,
 	RequirementChange,
 	CostChange,
+	CostGrant,
 	UnitLifecycle,
 };
 
@@ -311,6 +312,7 @@ private:
 	bool CheckPreconditions(const SkillTypeData* data);
 	bool CanPay(const SkillTypeData* data, bool includeMoney = true, int availableMoney = -1);
 	bool Pay(const SkillTypeData* data, bool includeMoney = true);
+	void EnsureAmmoInitialized();
 	AbstractClass* ResolveEffectTarget(const SkillTypeData* data, TargetClass target, CellStruct cell);
 	void ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* weapon, TargetClass target, CellStruct cell,
 		const SkillEffectSettings& settings);

@@ -196,6 +196,25 @@ namespace
 	}
 }
 
+void SkillStatus::EnsureAmmoInitialized()
+{
+	if (!this->pTechno)
+	{
+		return;
+	}
+	TechnoTypeClass* type = this->pTechno->GetTechnoType();
+	if (!type || type->Ammo <= 0 || this->pTechno->Ammo >= 0)
+	{
+		return;
+	}
+	int initial = type->InitialAmmo;
+	if (initial < 0)
+	{
+		initial = type->Ammo;
+	}
+	this->pTechno->Ammo = initial;
+}
+
 void SkillStatus::Awake()
 {
 	static bool counterSubscribed = false;
@@ -204,6 +223,13 @@ void SkillStatus::Awake()
 		counterSubscribed = true;
 		CounterChange::Subscribe(&SkillStatus::OnCounterChanged);
 	}
+	this->EnsureAmmoInitialized();
+	Debug::Log("[SkillUnit] type=%s unique=%d health=%d ammo=%d\n",
+		this->pTechno && this->pTechno->GetTechnoType()
+			? this->pTechno->GetTechnoType()->ID : "none",
+		this->pTechno ? this->pTechno->UniqueID : -1,
+		this->pTechno ? this->pTechno->Health : -1,
+		this->pTechno ? this->pTechno->Ammo : -1);
 	RebuildRuntimes();
 	this->NotifyUIChanged();
 }
@@ -2049,7 +2075,6 @@ void SkillStatus::OnCounterChanged(TechnoClass* unit, const std::string& mark,
 		if (runtime.LastCostAffordable < 0)
 		{
 			runtime.LastCostAffordable = affordable;
-			status->NotifyUIChanged();
 			continue;
 		}
 		if (runtime.LastCostAffordable != affordable)
@@ -2057,7 +2082,6 @@ void SkillStatus::OnCounterChanged(TechnoClass* unit, const std::string& mark,
 			status->ReportUiChange(skillId, SkillUiChangeKind::CostChange,
 				runtime.LastCostAffordable, affordable, "counter");
 			runtime.LastCostAffordable = affordable;
-			status->NotifyUIChanged();
 		}
 	}
 }
@@ -2086,7 +2110,6 @@ void SkillStatus::OnHealthChanged(TechnoClass* unit, int oldValue, int newValue)
 		if (runtime.LastCostAffordable < 0)
 		{
 			runtime.LastCostAffordable = affordable;
-			status->NotifyUIChanged();
 			continue;
 		}
 		if (runtime.LastCostAffordable != affordable)
@@ -2094,7 +2117,6 @@ void SkillStatus::OnHealthChanged(TechnoClass* unit, int oldValue, int newValue)
 			status->ReportUiChange(skillId, SkillUiChangeKind::CostChange,
 				runtime.LastCostAffordable, affordable, "health");
 			runtime.LastCostAffordable = affordable;
-			status->NotifyUIChanged();
 		}
 	}
 }
@@ -2123,7 +2145,6 @@ void SkillStatus::OnAmmoChanged(TechnoClass* unit, int oldValue, int newValue)
 		if (runtime.LastCostAffordable < 0)
 		{
 			runtime.LastCostAffordable = affordable;
-			status->NotifyUIChanged();
 			continue;
 		}
 		if (runtime.LastCostAffordable != affordable)
@@ -2131,7 +2152,6 @@ void SkillStatus::OnAmmoChanged(TechnoClass* unit, int oldValue, int newValue)
 			status->ReportUiChange(skillId, SkillUiChangeKind::CostChange,
 				runtime.LastCostAffordable, affordable, "ammo");
 			runtime.LastCostAffordable = affordable;
-			status->NotifyUIChanged();
 		}
 	}
 }
@@ -2471,17 +2491,6 @@ bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney, int avail
 			return false;
 		}
 
-		// Runtime Ammo is initialized lazily by the engine on first fire.
-		// Skill cost must not depend on that having happened.
-				if (this->pTechno->Ammo < 0)
-		{
-			int initial = type->InitialAmmo;
-			if (initial < 0)
-			{
-				initial = type->Ammo;
-			}
-			this->pTechno->Ammo = initial;
-		}
 		if (this->pTechno->Ammo < data->CostAmmo)
 		{
 			return false;
@@ -2553,19 +2562,43 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 		return false;
 	}
 
-	if (includeMoney && data->CostMoney > 0)
+	if (includeMoney && data->CostMoney != 0)
 	{
 		HouseClass* owner = this->pTechno->Owner;
-		if (!owner || !owner->CanTransactMoney(-data->CostMoney))
+		if (!owner)
+		{
+			return false;
+		}
+		if (data->CostMoney > 0 && !owner->CanTransactMoney(-data->CostMoney))
 		{
 			return false;
 		}
 		owner->TransactMoney(-data->CostMoney);
+		if (data->CostMoney < 0)
+		{
+			this->ReportUiChange(data->Id, SkillUiChangeKind::CostGrant,
+				0, -data->CostMoney, "cost-grant-money");
+		}
 	}
 
-	if (data->CostHealth > 0)
+	if (data->CostHealth != 0)
 	{
-		this->pTechno->Health -= data->CostHealth;
+		int newHealth = this->pTechno->Health - data->CostHealth;
+		TechnoTypeClass* type = this->pTechno->GetTechnoType();
+		if (data->CostHealth < 0 && type && newHealth > type->Strength)
+		{
+			newHealth = type->Strength;
+		}
+		if (newHealth < 0)
+		{
+			newHealth = 0;
+		}
+		this->pTechno->Health = newHealth;
+		if (data->CostHealth < 0)
+		{
+			this->ReportUiChange(data->Id, SkillUiChangeKind::CostGrant,
+				0, -data->CostHealth, "cost-grant-health");
+		}
 	}
 
 	if (data->CostAmmo > 0)
@@ -2865,7 +2898,7 @@ bool SkillStatus::CanCast(uint64_t skillId)
 
 	if (data->Type == SkillType::Production)
 	{
-		return this->CheckPreconditions(data);
+		return this->CheckPreconditions(data) && this->CanPay(data);
 	}
 
 	auto it = this->Runtimes.find(skillId);
@@ -3462,7 +3495,18 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	Debug::Log("[SkillCast] RequestCast cell=%d,%d kind=%d\\n", cell.X, cell.Y, static_cast<int>(targetKind));
 
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	if (!data || !this->pTechno || !this->CanCast(skillId))
+	const bool canCast = data && this->pTechno && this->CanCast(skillId);
+	if (data && data->CostHealth > 0)
+	{
+		Debug::Log("[SkillCostDbg] RequestCast skill=%s id=%llu caster=%s unique=%d health=%d costHealth=%d canCast=%d\n",
+			data->ID.c_str(), static_cast<unsigned long long>(skillId),
+			this->pTechno && this->pTechno->GetTechnoType()
+				? this->pTechno->GetTechnoType()->ID : "none",
+			this->pTechno ? this->pTechno->UniqueID : -1,
+			this->pTechno ? this->pTechno->Health : -1,
+			data->CostHealth, canCast ? 1 : 0);
+	}
+	if (!data || !this->pTechno || !canCast)
 	{
 		return;
 	}
