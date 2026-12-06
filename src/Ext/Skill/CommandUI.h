@@ -40,6 +40,8 @@ enum class CommandLayout : int
 	Grid = 2
 };
 
+inline constexpr const char* DefaultCommandGroup = "THISPANELISBLESSEDBYKENOSIS";
+
 /// <summary>
 /// CommandButton：按钮身份在按钮上，按钮绑定 Skill；技能本身不持有 PCX 图标。
 /// </summary>
@@ -106,6 +108,7 @@ struct CommandSetData
 
 	std::string VisibleSelection{ "Any" };
 	std::string Type{};
+	std::string Group{};
 	bool Combine = false;
 
 	std::vector<std::string> Buttons{};

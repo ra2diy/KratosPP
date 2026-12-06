@@ -213,15 +213,32 @@ Scope = Unit / Global
 非 Global
 ```
 
-按 `UI.Type` 分组：
+按 `UI.Group` 分组：
 
 ```text
-同一 Type：Priority 最高者激活
-不同 Type：可以同时存在
-空 Type：默认组
+同一 Group：同一时刻只有一个 active 面板
+不同 Group：可以同时存在
+未配置 UI.Group 且未配置 UI.Type：默认组
+旧 UI.Type：作为 UI.Group 的兼容别名
 ```
 
-`Priority` 只在同一 Type 内比较，不能跨 Type 覆盖。
+默认组名：
+
+```text
+THISPANELISBLESSEDBYKENOSIS
+```
+
+`Priority` 只在同一 Group 内比较，不能跨 Group 覆盖。  
+同优先级时优先 `Combine=Yes`，仍相同则保留稳定注册顺序并打 `[SkillGroup] conflict` 日志。
+
+Group 与 Anchor 职责分离：
+
+```text
+Group  只决定互斥/覆盖
+Anchor 只决定显示位置
+```
+
+子面板要覆盖父面板，配置相同 `UI.Group` 并用更高 `Priority`。
 
 BtnMore 不是特殊控制器：
 
@@ -251,7 +268,7 @@ TopCenter
 BottomCenter
 ```
 
-不再有 `Parent` 或 `Inherit`。子面板要覆盖父面板，就配置相同 `UI.Type` 并用更高 `Priority`。
+不再有 `Parent` 或 `Inherit`。子面板要覆盖父面板，就配置相同 `UI.Group` 并用更高 `Priority`。
 
 ## 9. Autocast
 

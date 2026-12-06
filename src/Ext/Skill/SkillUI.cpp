@@ -2787,19 +2787,35 @@ void SkillUIManager::Update()
 		{
 			CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
 			if (!candidate || candidate->Scope != CommandScope::Unit
-				|| candidate->IsGlobal || candidate->Type.empty())
+				|| candidate->IsGlobal || candidate->Group.empty())
 			{
 				continue;
 			}
 			auto found = std::find_if(typedSets.begin(), typedSets.end(),
-				[&](const auto& entry) { return entry.first == candidate->Type; });
+				[&](const auto& entry) { return entry.first == candidate->Group; });
 			if (found == typedSets.end())
 			{
-				typedSets.push_back({ candidate->Type, candidate });
+				typedSets.push_back({ candidate->Group, candidate });
 			}
-			else if (candidate->Priority > found->second->Priority)
+			else if (candidate->Priority > found->second->Priority
+				|| (candidate->Priority == found->second->Priority
+					&& candidate->Combine && !found->second->Combine))
 			{
+				if (candidate->Priority == found->second->Priority)
+				{
+					Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
+						candidate->Group.c_str(), candidate->ID.c_str(),
+						found->second->ID.c_str(), candidate->Priority,
+						candidate->Combine ? 1 : 0, found->second->Combine ? 1 : 0);
+				}
 				found->second = candidate;
+			}
+			else if (candidate->Priority == found->second->Priority)
+			{
+				Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
+					candidate->Group.c_str(), found->second->ID.c_str(),
+					candidate->ID.c_str(), candidate->Priority,
+					found->second->Combine ? 1 : 0, candidate->Combine ? 1 : 0);
 			}
 		}
 	}
@@ -2808,19 +2824,35 @@ void SkillUIManager::Update()
 	{
 		CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
 		if (!candidate || candidate->Scope != CommandScope::Unit
-			|| candidate->IsGlobal || candidate->Type.empty())
+			|| candidate->IsGlobal || candidate->Group.empty())
 		{
 			continue;
 		}
 		auto found = std::find_if(typedSets.begin(), typedSets.end(),
-			[&](const auto& entry) { return entry.first == candidate->Type; });
+			[&](const auto& entry) { return entry.first == candidate->Group; });
 		if (found == typedSets.end())
 		{
-			typedSets.push_back({ candidate->Type, candidate });
+			typedSets.push_back({ candidate->Group, candidate });
 		}
-		else if (candidate->Priority > found->second->Priority)
+		else if (candidate->Priority > found->second->Priority
+			|| (candidate->Priority == found->second->Priority
+				&& candidate->Combine && !found->second->Combine))
 		{
+			if (candidate->Priority == found->second->Priority)
+			{
+				Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
+					candidate->Group.c_str(), candidate->ID.c_str(),
+					found->second->ID.c_str(), candidate->Priority,
+					candidate->Combine ? 1 : 0, found->second->Combine ? 1 : 0);
+			}
 			found->second = candidate;
+		}
+		else if (candidate->Priority == found->second->Priority)
+		{
+			Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
+				candidate->Group.c_str(), found->second->ID.c_str(),
+				candidate->ID.c_str(), candidate->Priority,
+				found->second->Combine ? 1 : 0, candidate->Combine ? 1 : 0);
 		}
 	}
 

@@ -140,8 +140,11 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.Background = ReadString(reader, "Background", "");
 	data.Palette = ReadString(reader, "Palette", "");
 	data.VisibleSelection = ReadString(reader, "VisibleSelection", "Any");
-	const std::string groupDefault = ReadString(reader, "Group", "");
-	data.Type = uppercase(ReadString(reader, "Type", groupDefault.c_str()));
+	const std::string rawGroup = uppercase(ReadString(reader, "Group", ""));
+	const std::string rawType = uppercase(ReadString(reader, "Type", ""));
+	data.Group = !rawGroup.empty() ? rawGroup
+		: (!rawType.empty() ? rawType : "THISPANELISBLESSEDBYKENOSIS");
+	data.Type = !rawType.empty() ? rawType : data.Group;
 	const std::string combine = uppercase(ReadString(reader, "Combine", "No"));
 	data.Combine = combine == "YES" || combine == "TRUE" || combine == "1";
 	data.Buttons = reader->GetList<std::string>("UI.Buttons", {});
