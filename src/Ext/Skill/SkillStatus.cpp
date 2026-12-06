@@ -697,7 +697,7 @@ void SkillStatus::Clean()
 	TechnoScript::Clean();
 	this->CancelPendingCast();
 	this->Runtimes.clear();
-	SkillUiReport::MoneyWatchers.erase(this->pTechno);
+	// Unregister only on real removal; Clean() also runs during pool construction.
 	this->AutoCastEnabledCount = 0;
 	this->NotifyUIChanged();
 }
