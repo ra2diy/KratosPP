@@ -2123,13 +2123,29 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 			entry->Data->RequireAE, entry->Data->RequireMark, entry->Data->RequireMode);
 		button->Button = entry->Data;
 		button->Subject = entry->Subject;
-		button->Units = castUnits;
+		button->Units.clear();
+		if (entry->Data->Action == CommandAction::CastSkill)
+		{
+			for (TechnoClass* unit : castUnits)
+			{
+				TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+				SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
+				if (unitStatus && unitStatus->HasSkill(entry->Data->SkillId))
+				{
+					button->Units.push_back(unit);
+				}
+			}
+		}
+		else
+		{
+			button->Units = castUnits;
+		}
 		button->Panel = &panel;
 		button->GlobalPanel = panel.Bar ? panel.Bar->GlobalPanel : false;
 		bool anyCanCast = false;
 		if (entry->Data->Action == CommandAction::CastSkill)
 		{
-			const SkillAggregate aggregate = this->BuildAggregate(castUnits, entry->Data->SkillId);
+			const SkillAggregate aggregate = this->BuildAggregate(button->Units, entry->Data->SkillId);
 			panel.Aggregates[entry->Data->SkillId] = aggregate;
 			anyCanCast = aggregate.CanCast;
 			panel.CastCache[entry->Data->SkillId] = anyCanCast;
@@ -2335,6 +2351,7 @@ void SkillUIManager::UpdateGlobalPanel()
 
 	auto collectUnits = [&](CommandSetData* set) -> std::vector<TechnoClass*>
 	{
+		(void)set;
 		std::vector<TechnoClass*> units{};
 		auto scanArray = [&](auto* array)
 		{
@@ -2347,24 +2364,6 @@ void SkillUIManager::UpdateGlobalPanel()
 				TechnoClass* unit = array->GetItem(i);
 				if (!unit || !unit->IsAlive || unit->InLimbo || !unit->Owner
 					|| !unit->Owner->IsControlledByCurrentPlayer())
-				{
-					continue;
-				}
-				TechnoTypeExt::TypeData* typeData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
-				if (!typeData)
-				{
-					continue;
-				}
-				bool belongs = false;
-				for (const std::string& setId : typeData->CommandSets)
-				{
-					if (CommandSetRegistry::GetOrRegister(setId) == set)
-					{
-						belongs = true;
-						break;
-					}
-				}
-				if (!belongs)
 				{
 					continue;
 				}

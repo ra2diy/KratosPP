@@ -313,6 +313,9 @@ private:
 	bool CanPay(const SkillTypeData* data, bool includeMoney = true, int availableMoney = -1);
 	bool Pay(const SkillTypeData* data, bool includeMoney = true);
 	void EnsureAmmoInitialized();
+	void RefreshCostAffordability(bool checkMoney, bool checkCounter,
+		bool checkHealth, bool checkAmmo, const std::string& mark,
+		int availableMoney, const char* source);
 	AbstractClass* ResolveEffectTarget(const SkillTypeData* data, TargetClass target, CellStruct cell);
 	void ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* weapon, TargetClass target, CellStruct cell,
 		const SkillEffectSettings& settings);
