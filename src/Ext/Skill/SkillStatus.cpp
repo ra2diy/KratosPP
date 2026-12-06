@@ -1099,7 +1099,7 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	prod.State = SkillProductionState::Producing;
 	prod.ProducingActive = true;
 	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionStart,
-		0, 1, "start-production");
+		0, 1, "start-production", true);
 	this->PlayEVA("EVA_Building");
 	Debug::Log("[SkillProduction] [%s] start duration=%d totalSteps=%d global=%d mult=%.2f cost=%d\n",
 		data->ID.c_str(), data->ProductionDuration, prod.TotalSteps,
@@ -2684,6 +2684,12 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 	{
 		this->ReportUiChange(data->Id, SkillUiChangeKind::CooldownStart,
 			0, runtime->Cooldown, "pay-cooldown");
+	}
+	if (data->CostHealth != 0 || data->CostAmmo > 0
+		|| data->CostMoney != 0 || !counterMarks.empty())
+	{
+		this->ReportUiChange(data->Id, SkillUiChangeKind::CostChange,
+			0, 0, "pay-cost");
 	}
 	return true;
 }

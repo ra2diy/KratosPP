@@ -327,21 +327,35 @@ static void RetargetPendingCaster(SkillStatus* status, const SkillTypeData* data
 	}
 	status->RequestCast(data->Id, kind, cell, target, false);
 }
-static SkillStatus* FindNearestPendingCaster(const std::vector<TechnoClass*>& units,
+static bool IsEligibleCaster(SkillStatus* status, uint64_t skillId)
+{
+	if (!status || !status->HasSkill(skillId))
+	{
+		return false;
+	}
+	const bool canCast = status->CanCast(skillId);
+	const bool readyNext = status->GetReadyNextCount(skillId) > 0
+		&& status->CanExecuteReadyNext(skillId);
+	if (!canCast && !readyNext)
+	{
+		return false;
+	}
+	if (canCast && status->IsReadyNextBlocked(skillId))
+	{
+		return false;
+	}
+	return !status->HasPendingCast();
+}
+
+static TechnoClass* PickNearestCaster(const std::vector<TechnoClass*>& units,
 	const CellStruct& cell)
 {
 	const CoordStruct target = CellClass::Cell2Coord(cell);
-	SkillStatus* nearest = nullptr;
+	TechnoClass* nearest = nullptr;
 	double nearestDistance = 0.0;
 	for (TechnoClass* unit : units)
 	{
 		if (!unit)
-		{
-			continue;
-		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status || !status->HasPendingCast())
 		{
 			continue;
 		}
@@ -351,11 +365,37 @@ static SkillStatus* FindNearestPendingCaster(const std::vector<TechnoClass*>& un
 		const double distance = dx * dx + dy * dy;
 		if (!nearest || distance < nearestDistance)
 		{
-			nearest = status;
+			nearest = unit;
 			nearestDistance = distance;
 		}
 	}
 	return nearest;
+}
+
+static SkillStatus* FindNearestPendingCaster(const std::vector<TechnoClass*>& units,
+	const CellStruct& cell)
+{
+	std::vector<TechnoClass*> pending{};
+	for (TechnoClass* unit : units)
+	{
+		if (!unit)
+		{
+			continue;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status && status->HasPendingCast())
+		{
+			pending.push_back(unit);
+		}
+	}
+	TechnoClass* nearest = PickNearestCaster(pending, cell);
+	if (!nearest)
+	{
+		return nullptr;
+	}
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(nearest);
+	return ext ? ext->GetScript<SkillStatus>() : nullptr;
 }
 static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 	const std::vector<TechnoClass*>& pool, const CellStruct& cell, TechnoClass* exclude)
@@ -383,7 +423,7 @@ static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 			unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
 			static_cast<unsigned long long>(skill->Id), hasSkill ? 1 : 0, canCast ? 1 : 0,
 			readyNext ? 1 : 0, pending ? 1 : 0, prodState, readyCount);
-		if (hasSkill && canCast && readyNext && !pending)
+		if (IsEligibleCaster(status, skill->Id))
 		{
 			candidates.push_back(unit);
 		}
@@ -394,22 +434,7 @@ static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 	}
 	if (skill->SelectCaster == SkillSelectCaster::Nearest)
 	{
-		const CoordStruct target = CellClass::Cell2Coord(cell);
-		TechnoClass* nearest = nullptr;
-		double nearestDistance = 0.0;
-		for (TechnoClass* unit : candidates)
-		{
-			const CoordStruct pos = unit->GetCoords();
-			const double dx = static_cast<double>(pos.X - target.X);
-			const double dy = static_cast<double>(pos.Y - target.Y);
-			const double distance = dx * dx + dy * dy;
-			if (!nearest || distance < nearestDistance)
-			{
-				nearest = unit;
-				nearestDistance = distance;
-			}
-		}
-		return nearest;
+		return PickNearestCaster(candidates, cell);
 	}
 	return candidates[static_cast<size_t>(std::rand()) % candidates.size()];
 }
@@ -422,9 +447,7 @@ static void FilterCasterUnits(const SkillTypeData* skill,
 		return;
 	}
 
-	const CoordStruct target = CellClass::Cell2Coord(cell);
-	TechnoClass* nearest = nullptr;
-	double nearestDistance = 0.0;
+	std::vector<TechnoClass*> eligible{};
 	for (TechnoClass* unit : units)
 	{
 		if (!unit)
@@ -433,27 +456,18 @@ static void FilterCasterUnits(const SkillTypeData* skill,
 		}
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		const bool canCast = status && status->CanCast(skill->Id);
-		const bool readyNext = status && status->CanExecuteReadyNext(skill->Id);
-		if (!status || (!canCast && !readyNext)
-			|| (canCast && status->IsReadyNextBlocked(skill->Id))
-			|| status->HasPendingCast())
+		if (IsEligibleCaster(status, skill->Id))
 		{
-			continue;
-		}
-		const CoordStruct pos = unit->GetCoords();
-		const double dx = static_cast<double>(pos.X - target.X);
-		const double dy = static_cast<double>(pos.Y - target.Y);
-		const double distance = dx * dx + dy * dy;
-		if (!nearest || distance < nearestDistance)
-		{
-			nearest = unit;
-			nearestDistance = distance;
+			eligible.push_back(unit);
 		}
 	}
 
 	units.clear();
-	if (nearest)
+	if (eligible.empty())
+	{
+		return;
+	}
+	if (TechnoClass* nearest = PickNearestCaster(eligible, cell))
 	{
 		units.push_back(nearest);
 	}
@@ -672,24 +686,9 @@ void SkillUIManager::FlushReports()
 	}
 }
 
-void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
+static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* status,
+	uint64_t skillId, SkillRuntime* runtime, const SkillTypeData* data)
 {
-	if (!unit || !skillId)
-	{
-		return;
-	}
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-	if (!status || !status->HasSkill(skillId))
-	{
-		return;
-	}
-	SkillRuntime* runtime = status->GetRuntime(skillId);
-	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	if (!runtime || !data)
-	{
-		return;
-	}
 	SkillContribution contribution{};
 	contribution.Unit = unit;
 	contribution.SkillId = skillId;
@@ -712,6 +711,28 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
 		contribution.Progress = status->GetProductionProgress(skillId);
 		contribution.ProductionDuration = data->ProductionDuration;
 	}
+	return contribution;
+}
+
+void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
+{
+	if (!unit || !skillId)
+	{
+		return;
+	}
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (!status || !status->HasSkill(skillId))
+	{
+		return;
+	}
+	SkillRuntime* runtime = status->GetRuntime(skillId);
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!runtime || !data)
+	{
+		return;
+	}
+	SkillContribution contribution = BuildContribution(unit, status, skillId, runtime, data);
 	auto existing = std::find_if(SkillUIManager::Instance.Contributions.begin(),
 		SkillUIManager::Instance.Contributions.end(),
 		[&](const SkillContribution& item)
@@ -754,7 +775,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
 	{
 		auto& pool = SkillUIManager::Instance.TargetingPool;
 		auto it = std::find(pool.begin(), pool.end(), unit);
-		const bool usable = status->CanCast(skillId);
+		const bool usable = IsEligibleCaster(status, skillId);
 		if (usable && it == pool.end())
 		{
 			pool.push_back(unit);
@@ -826,29 +847,8 @@ void SkillUIManager::RescanContributions(const std::vector<TechnoClass*>& units)
 			{
 				continue;
 			}
-			SkillContribution contribution{};
-			contribution.Unit = unit;
-			contribution.SkillId = skillId;
-			contribution.Visible = status->IsVisible(skillId);
-			contribution.CanCast = contribution.Visible && status->CanCast(skillId);
-			contribution.Charges = runtime->ChargeCount;
-			const int now = static_cast<int>(SkillPerf::Frames);
-			contribution.Cooldown = runtime->CooldownExpire > 0
-				? std::max(0, runtime->CooldownExpire - now) : 0;
-			contribution.ChargeTimer = runtime->ChargeExpire > 0
-				? std::max(0, runtime->ChargeExpire - now) : 0;
-			contribution.Production = data.Type == SkillType::Production;
-			if (contribution.Production)
-			{
-				contribution.Orders = status->GetProductionOrderCount(skillId);
-				contribution.Active = status->IsProductionActive(skillId) ? 1 : 0;
-				contribution.Held = status->IsProductionHeld(skillId) ? 1 : 0;
-				contribution.NoFunds = status->IsProductionNoFunds(skillId) ? 1 : 0;
-				contribution.Ready = status->GetProductionReadyCount(skillId);
-				contribution.Progress = status->GetProductionProgress(skillId);
-				contribution.ProductionDuration = data.ProductionDuration;
-			}
-			this->Contributions.push_back(contribution);
+			this->Contributions.push_back(
+				BuildContribution(unit, status, skillId, runtime, &data));
 		}
 	}
 }
@@ -2528,15 +2528,11 @@ void SkillUIManager::Update()
 					return unit && unit->IsAlive && !unit->InLimbo
 						&& contains(currentUnits, unit);
 				};
-				this->TargetingUnits.erase(
-					std::remove_if(this->TargetingUnits.begin(), this->TargetingUnits.end(),
-						[&](TechnoClass* unit) { return !stillSelected(unit); }),
-					this->TargetingUnits.end());
 				this->TargetingPool.erase(
 					std::remove_if(this->TargetingPool.begin(), this->TargetingPool.end(),
 						[&](TechnoClass* unit) { return !stillSelected(unit); }),
 					this->TargetingPool.end());
-				if (this->TargetingUnits.empty())
+				if (this->TargetingPool.empty())
 				{
 					this->CancelTargetingAndPending();
 				}
@@ -2576,9 +2572,9 @@ void SkillUIManager::Update()
 		{
 			status = ext->GetScript<SkillStatus>();
 		}
-		if (!status && !this->TargetingUnits.empty())
+		if (!status && !this->TargetingPool.empty())
 		{
-			if (TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->TargetingUnits.front()))
+			if (TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->TargetingPool.front()))
 			{
 				status = ext->GetScript<SkillStatus>();
 			}
@@ -2655,9 +2651,9 @@ void SkillUIManager::Update()
 			TechnoExt::ExtData* casterExt = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
 			SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
 			if ((!casterStatus || !casterStatus->CanCast(this->TargetingSkill))
-				&& !this->TargetingUnits.empty())
+				&& !this->TargetingPool.empty())
 			{
-				caster = this->TargetingUnits.front();
+				caster = this->TargetingPool.front();
 				casterExt = TechnoExt::ExtMap.Find(caster);
 				casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
 			}
@@ -3243,29 +3239,26 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 					anchor = cell->MapCoords;
 					}
 			}
-			const CoordStruct anchorPos = CellClass::Cell2Coord(anchor);
-			SkillStatus* nearest = nullptr;
-			double nearestDistance = 0.0;
+			std::vector<TechnoClass*> eligible{};
 			for (SkillStatus* status : statuses)
 			{
-				if (!status || !status->pTechno
-					|| !status->CanCast(button->Button->SkillId))
+				if (status && status->pTechno
+					&& IsEligibleCaster(status, button->Button->SkillId))
 				{
-					continue;
-				}
-				const CoordStruct pos = status->pTechno->GetCoords();
-				const double dx = static_cast<double>(pos.X - anchorPos.X);
-				const double dy = static_cast<double>(pos.Y - anchorPos.Y);
-				const double distance = dx * dx + dy * dy;
-				if (!nearest || distance < nearestDistance)
-				{
-					nearest = status;
-					nearestDistance = distance;
+					eligible.push_back(status->pTechno);
 				}
 			}
-			if (nearest)
+			TechnoClass* nearestUnit = PickNearestCaster(eligible, anchor);
+			if (nearestUnit)
 			{
-				nearest->AddProductionOrder(button->Button->SkillId);
+				for (SkillStatus* status : statuses)
+				{
+					if (status && status->pTechno == nearestUnit)
+					{
+						status->AddProductionOrder(button->Button->SkillId);
+						break;
+					}
+				}
 			}
 		}
 		else
@@ -3570,7 +3563,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 		return;
 	}
 
-	this->TargetingUnits.clear();
+	this->TargetingPool.clear();
 	const std::vector<TechnoClass*>& candidates = this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
 	for (TechnoClass* unit : candidates)
 	{
@@ -3598,35 +3591,32 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 		}
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (unitStatus && unitStatus->HasSkill(skillId)
-			&& (unitStatus->CanCast(skillId) || unitStatus->CanExecuteReadyNext(skillId)))
+		if (IsEligibleCaster(unitStatus, skillId))
 		{
-			this->TargetingUnits.push_back(unit);
+			this->TargetingPool.push_back(unit);
 		}
 	}
-	if (this->TargetingUnits.empty() && this->Subject)
+	if (this->TargetingPool.empty() && this->Subject)
 	{
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status && status->HasSkill(skillId)
-			&& (status->CanCast(skillId) || status->CanExecuteReadyNext(skillId)))
+		if (IsEligibleCaster(status, skillId))
 		{
-			this->TargetingUnits.push_back(this->Subject);
+			this->TargetingPool.push_back(this->Subject);
 		}
 	}
-	if (this->TargetingUnits.empty())
+	if (this->TargetingPool.empty())
 	{
 		return;
 	}
 
-	this->TargetingPool = this->TargetingUnits;
 	this->TargetingSingle = singleCaster;
 	this->Targeting = true;
 	this->TargetingSkill = skillId;
 	this->RepeatRemaining = 0;
 	if (!data->SpawnType.empty())
 	{
-		for (TechnoClass* unit : this->TargetingUnits)
+		for (TechnoClass* unit : this->TargetingPool)
 		{
 			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
 			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
@@ -3654,7 +3644,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 	{
 		return;
 	}
-	this->TargetingUnits.clear();
+	this->TargetingPool.clear();
 	std::vector<TechnoClass*> candidates{};
 	if (exclude && !this->TargetingPool.empty())
 	{
@@ -3675,35 +3665,34 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 		if (unitStatus && unitStatus->HasSkill(skillId)
 			&& unitStatus->GetProductionReadyCount(skillId) > 0)
 		{
-			this->TargetingUnits.push_back(unit);
+			this->TargetingPool.push_back(unit);
 		}
 	}
-	if (this->TargetingUnits.empty() && this->Subject)
+	if (this->TargetingPool.empty() && this->Subject)
 	{
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 		if (status && status->HasSkill(skillId)
 			&& status->GetProductionReadyCount(skillId) > 0)
 		{
-			this->TargetingUnits.push_back(this->Subject);
+			this->TargetingPool.push_back(this->Subject);
 		}
 	}
-	if (this->TargetingUnits.empty())
+	if (this->TargetingPool.empty())
 	{
 		return;
 	}
 
-	this->TargetingPool = this->TargetingUnits;
 	this->TargetingSingle = true;
 
-	if (this->TargetingUnits.size() > 1)
+	if (this->TargetingPool.size() > 1)
 	{
 		std::vector<TechnoClass*> available{};
-		for (TechnoClass* unit : this->TargetingUnits)
+		for (TechnoClass* unit : this->TargetingPool)
 		{
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (status && !status->HasPendingCast())
+			if (status && IsEligibleCaster(status, skillId))
 			{
 				available.push_back(unit);
 			}
@@ -3731,29 +3720,16 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 					anchor = cell->MapCoords;
 				}
 			}
-			const CoordStruct anchorPos = CellClass::Cell2Coord(anchor);
-			double nearestDistance = 0.0;
-			for (TechnoClass* unit : available)
-			{
-				const CoordStruct pos = unit->GetCoords();
-				const double dx = static_cast<double>(pos.X - anchorPos.X);
-				const double dy = static_cast<double>(pos.Y - anchorPos.Y);
-				const double distance = dx * dx + dy * dy;
-				if (!chosen || distance < nearestDistance)
-				{
-					chosen = unit;
-					nearestDistance = distance;
-				}
-			}
+			chosen = PickNearestCaster(available, anchor);
 		}
 		else
 		{
 			chosen = available[static_cast<size_t>(std::rand()) % available.size()];
 		}
-		this->TargetingUnits.clear();
+		this->TargetingPool.clear();
 		if (chosen)
 		{
-			this->TargetingUnits.push_back(chosen);
+			this->TargetingPool.push_back(chosen);
 		}
 	}
 
@@ -3765,7 +3741,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 	this->TargetClickCellValid = false;
 	this->Visible = true;
 	Debug::Log("[SkillUI] BeginPlacement skill=%llu units=%d\n",
-		static_cast<unsigned long long>(skillId), static_cast<int>(this->TargetingUnits.size()));
+		static_cast<unsigned long long>(skillId), static_cast<int>(this->TargetingPool.size()));
 	this->PlacementMode = true;
 	this->PlacementSkill = skillId;
 	if (MouseClass* mouse = MouseClass::Instance)
@@ -3788,7 +3764,6 @@ void SkillUIManager::CancelTargeting()
 	this->TargetingSkill = 0;
 	this->TargetingKind = 0;
 	this->RepeatRemaining = 0;
-	this->TargetingUnits.clear();
 	this->TargetingPool.clear();
 	this->TargetingSingle = false;
 	this->TargetingWaitRelease = true;
@@ -3805,7 +3780,6 @@ void SkillUIManager::EndTargeting()
 	this->TargetingSkill = 0;
 	this->TargetingKind = 0;
 	this->RepeatRemaining = 0;
-	this->TargetingUnits.clear();
 	this->TargetingPool.clear();
 	this->TargetingSingle = false;
 	this->TargetingWaitRelease = true;
@@ -4241,7 +4215,7 @@ void SkillUIManager::DrawRangeCircles()
 	if (this->Targeting)
 	{
 		skill = SkillTypeRegistry::Get(this->TargetingSkill);
-		units = this->TargetingUnits;
+		units = this->TargetingPool;
 	}
 	else if (this->CurrentButton && this->CurrentButton->IsHovering
 		&& this->CurrentButton->Button
@@ -4537,7 +4511,7 @@ void SkillUIManager::DrawRangeCircles()
 	}
 }void SkillUIManager::CancelTargetingAndPending()
 {
-	for (TechnoClass* unit : this->TargetingUnits)
+	for (TechnoClass* unit : this->TargetingPool)
 	{
 		if (!unit)
 		{
@@ -4629,11 +4603,11 @@ void SkillUIManager::ProcessTargetingInput()
 			{
 				Debug::Log("[SkillPlacement] click release skill=%llu cell=%d,%d casters=%d shift=%d\n",
 					static_cast<unsigned long long>(this->PlacementSkill),
-					cell.X, cell.Y, static_cast<int>(this->TargetingUnits.size()),
+					cell.X, cell.Y, static_cast<int>(this->TargetingPool.size()),
 					(GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 ? 1 : 0);
 				const SkillTypeData* placementSkill =
 					SkillTypeRegistry::Get(this->PlacementSkill);
-				std::vector<TechnoClass*> casters = this->TargetingUnits;
+				std::vector<TechnoClass*> casters = this->TargetingPool;
 				FilterCasterUnits(placementSkill, casters, cell);
 				for (TechnoClass* unit : casters)
 				{
@@ -4657,7 +4631,7 @@ void SkillUIManager::ProcessTargetingInput()
 			if (shiftHeld && used)
 			{
 				this->BeginPlacement(this->PlacementSkill, used);
-				if (this->TargetingUnits.empty())
+				if (this->TargetingPool.empty())
 				{
 					this->EndPlacement();
 				}
@@ -4785,7 +4759,7 @@ void SkillUIManager::ProcessTargetingInput()
 			{
 				TechnoClass* objectTechno = abstract_cast<TechnoClass*>(object);
 				bool clickedCaster = false;
-				for (TechnoClass* unit : this->TargetingUnits)
+				for (TechnoClass* unit : this->TargetingPool)
 				{
 					if (unit == objectTechno)
 					{
@@ -4820,9 +4794,9 @@ void SkillUIManager::ProcessTargetingInput()
 				}
 				else
 				{
-					TechnoClass* caster = this->TargetingUnits.empty()
+					TechnoClass* caster = this->TargetingPool.empty()
 						? this->Subject
-						: this->TargetingUnits.front();
+						: this->TargetingPool.front();
 					TechnoExt::ExtData* casterExt = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
 					SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
 					if (!casterStatus || !casterStatus->IsValidTarget(this->TargetingSkill, object))
@@ -4858,7 +4832,7 @@ void SkillUIManager::ProcessTargetingInput()
 			static_cast<unsigned long long>(this->TargetingSkill),
 			this->TargetingSingle ? 1 : 0,
 			static_cast<int>(this->TargetingPool.size()),
-			static_cast<int>(this->TargetingUnits.size()));
+			static_cast<int>(this->TargetingPool.size()));
 		if (this->TargetingSingle)
 		{
 			TechnoClass* chosen = ChooseCasterFromPool(data, this->TargetingPool, cell, nullptr);
@@ -4880,8 +4854,7 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 		else
 		{
-			casters = this->TargetingPool.empty()
-				? this->TargetingUnits : this->TargetingPool;
+			casters = this->TargetingPool;
 			if (kind != 0)
 			{
 				FilterCasterUnits(data, casters, cell);
@@ -4890,7 +4863,7 @@ void SkillUIManager::ProcessTargetingInput()
 		Debug::Log("[SkillTarget] casters=%d\n", static_cast<int>(casters.size()));
 			if (casters.empty())
 			{
-				if (SkillStatus* pending = FindNearestPendingCaster(this->TargetingUnits, cell))
+				if (SkillStatus* pending = FindNearestPendingCaster(this->TargetingPool, cell))
 				{
 					RetargetPendingCaster(pending, data, kind, cell, target);
 					this->TargetingWaitRelease = true;
@@ -4911,11 +4884,7 @@ void SkillUIManager::ProcessTargetingInput()
 		{
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			const bool canCast = status && status->CanCast(this->TargetingSkill);
-			const bool readyNext = status && status->CanExecuteReadyNext(this->TargetingSkill);
-			if (!status || !status->HasSkill(this->TargetingSkill)
-				|| (!canCast && !readyNext)
-				|| (canCast && status->IsReadyNextBlocked(this->TargetingSkill)))
+			if (!IsEligibleCaster(status, this->TargetingSkill))
 			{
 				continue;
 			}
@@ -4936,6 +4905,13 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 		if (!raised)
 		{
+			if (SkillStatus* pending = FindNearestPendingCaster(this->TargetingPool, cell))
+			{
+				RetargetPendingCaster(pending, data, kind, cell, target);
+				this->TargetingWaitRelease = true;
+				this->SuppressNextClick = true;
+				return;
+			}
 			PlaySkillFailSound(data);
 			this->TargetingWaitRelease = true;
 			this->SuppressNextClick = true;

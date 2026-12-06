@@ -157,7 +157,6 @@ public:
 	static void EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
 		int oldValue, int newValue, bool structural, const char* source);
 	void FlushReports();
-	void RebuildSubscriptions();
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void InvalidateGlobalPanel();
 	static void InvalidateAllPanels();
@@ -208,7 +207,6 @@ public:
 	uint64_t TargetingSkill = 0;
 	uint8_t TargetingKind = 0;
 	int RepeatRemaining = 0;
-	std::vector<TechnoClass*> TargetingUnits{};
 	std::vector<TechnoClass*> TargetingPool{};
 	bool TargetingSingle = false;
 	bool TargetingWaitRelease = true;
