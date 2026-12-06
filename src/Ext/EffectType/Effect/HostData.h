@@ -32,7 +32,7 @@ public:
 
 		ForceTransform = false;
 		IsTransform = false;
-		InheritPassenger = false;
+		InheritPassenger = PassengerInheritMode::None;
 		InheritROF = false;
 		InheritAmmo = false;
 		InheritAE = false;

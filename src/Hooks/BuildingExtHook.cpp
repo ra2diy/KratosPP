@@ -2,6 +2,7 @@
 #include <Windows.h>
 
 #include <AnimClass.h>
+#include <BuildingClass.h>
 #include <TechnoClass.h>
 #include <UnitClass.h>
 
@@ -11,7 +12,10 @@
 #include <Extension/TechnoExt.h>
 
 #include <Ext/Common/CommonStatus.h>
+#include <Ext/Common/ScenarioInitScope.h>
 #include <Ext/TechnoType/TechnoStatus.h>
+
+#include <Ext/Helper/Scripts.h>
 
 #pragma region Building explosion anims
 
@@ -77,6 +81,31 @@ DEFINE_HOOK(0x453E02, BuildingClass_Clear_Occupy_Spot_Skip, 0x6)
 		}
 	} while (pObject && (pObject = pObject->NextObject) != nullptr);
 	return 0;
+}
+
+// Mission_Construction 完成建造动画后原顺序是：
+//   Begin_Mode(Idle); Place(0); QueueMission(Guard); ClearBuildup;
+// ForcePlace 的建筑需要重建 Idle/ActiveAnim。
+DEFINE_HOOK(0x449AC5, BuildingClass_MissionConstruction_BeforeIdle, 0x5)
+{
+	GET(BuildingClass*, pBuilding, ESI);
+
+	TechnoStatus* pStatus = GetStatus<TechnoExt, TechnoStatus>(pBuilding);
+	if (pStatus && pStatus->ForcePlaced)
+	{
+		pStatus->ForcePlaced = false;
+		pBuilding->BState = BStateType::None; // LastSuperStage = -1
+		// Begin_Mode 只在 ScenarioInit 下才会 PlayAnim(baIdle/baActive...)；
+		// ForcePlace 之前 DestroyNthAnim(All) 已经把 Unlimbo 生成的
+		// ActiveAnim（NACNST 的钳子）删掉了，这里必须重新生成。
+		ScenarioInitScope scope;
+		pBuilding->BeginMode(BStateType::Idle);
+	}
+	else
+	{
+		pBuilding->BeginMode(BStateType::Idle);
+	}
+	return 0x449ACE;
 }
 
 #pragma region BuildingWaypoints

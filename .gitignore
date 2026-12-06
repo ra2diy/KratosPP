@@ -57,6 +57,10 @@ __pycache__/
 /ida_work/_stale_ida*/
 /ida_work/vtprobe/
 
+# ida_work 的本地清理归档（旧日志、重复探针、一次性启动器），不入库
+/ida_work_archive/
+/ida_work_cleanup*/
+
 # 仓库其它位置的散落产物（根目录手工试编译会漏出 port_unit_test.obj / url_config_probe.obj 等）
 /out_build*.log
 /build_*.log

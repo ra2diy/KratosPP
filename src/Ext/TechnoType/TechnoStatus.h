@@ -483,6 +483,9 @@ public:
 	bool VirtualUnit = false;
 	bool Disappear = false;
 
+	// 强制放置的建筑：建造完成时重建 Idle/ActiveAnim
+	bool ForcePlaced = false;
+
 	int FLHIndex = 0;
 
 	// 部署触发
@@ -562,6 +565,7 @@ public:
 			.Process(this->_vectorCachedTarget)
 			.Process(this->_vectorCachedCell)
 			.Process(this->_vectorCachedCellValid)
+			.Process(this->ForcePlaced)
 			.Success();
 	};
 	virtual bool Load(ExStreamReader& stream, bool registerForChange) override

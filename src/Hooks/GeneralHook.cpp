@@ -10,6 +10,7 @@
 #include <Common/EventSystems/EventSystem.h>
 #include <Common/INI/INI.h>
 #include <Common/INI/INIConstant.h>
+#include <Ext/Common/PlacementManager.h>
 
 #include <Ext/Helper/MathEx.h>
 
@@ -29,6 +30,7 @@ public:
 		EventSystems::General.AddHandler(Events::ScenarioStartEvent, ComponentPool::Clear);
 		EventSystems::General.AddHandler(Events::ScenarioStartEvent, INIConstant::SetGameModeName);
 		EventSystems::General.AddHandler(Events::ScenarioStartEvent, FireSuperManager::Clear);
+		EventSystems::General.AddHandler(Events::ScenarioStartEvent, PlacementManager::Clear);
 		EventSystems::General.AddHandler(Events::ScenarioStartEvent, PaintballSyncManager::Clear);
 		EventSystems::General.AddHandler(Events::ScenarioStartEvent, PrintTextManager::Clear);
 		// 预占用网格跨局/读档清理（HumanConnonPreOcc）
@@ -39,7 +41,9 @@ public:
 		// 必须排在 INI::ClearBuffer 之后（同一事件按注册顺序执行）：让 4 个规则缓存失效
 		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, ClearCommonStatusCache);
 		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, ExtTypeRegistryClear);
+		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, PlacementManager::Clear);
 		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, FireSuperManager::Update);
+		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, PlacementManager::Update);
 	}
 };
 

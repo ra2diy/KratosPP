@@ -1363,6 +1363,7 @@ void AttachEffect::OnGScreenRender(EventSystem* sender, Event e, void* args)
 	{
 		return;
 	}
+
 	CoordStruct location = pObject->GetCoords();
 	if (args)
 	{
@@ -1493,6 +1494,7 @@ void AttachEffect::OnLogicUpdate(EventSystem* sender, Event e, void* args)
 		// 渲染分支本来就有这个保护；逻辑分支每帧必跑，更需要
 		return;
 	}
+
 
 	// 替身的定位偏移
 	static StackOffsetMap<std::string, CoordStruct> standMarks{};

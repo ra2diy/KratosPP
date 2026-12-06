@@ -51,7 +51,7 @@ bool TechnoStatus::PlayDestroyAnims()
 				{
 					CoordStruct putLocation = pCell->GetCoordsWithBridge();
 					// 生成残骸
-					TechnoClass* pWreak = CreateAndPutTechno(data.WreckType, pHouse, putLocation, pCell);
+					TechnoClass* pWreak = CreateAndPutTechno(data.WreckType, pHouse, putLocation, pCell, true);
 					if (pWreak)
 					{
 						// 设置朝向和任务

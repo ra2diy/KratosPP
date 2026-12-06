@@ -1,11 +1,50 @@
-#pragma once
+﻿#pragma once
 #include <string>
 #include <vector>
+#include <algorithm>
+#include <cctype>
 
 #include <GeneralStructures.h>
 
 #include <Ext/EffectType/Effect/EffectData.h>
 #include <Ext/Helper/CastEx.h>
+
+enum class PassengerInheritMode : int
+{
+	None = 0, Add = 1, Move = 2, Copy = 3,
+};
+
+template <>
+inline bool Parser<PassengerInheritMode>::TryParse(const char* pValue, PassengerInheritMode* outValue)
+{
+	switch (toupper(static_cast<unsigned char>(*pValue)))
+	{
+	case 'A':
+		if (outValue)
+		{
+			*outValue = PassengerInheritMode::Add;
+		}
+		return true;
+	case 'M':
+		if (outValue)
+		{
+			*outValue = PassengerInheritMode::Move;
+		}
+		return true;
+	case 'C':
+		if (outValue)
+		{
+			*outValue = PassengerInheritMode::Copy;
+		}
+		return true;
+	default:
+		if (outValue)
+		{
+			*outValue = PassengerInheritMode::None;
+		}
+		return true;
+	}
+}
 
 class GiftBoxEntity
 {
@@ -97,11 +136,14 @@ public:
 	bool InheritHealthNumber = false;
 	bool InheritTarget = true;
 	bool InheritExperience = true;
-	bool InheritPassenger = false;
+	PassengerInheritMode InheritPassenger = PassengerInheritMode::None;
 	bool InheritROF = false;
 	bool InheritAmmo = false;
 	bool InheritAE = false;
 	Mission ForceMission = Mission::None;
+
+	bool NoBuildup = false;
+	bool BoomBuilding = true;
 
 	std::vector<std::string> RemoveEffects{};
 	std::vector<std::string> AttachEffects{};
@@ -174,6 +216,9 @@ public:
 		InheritAE = reader->Get(title + "InheritAE", InheritAE);
 		ForceMission = reader->Get(title + "ForceMission", ForceMission);
 
+		NoBuildup = reader->Get(title + "NoBuildup", NoBuildup);
+		BoomBuilding = reader->Get(title + "BoomBuilding", BoomBuilding);
+
 		RemoveEffects = reader->GetList(title + "RemoveEffects", RemoveEffects);
 		AttachEffects = reader->GetList(title + "AttachEffects", AttachEffects);
 		AttachChances = reader->GetChanceList(title + "AttachChances", AttachChances);
@@ -219,6 +264,9 @@ public:
 			.Process(this->InheritAE)
 			.Process(this->ForceMission)
 
+			.Process(this->NoBuildup)
+			.Process(this->BoomBuilding)
+
 			.Process(this->RemoveEffects)
 			.Process(this->AttachEffects)
 			.Process(this->AttachChances)
@@ -248,10 +296,12 @@ private:
 		HealthPercent = 0;
 		InheritTarget = true; // 继承目标
 		InheritExperience = true; // 继承经验
-		InheritPassenger = true; // 继承乘客
+		InheritPassenger = PassengerInheritMode::Move; // 继承乘客
 		InheritROF = true; // 继承ROF计时器
 		InheritAmmo = true; // 继承弹药
 		InheritAE = true; // 继承AE
+		NoBuildup = true; // 不播放建造动画
+		BoomBuilding = true; // 炸掉建筑
 	}
 
 	inline static std::string TITLE = "GiftBox.";

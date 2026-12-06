@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="16.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <ShowAllFiles>true</ShowAllFiles>
@@ -17,6 +17,8 @@
     <ClCompile Include="src\Common.cpp" />
     <ClCompile Include="src\Common\Components\Component.cpp" />
     <ClCompile Include="src\Common\Components\ComponentPool.cpp" />
+    <ClCompile Include="src\Ext\Common\PlacementManager.cpp" />
+    <ClCompile Include="src\Ext\Common\ScenarioInitScope.cpp" />
     <ClCompile Include="src\Common\EventSystems\EventSystem.cpp" />
     <ClCompile Include="src\CRTExt.cpp" />
     <ClCompile Include="src\Extension.cpp" />
@@ -223,6 +225,8 @@
     <ClInclude Include="src\Common\KratosSession.h" />
     <ClInclude Include="src\Common\Components\Component.h" />
     <ClInclude Include="src\Common\Components\ComponentPool.h" />
+    <ClInclude Include="src\Ext\Common\PlacementManager.h" />
+    <ClInclude Include="src\Ext\Common\ScenarioInitScope.h" />
     <ClInclude Include="src\Common\Components\Scriptable.h" />
     <ClInclude Include="src\Common\Components\ScriptComponent.h" />
     <ClInclude Include="src\Common\EventSystems\EventSystem.h" />

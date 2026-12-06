@@ -6,6 +6,7 @@
 #include <Ext/Helper/Physics.h>
 #include <Ext/Helper/Weapon.h>
 #include <Ext/Helper/Scripts.h>
+#include <Ext/Common/ScenarioInitScope.h>
 
 #include <Extension/WarheadTypeExt.h>
 
@@ -26,9 +27,10 @@ void TechnoStatus::HumanCannon(CoordStruct sourcePos, CoordStruct targetPos, int
 		FootClass* pPassenger = pTechno->Passengers.RemoveFirstPassenger();
 		pPassenger->Transporter = nullptr;
 		DirStruct facing = pTechno->GetRealFacing().Current();
-		++Unsorted::IKnowWhatImDoing;
-		pPassenger->Unlimbo(sourcePos, ToDirType(facing));
-		--Unsorted::IKnowWhatImDoing;
+		{
+			ScenarioInitScope scope;
+			pPassenger->Unlimbo(sourcePos, ToDirType(facing));
+		}
 		// 人间大炮二级准备
 		if (TechnoStatus* status = GetStatus<TechnoExt, TechnoStatus>(abstract_cast<TechnoClass*, true>(pPassenger)))
 		{

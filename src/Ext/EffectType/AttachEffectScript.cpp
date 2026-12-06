@@ -119,11 +119,33 @@ void AttachEffectScript::TimeToDie()
 
 void AttachEffectScript::InheritedTo(TechnoClass* pNewOwner, HouseClass* pNewOwnerHouse)
 {
-#ifdef DEBUG_AE
-	Debug::Log("AE[%s] Inherited to Owner[%s]%d, House %d.\n", AEData.Name.c_str(), pNewOwner->GetType()->ID, pNewOwner, pNewOwnerHouse);
-#endif
+	if (!pNewOwner)
+	{
+		return;
+	}
+
+	// 先把旧的来源死亡监听摘掉，再按新来源重新注册。
+	// 否则 InheritAE 后 pSource 已经指向 gift，但事件仍监听旧宿主，
+	// gift 死亡时 pSource 不会被置空。
+	if (_diffSource)
+	{
+		EventSystems::General.RemoveHandler(
+			Events::ObjectUnInitEvent, this, &AttachEffectScript::OnTechnoDelete);
+	}
+
 	pSource = pNewOwner;
 	pSourceHouse = pNewOwnerHouse;
+	_diffSource = pNewOwner != pObject;
+	if (_diffSource)
+	{
+		EventSystems::General.AddHandler(
+			Events::ObjectUnInitEvent, this, &AttachEffectScript::OnTechnoDelete);
+	}
+
+	// 继承后不再属于原乘客的 AEMode 上下文，避免 IsAlive 继续
+	// 检查旧乘客/旧 AEMode 而把自己 Deactivate。
+	FromPassenger = false;
+	AEMode = -1;
 }
 
 void AttachEffectScript::SetupInitTimer()

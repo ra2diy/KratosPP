@@ -21,6 +21,7 @@
 #include <Ext/BulletType/BulletStatus.h>
 #include <Ext/TechnoType/TechnoStatus.h>
 #include <Ext/ObjectType/AttachEffect.h>
+#include <Ext/EffectType/Effect/CopyShared.h>
 
 
 #pragma endregion AnimClass
@@ -150,6 +151,63 @@ LocoType GetLocoType(TechnoClass* pTechno)
 		}
 	}
 	return LocoType::None;
+}
+
+TechnoClass* CopyTechno(TechnoClass* pSource, HouseClass* pHouse)
+{
+	if (!pSource || !pSource->GetTechnoType())
+	{
+		return nullptr;
+	}
+
+	TechnoTypeClass* pType = pSource->GetTechnoType();
+	HouseClass* pOwnerHouse = pHouse ? pHouse : pSource->Owner;
+	TechnoClass* pCopy = abstract_cast<TechnoClass*, true>(pType->CreateObject(pOwnerHouse));
+	if (!pCopy)
+	{
+		return nullptr;
+	}
+
+	// 基础属性
+	pCopy->Health = pSource->Health;
+	pCopy->Veterancy = pSource->Veterancy;
+	pCopy->Ammo = pSource->Ammo;
+	pCopy->Group = pSource->Group;
+	pCopy->PrimaryFacing.SetCurrent(pSource->PrimaryFacing.Current());
+	pCopy->SecondaryFacing.SetCurrent(pSource->SecondaryFacing.Current());
+	if (pSource->ROFTimer.InProgress())
+	{
+		pCopy->ROFTimer.Start(pSource->ROFTimer.GetTimeLeft());
+	}
+
+	TechnoStatus* pSourceStatus = GetStatus<TechnoExt, TechnoStatus>(pSource);
+	TechnoStatus* pCopyStatus = GetStatus<TechnoExt, TechnoStatus>(pCopy);
+	if (pSourceStatus && pCopyStatus)
+	{
+		// 复制状态组件
+		pSourceStatus->InheritedStatsTo(pCopyStatus);
+		pCopyStatus->CrateBuff = pSourceStatus->CrateBuff;
+	}
+
+	// 复制 AE
+	AttachEffect* pSourceAEM = GetAEManager<TechnoExt>(pSource);
+	AttachEffect* pCopyAEM = GetAEManager<TechnoExt>(pCopy);
+	if (pSourceAEM && pCopyAEM)
+	{
+		std::vector<CopyAEInfo> infos;
+		CopyCollectSnapshot(pSourceAEM, infos);
+		for (const CopyAEInfo& info : infos)
+		{
+			// GiftBox/Transform 自身不复制，避免递归开盒
+			if (info.data.GiftBox.Enable || info.data.Transform.Enable)
+			{
+				continue;
+			}
+			pCopyAEM->Attach(info.data, pCopy, pCopy->Owner);
+		}
+	}
+
+	return pCopy;
 }
 
 bool IsDead(TechnoClass* pTechno)
