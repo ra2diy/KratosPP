@@ -24,15 +24,13 @@ enum class CommandAction : int
 enum class CommandScope : int
 {
 	Unit = 0,
-	Global = 1,
-	Inherit = 2
+	Global = 1
 };
 
 enum class CommandAnchor : int
 {
 	Screen = 0,
-	Unit = 1,
-	Parent = 2
+	Unit = 1
 };
 
 enum class CommandLayout : int
@@ -107,6 +105,7 @@ struct CommandSetData
 	bool BackgroundLoaded = false;
 
 	std::string VisibleSelection{ "Any" };
+	std::string Type{};
 	bool Combine = false;
 
 	std::vector<std::string> Buttons{};

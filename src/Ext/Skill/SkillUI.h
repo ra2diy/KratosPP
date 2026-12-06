@@ -121,6 +121,7 @@ struct SkillAggregate
 
 struct SkillPanel
 {
+	std::string Type{};
 	CommandSetData* Set = nullptr;
 	SkillBar* Bar = nullptr;
 	std::vector<SkillButton*> Buttons{};
@@ -181,7 +182,9 @@ public:
 
 	SkillPanel UnitPanel{};
 	SkillPanel ExtraPanel{};
+	std::vector<SkillPanel> TypedPanels{};
 	std::vector<SkillPanel> GlobalPanels{};
+	std::vector<std::string> ActiveOverrides{};
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsRegistered = false;
 	bool GlobalDirty = true;
@@ -230,6 +233,7 @@ public:
 
 private:
 	void Hide();
+	void EnsureDynamicPanel(SkillPanel& panel);
 	SkillStatus* GetSubjectStatus() const;
 	void EnsureContributions(const std::vector<TechnoClass*>& units);
 	void RescanContributions(const std::vector<TechnoClass*>& units);

@@ -7,7 +7,12 @@ $dst = Join-Path $gameDir 'kratos.dll'
 $dstPdb = Join-Path $gameDir 'kratos.pdb'
 
 Write-Host '[deploy] kill gamemd'
-Get-Process gamemd -ErrorAction SilentlyContinue | Stop-Process -Force
+try {
+    Get-Process gamemd -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction Stop
+} catch {
+    Write-Host '[deploy] normal kill denied, retry elevated taskkill'
+    Start-Process -FilePath 'taskkill.exe' -ArgumentList '/F','/IM','gamemd.exe' -Verb RunAs -Wait
+}
 Start-Sleep -Seconds 3
 if (Get-Process gamemd -ErrorAction SilentlyContinue) {
     throw 'gamemd.exe still running'

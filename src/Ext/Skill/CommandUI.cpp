@@ -64,7 +64,6 @@ namespace
 	{
 		const std::string scope = uppercase(value);
 		if (scope == "GLOBAL") return CommandScope::Global;
-		if (scope == "INHERIT") return CommandScope::Inherit;
 		return CommandScope::Unit;
 	}
 
@@ -72,7 +71,6 @@ namespace
 	{
 		const std::string anchor = uppercase(value);
 		if (anchor == "UNIT") return CommandAnchor::Unit;
-		if (anchor == "PARENT") return CommandAnchor::Parent;
 		return CommandAnchor::Screen;
 	}
 
@@ -142,6 +140,8 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.Background = ReadString(reader, "Background", "");
 	data.Palette = ReadString(reader, "Palette", "");
 	data.VisibleSelection = ReadString(reader, "VisibleSelection", "Any");
+	const std::string groupDefault = ReadString(reader, "Group", "");
+	data.Type = uppercase(ReadString(reader, "Type", groupDefault.c_str()));
 	const std::string combine = uppercase(ReadString(reader, "Combine", "No"));
 	data.Combine = combine == "YES" || combine == "TRUE" || combine == "1";
 	data.Buttons = reader->GetList<std::string>("UI.Buttons", {});
