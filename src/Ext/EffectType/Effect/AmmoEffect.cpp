@@ -1,4 +1,5 @@
 #include "AmmoEffect.h"
+#include <Ext/Skill/SkillStatus.h>
 
 #include <Ext/Helper/Finder.h>
 #include <Ext/Helper/FLH.h>
@@ -75,8 +76,10 @@ int AmmoEffect::CalculateRemainingDamage(int Damage)
 	actualUsed = std::min(actualUsed, pTechno->Ammo);
 
 	// 直接扣除弹药
+	const int oldAmmo = pTechno->Ammo;
 	pTechno->Ammo -= actualUsed;
 	ClampAmmo();
+	SkillStatus::OnAmmoChanged(pTechno, oldAmmo, pTechno->Ammo);
 
 	// 实际抵扣的伤害
 	double actualProtectedDamage = actualUsed / Data->Reaction.Percent;
@@ -154,6 +157,7 @@ void AmmoEffect::ModifyAmmo(AmmoAction action, double num)
 	if (maxAmmo <= 0) return;
 
 	int intNum = static_cast<int>(num);
+	const int oldAmmo = pTechno->Ammo;
 
 	switch (action)
 	{
@@ -172,6 +176,7 @@ void AmmoEffect::ModifyAmmo(AmmoAction action, double num)
 	}
 
 	ClampAmmo();
+	SkillStatus::OnAmmoChanged(pTechno, oldAmmo, pTechno->Ammo);
 }
 
 double AmmoEffect::GetModifyNum()

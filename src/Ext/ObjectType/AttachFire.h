@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <string>
 #include <vector>
@@ -141,6 +141,7 @@ public:
 	int Burst = 1; // 总数
 	int Index = 0; // 当前发射的序号
 	int FlipY = 1; // 翻转FLH
+	int RangeOverride = 0;
 
 	bool Invalid = true;
 
@@ -333,7 +334,7 @@ public:
 	 */
 	bool FireCustomWeapon(TechnoClass* pAttacker, AbstractClass* pTarget, HouseClass* pAttackingHouse,
 		WeaponTypeClass* pWeapon, WeaponTypeExt::TypeData weaponTypeData,
-		CoordStruct flh, bool isOnBody = false, bool isOnTarget = false, FireBulletToTarget callback = nullptr, CoordStruct sourcePos = CoordStruct::Empty);
+		CoordStruct flh, bool isOnBody = false, bool isOnTarget = false, FireBulletToTarget callback = nullptr, CoordStruct sourcePos = CoordStruct::Empty, int rangeOverride = 0);
 
 	/**
 	 *@brief 发射自定义武器
@@ -351,7 +352,7 @@ public:
 	 */
 	bool FireCustomWeapon(TechnoClass* pAttacker, AbstractClass* pTarget, HouseClass* pAttackingHouse,
 		std::string weaponId,
-		CoordStruct flh, bool isOnBody = false, bool isOnTarget = false, FireBulletToTarget callback = nullptr, CoordStruct sourcePos = CoordStruct::Empty);
+		CoordStruct flh, bool isOnBody = false, bool isOnTarget = false, FireBulletToTarget callback = nullptr, CoordStruct sourcePos = CoordStruct::Empty, int rangeOverride = 0);
 
 	virtual void OnUpdate() override;
 

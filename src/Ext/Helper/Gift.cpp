@@ -97,7 +97,7 @@ bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell, 
 }
 
 
-TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool* pDeferred)
+TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool* pDeferred, const CellStruct* pAnchor)
 {
 	if (!pType)
 	{
@@ -105,7 +105,9 @@ TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, Coor
 	}
 
 	TechnoClass* pTechno = abstract_cast<TechnoClass*, true>(pType->CreateObject(pHouse));
-	if (pTechno && TryPutTechno(pTechno, location, pCell, false, true, noBuildup, boomBuilding, pExclude, pDeferred))
+	Debug::Log("[PlacementTrace] tryput anchor=%p cell=%d,%d\n",
+		pAnchor, pAnchor ? pAnchor->X : -1, pAnchor ? pAnchor->Y : -1);
+	if (pTechno && TryPutTechno(pTechno, location, pCell, false, true, noBuildup, boomBuilding, pExclude, pDeferred, pAnchor))
 	{
 		return pTechno;
 	}
@@ -116,14 +118,14 @@ TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, Coor
 	return nullptr;
 }
 
-TechnoClass* CreateAndPutTechno(std::string id, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool* pDeferred)
+TechnoClass* CreateAndPutTechno(std::string id, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool* pDeferred, const CellStruct* pAnchor)
 {
 	if (IsNotNone(id))
 	{
 		TechnoTypeClass* pType = TechnoTypeClass::Find(id.c_str());
 		if (pType)
 		{
-			return CreateAndPutTechno(pType, pHouse, location, pCell, noBuildup, boomBuilding, pExclude, pDeferred);
+			return CreateAndPutTechno(pType, pHouse, location, pCell, noBuildup, boomBuilding, pExclude, pDeferred, pAnchor);
 		}
 	}
 	return nullptr;
