@@ -691,6 +691,10 @@ void SkillUIManager::EnqueueLifecycle(TechnoClass* unit, const char* source)
 	{
 		return;
 	}
+	Debug::Log("[SkillLifecycle] unit=%p type=%s source=%s\n",
+		unit,
+		unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
+		source ? source : "");
 	EnqueueReport(unit, 0, static_cast<uint8_t>(SkillUiChangeKind::UnitLifecycle),
 		1, 0, true, source);
 }
@@ -1019,7 +1023,8 @@ bool SkillButton::Draw(bool forced)
 		return false;
 	}
 
-	if ((!SkillUIManager::Instance.Visible && !this->GlobalPanel) || !this->Button || !this->Subject)
+	if ((!SkillUIManager::Instance.Visible && !this->GlobalPanel)
+		|| !this->Button || this->Units.empty())
 	{
 		return false;
 	}
@@ -1032,23 +1037,17 @@ bool SkillButton::Draw(bool forced)
 
 	if (cast)
 	{
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
-		status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		runtime = status ? status->GetRuntime(skillId) : nullptr;
 		skill = SkillTypeRegistry::Get(skillId);
-		if (!runtime || !skill)
+		for (TechnoClass* unit : this->Units)
 		{
-			for (TechnoClass* unit : this->Units)
+			TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
+			SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(skillId) : nullptr;
+			if (unitStatus && unitRuntime && unitStatus->HasSkill(skillId))
 			{
-				TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-				SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
-				SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(skillId) : nullptr;
-				if (unitStatus && unitRuntime && unitStatus->HasSkill(skillId))
-				{
-					status = unitStatus;
-					runtime = unitRuntime;
-					break;
-				}
+				status = unitStatus;
+				runtime = unitRuntime;
+				break;
 			}
 		}
 		if (!runtime || !skill || !status)
@@ -1517,6 +1516,28 @@ bool SkillBar::Draw(bool forced)
 		return false;
 	}
 
+	if (SkillPerf::Frames % 60 == 0)
+	{
+		int buttons = 0;
+		int units = 0;
+		if (this->Panel)
+		{
+			for (SkillButton* button : this->Panel->Buttons)
+			{
+				if (button && button->Button)
+				{
+					++buttons;
+					units += static_cast<int>(button->Units.size());
+				}
+			}
+		}
+		Debug::Log("[PanelDraw] type=%s set=%s global=%d extra=%d buttons=%d units=%d x=%d y=%d w=%d h=%d\n",
+			this->Panel ? this->Panel->Type.c_str() : "none",
+			this->Panel && this->Panel->Set ? this->Panel->Set->ID.c_str() : "none",
+			this->GlobalPanel ? 1 : 0, this->ExtraPanel ? 1 : 0,
+			buttons, units, this->X, this->Y, this->Width, this->Height);
+	}
+
 	const auto drawStart = std::chrono::steady_clock::now();
 	DSurface* surface = DSurface::Composite;
 	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
@@ -1855,6 +1876,60 @@ void SkillUIManager::PruneDeadUnits()
 	}
 }
 
+void SkillUIManager::RemoveUnit(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return;
+	}
+	Debug::Log("[SkillRemove] begin unit=%p\n", unit);
+	auto removeUnit = [&](std::vector<TechnoClass*>& units)
+	{
+		units.erase(std::remove(units.begin(), units.end(), unit), units.end());
+	};
+	auto removeFromPanel = [&](SkillPanel& panel)
+	{
+		removeUnit(panel.Units);
+		for (SkillButton* button : panel.Buttons)
+		{
+			if (button)
+			{
+				removeUnit(button->Units);
+				button->RefreshAvailability();
+			}
+		}
+		if (panel.Set && panel.Units.empty())
+		{
+			this->ClearPanel(panel);
+		}
+	};
+	removeFromPanel(this->UnitPanel);
+	removeFromPanel(this->ExtraPanel);
+	for (SkillPanel& panel : this->TypedPanels)
+	{
+		removeFromPanel(panel);
+	}
+	for (SkillPanel& panel : this->GlobalPanels)
+	{
+		removeFromPanel(panel);
+	}
+	Debug::Log("[SkillRemove] panels done unit=%p\n", unit);
+	this->Contributions.erase(
+		std::remove_if(this->Contributions.begin(), this->Contributions.end(),
+			[&](const SkillContribution& contribution) { return contribution.Unit == unit; }),
+		this->Contributions.end());
+	removeUnit(this->ContributionUnits);
+	this->Subscriptions.erase(unit);
+	removeUnit(this->SelectedUnits);
+	removeUnit(this->ActiveUnits);
+	removeUnit(this->TargetingPool);
+	if (this->Subject == unit)
+	{
+		this->Subject = nullptr;
+	}
+	Debug::Log("[SkillRemove] done unit=%p\n", unit);
+}
+
 void SkillUIManager::Hide()
 {
 	this->Visible = false;
@@ -2076,16 +2151,12 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set, SkillSta
 	TechnoClass* subject, const std::vector<TechnoClass*>& units)
 {
 	std::vector<PanelSlotEntry> entries{};
-	if (!set || !status || !subject)
+	if (!set || units.empty())
 	{
 		return false;
 	}
 	int slot = 0;
 	std::vector<SkillStatus*> ownerStatuses{};
-	if (status)
-	{
-		ownerStatuses.push_back(status);
-	}
 	for (TechnoClass* unit : units)
 	{
 		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
@@ -2100,7 +2171,7 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set, SkillSta
 	{
 		if (button && slot < this->MaxSlots)
 		{
-			entries.push_back(PanelSlotEntry{ button, slot++, subject });
+			entries.push_back(PanelSlotEntry{ button, slot++, nullptr });
 		}
 	};
 	if (!set->SlotButtons.empty())
@@ -2137,17 +2208,18 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set, SkillSta
 			}
 		}
 	}
-	return BuildPanelEntries(panel, set, entries, subject, units);
+	return BuildPanelEntries(panel, set, entries, units.front(), units);
 }
 
 bool SkillUIManager::RefreshPanel(SkillPanel& panel, CommandSetData* set,
 	SkillStatus* status, TechnoClass* subject, const std::vector<TechnoClass*>& units)
 {
-	if (!set || !status || !subject || units.empty())
+	if (!set || units.empty())
 	{
 		ClearPanel(panel);
 		return false;
 	}
+	subject = units.front();
 	if (!BuildPanel(panel, set, status, subject, units))
 	{
 		return false;
@@ -2198,14 +2270,14 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 {
 	++SkillPerf::PanelBuilds;
 	ClearPanel(panel);
-	if (!set || !subject || entries.empty())
+	if (!set || entries.empty() || units.empty())
 	{
 		return false;
 	}
 	panel.Set = set;
-	panel.Subject = subject;
+	panel.Subject = units.front();
 	panel.Units = units;
-	const std::vector<TechnoClass*>& castUnits = units.empty() ? std::vector<TechnoClass*>{ subject } : units;
+	const std::vector<TechnoClass*>& castUnits = units;
 	this->EnsureContributions(castUnits);
 
 	for (int i = 0; i < static_cast<int>(panel.Buttons.size()); ++i)
@@ -2235,16 +2307,8 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 			button->Availability = SkillAggregate{};
 			continue;
 		}
-		SkillStatus* entryStatus = nullptr;
-		if (entry->Subject)
-		{
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(entry->Subject);
-			entryStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		}
-		const bool requirementsOk = entryStatus && entryStatus->CheckRequirements(
-			entry->Data->RequireAE, entry->Data->RequireMark, entry->Data->RequireMode);
 		button->Button = entry->Data;
-		button->Subject = entry->Subject;
+		button->Subject = nullptr;
 		button->Units.clear();
 		if (entry->Data->Action == CommandAction::CastSkill)
 		{
@@ -2419,8 +2483,6 @@ void SkillUIManager::UpdateGlobalPanel()
 	if (unitCount != this->GlobalUnitCount)
 	{
 		const bool grew = unitCount > this->GlobalUnitCount;
-		Debug::Log("[SkillGlobalCount] old=%d new=%d grew=%d\n",
-			this->GlobalUnitCount, unitCount, grew ? 1 : 0);
 		this->GlobalUnitCount = unitCount;
 		if (grew)
 		{
@@ -2615,14 +2677,8 @@ void SkillUIManager::Update()
 	}
 	const int selectedNow = static_cast<int>(currentUnits.size());
 	TechnoClass* firstNow = currentUnits.empty() ? nullptr : currentUnits.front();
-	for (TechnoClass* unit : currentUnits)
-	{
-		Debug::Log("[SkillSet] selectedUnit=%s\n",
-			unit && unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none");
-	}
 	if (currentUnits != this->SelectedUnits
-		|| selectedNow != this->LastSelectedCount
-		|| firstNow != this->LastSelectedSubject)
+		|| selectedNow != this->LastSelectedCount)
 	{
 		const int oldSelectedCount = static_cast<int>(this->SelectedUnits.size());
 		this->LastSelectedCount = selectedNow;
@@ -2631,7 +2687,8 @@ void SkillUIManager::Update()
 		{
 			return std::find(list.begin(), list.end(), unit) != list.end();
 		};
-		bool onlyDeadRemoved = !currentUnits.empty();
+		bool onlyDeadRemoved = !this->SelectedUnits.empty()
+			&& !currentUnits.empty();
 		for (TechnoClass* oldUnit : this->SelectedUnits)
 		{
 			if (!contains(currentUnits, oldUnit) && oldUnit
@@ -2641,20 +2698,43 @@ void SkillUIManager::Update()
 				break;
 			}
 		}
+		if (onlyDeadRemoved)
+		{
+			for (TechnoClass* newUnit : currentUnits)
+			{
+				if (!contains(this->SelectedUnits, newUnit))
+				{
+					onlyDeadRemoved = false;
+					break;
+				}
+			}
+		}
 		this->SelectedUnits = currentUnits;
-		const bool pruneDeadOnly = onlyDeadRemoved
-			&& this->Subject && firstNow == this->Subject;
-		Debug::Log("[SkillSel] old=%d new=%d onlyDead=%d subject=%s first=%s prune=%d\n",
+		bool pruneDeadOnly = onlyDeadRemoved && firstNow;
+		if (pruneDeadOnly && this->Subject
+			&& firstNow->GetTechnoType() != this->Subject->GetTechnoType())
+		{
+			pruneDeadOnly = false;
+		}
+		Debug::Log("[PanelSel] old=%d new=%d onlyDead=%d prune=%d subject=%s\n",
 			static_cast<int>(oldSelectedCount),
 			static_cast<int>(currentUnits.size()),
 			onlyDeadRemoved ? 1 : 0,
+			pruneDeadOnly ? 1 : 0,
 			this->Subject && this->Subject->GetTechnoType()
-				? this->Subject->GetTechnoType()->ID : "none",
-			firstNow && firstNow->GetTechnoType()
-				? firstNow->GetTechnoType()->ID : "none",
-			pruneDeadOnly ? 1 : 0);
+				? this->Subject->GetTechnoType()->ID : "none");
+		for (size_t i = 0; i < currentUnits.size(); ++i)
+		{
+			TechnoClass* unit = currentUnits[i];
+			Debug::Log("[PanelSel] unit[%d]=%s unique=%d health=%d\n",
+				static_cast<int>(i),
+				unit && unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
+				unit ? unit->UniqueID : -1,
+				unit ? unit->Health : -1);
+		}
 		if (pruneDeadOnly)
 		{
+			this->Subject = firstNow;
 			this->PruneDeadUnits();
 		}
 		else
@@ -2954,11 +3034,6 @@ void SkillUIManager::Update()
 	const std::vector<std::string> grantedSets = status->GetGrantedCommandSets();
 
 	CommandSetData* set = nullptr;
-	Debug::Log("[SkillSet] build current=%s subject=%s selected=%d overrides=%d\n",
-		set ? set->ID.c_str() : "none",
-		subject && subject->GetTechnoType() ? subject->GetTechnoType()->ID : "none",
-		static_cast<int>(this->SelectedUnits.size()),
-		static_cast<int>(this->ActiveOverrides.size()));
 	if (!set)
 	{
 		std::vector<std::string> candidateIds{};
@@ -3008,8 +3083,6 @@ void SkillUIManager::Update()
 			{
 				continue;
 			}
-			Debug::Log("[SkillSet] candidate=%s priority=%d\n",
-				candidate->ID.c_str(), candidate->Priority);
 			if (!set || candidate->Priority > set->Priority)
 			{
 				set = candidate;
@@ -3032,9 +3105,6 @@ void SkillUIManager::Update()
 		fallback.Rows = 1;
 		fallback.Spacing = 4;
 		set = &fallback;
-		Debug::Log("[SkillAE] use default unit panel subject=%s granted=%d\n",
-			subject->GetTechnoType() ? subject->GetTechnoType()->ID : "none",
-			static_cast<int>(grantedSets.size()));
 	}
 
 	if (set->Scope == CommandScope::Unit
@@ -3047,6 +3117,10 @@ void SkillUIManager::Update()
 
 	std::vector<TechnoClass*> panelUnits =
 		this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+	Debug::Log("[PanelSet] set=%s group=%s priority=%d selected=%d overrides=%d\n",
+		set->ID.c_str(), set->Group.c_str(), set->Priority,
+		static_cast<int>(panelUnits.size()),
+		static_cast<int>(this->ActiveOverrides.size()));
 	this->RefreshPanel(this->UnitPanel, set, status, subject, panelUnits);
 
 	std::vector<std::pair<std::string, CommandSetData*>> typedSets{};
@@ -3224,7 +3298,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		this->Visible ? 1 : 0,
 		button ? static_cast<int>(button->Units.size()) : 0,
 		static_cast<int>(this->SelectedUnits.size()));
-	if (!button || !button->Button || !button->Subject)
+	if (!button || !button->Button || button->Units.empty())
 	{
 		return;
 	}

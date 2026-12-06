@@ -79,10 +79,6 @@ namespace SkillUiReport
 			{
 				return;
 			}
-			Debug::Log("[SkillLifecycle] unit=%p type=%s source=%s\n",
-				unit,
-				unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
-				report.Source);
 		}
 		Pending[Key{ unit, skillId }] = report;
 	}
@@ -720,6 +716,7 @@ void SkillStatus::OnRemove()
 	{
 		SkillUIManager::EnqueueLifecycle(this->pTechno, "remove");
 	}
+	SkillUIManager::Instance.RemoveUnit(this->pTechno);
 	TechnoScript::OnRemove();
 }
 
