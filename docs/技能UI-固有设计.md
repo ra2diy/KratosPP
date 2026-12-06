@@ -21,6 +21,53 @@ SkillButton
 
 按钮的 `CastDisabled` 只影响显示和是否接受点击；真正的释放资格始终由 `SkillStatus::CanCast / Pay` 决定。
 
+### 1.1 按钮可用性属于按钮自己的 caster 集合
+
+按钮的灰化不能读面板聚合，也不能回退到 `Subject` 单个单位。唯一来源是 `button->Units`：
+
+```text
+SkillButton::Availability = BuildAggregate(button->Units, skillId)
+CastDisabled = !Availability.CanCast
+TotalCharges = Availability.TotalCharges
+```
+
+规则：
+
+```text
+button->Units 里任意一个 caster CanCast=true
+  -> 按钮不灰
+
+button->Units 的总充能 > 0
+  -> 不因充能灰
+
+所有 caster 都不可用
+  -> 才灰
+```
+
+事件更新：
+
+```text
+OnSkillChanged(unit, skillId)
+  -> 只刷新 button->Units 包含 unit 的按钮
+  -> 不是“panel.Units 包含 unit”
+```
+
+禁止：
+
+```text
+用 panel.Units / panel.Aggregates 决定按钮灰化
+按钮没有聚合时直接读 Subject 的 runtime
+把按钮灰化状态和维护它的单位事件耦合到面板级
+```
+
+面板聚合只负责：
+
+```text
+面板级总订单 / 总充能 / gclock / 生产状态
+```
+
+不负责单个按钮的 `CastDisabled`。
+
 ## 2. 队列数显
 
 面板显示的是“该技能当前未完成的总量”：

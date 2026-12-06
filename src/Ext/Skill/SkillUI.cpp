@@ -599,18 +599,23 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
 
 	auto updatePanel = [&](SkillPanel& panel)
 	{
-		if (std::find(panel.Units.begin(), panel.Units.end(), unit) == panel.Units.end())
+		const bool panelHasUnit =
+			std::find(panel.Units.begin(), panel.Units.end(), unit) != panel.Units.end();
+		if (panelHasUnit)
 		{
-			return;
+			panel.Aggregates[skillId] =
+				SkillUIManager::Instance.BuildAggregate(panel.Units, skillId);
 		}
-		const SkillAggregate aggregate =
-			SkillUIManager::Instance.BuildAggregate(panel.Units, skillId);
-		panel.Aggregates[skillId] = aggregate;
 		for (SkillButton* button : panel.Buttons)
 		{
-			if (button && button->Button && button->Button->SkillId == skillId)
+			if (!button || !button->Button || button->Button->SkillId != skillId)
 			{
-				button->CastDisabled = !aggregate.CanCast;
+				continue;
+			}
+			if (std::find(button->Units.begin(), button->Units.end(), unit)
+				!= button->Units.end())
+			{
+				button->RefreshAvailability();
 			}
 		}
 	};
@@ -788,6 +793,23 @@ SkillButton::SkillButton(int slot, int x, int y, int width, int height)
 {
 }
 
+void SkillButton::RefreshAvailability()
+{
+	if (!this->Button || this->Button->Action != CommandAction::CastSkill
+		|| !this->Button->SkillId || this->Units.empty())
+	{
+		this->Availability = SkillAggregate{};
+		this->AvailabilityValid = false;
+		this->CastDisabled = false;
+		return;
+	}
+
+	this->Availability = SkillUIManager::Instance.BuildAggregate(
+		this->Units, this->Button->SkillId);
+	this->AvailabilityValid = true;
+	this->CastDisabled = !this->Availability.CanCast;
+}
+
 bool SkillButton::Draw(bool forced)
 {
 	if (!forced)
@@ -838,16 +860,21 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
+	SkillAggregate fallback{};
 	const SkillAggregate* aggregate = nullptr;
-	if (this->Panel)
+	if (cast)
 	{
-		auto it = this->Panel->Aggregates.find(skillId);
-		if (it != this->Panel->Aggregates.end())
+		if (this->AvailabilityValid)
 		{
-			aggregate = &it->second;
+			aggregate = &this->Availability;
+		}
+		else
+		{
+			fallback = SkillUIManager::Instance.BuildAggregate(this->Units, skillId);
+			aggregate = &fallback;
 		}
 	}
-	int totalCharges = aggregate ? aggregate->TotalCharges : (runtime ? runtime->ChargeCount : 0);
+	int totalCharges = aggregate ? aggregate->TotalCharges : 0;
 	const bool noCharges = cast && skill && skill->MaxCharges > 0 && totalCharges <= 0;
 	const bool isProduction = cast && skill && skill->Type == SkillType::Production;
 	SkillProductionState prodState = aggregate
@@ -1771,6 +1798,8 @@ void SkillUIManager::ClearPanel(SkillPanel& panel)
 			button->Subject = nullptr;
 			button->Units.clear();
 			button->Disabled = true;
+			button->AvailabilityValid = false;
+			button->Availability = SkillAggregate{};
 		}
 	}
 	if (panel.Bar)
@@ -1941,6 +1970,8 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 			button->Units.clear();
 			button->CastDisabled = true;
 			button->Disabled = true;
+			button->AvailabilityValid = false;
+			button->Availability = SkillAggregate{};
 			continue;
 		}
 		SkillStatus* entryStatus = nullptr;
@@ -1964,9 +1995,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 			anyCanCast = aggregate.CanCast;
 			panel.CastCache[entry->Data->SkillId] = anyCanCast;
 		}
-		button->CastDisabled = entry->Data->Action == CommandAction::CastSkill
-			? !anyCanCast
-			: false;
+		button->RefreshAvailability();
 		button->Disabled = false;
 	}
 	return true;

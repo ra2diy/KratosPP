@@ -17,6 +17,24 @@ class TechnoTypeClass;
 struct CommandButtonData;
 struct CommandSetData;
 
+struct SkillAggregate
+{
+	bool Visible = false;
+	bool CanCast = false;
+	int TotalCharges = 0;
+	int MinCooldown = -1;
+	int MinChargeTimer = -1;
+	int TotalOrders = 0;
+	int TotalActive = 0;
+	int TotalHeld = 0;
+	int TotalNoFunds = 0;
+	int TotalReady = 0;
+	int ProductionRemain = -1;
+	int ProductionDuration = 0;
+	SkillProductionState ProdState = SkillProductionState::Idle;
+	std::vector<TechnoClass*> Casters{};
+};
+
 class SkillButton : public GadgetClass
 {
 public:
@@ -28,6 +46,7 @@ public:
 	virtual void OnMouseLeave() override;
 	virtual bool Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier) override;
 	const wchar_t* GetTooltipText();
+	void RefreshAvailability();
 
 	int Slot = -1;
 	CommandButtonData* Button = nullptr;
@@ -38,6 +57,8 @@ public:
 	bool GlobalPanel = false;
 	bool LeftPressed = false;
 	SkillPanel* Panel = nullptr;
+	SkillAggregate Availability{};
+	bool AvailabilityValid = false;
 };
 
 struct SkillPanel;
@@ -83,24 +104,6 @@ struct SkillContribution
 	int Ready = 0;
 	int Progress = 0;
 	int ProductionDuration = 0;
-};
-
-struct SkillAggregate
-{
-	bool Visible = false;
-	bool CanCast = false;
-	int TotalCharges = 0;
-	int MinCooldown = -1;
-	int MinChargeTimer = -1;
-	int TotalOrders = 0;
-	int TotalActive = 0;
-	int TotalHeld = 0;
-	int TotalNoFunds = 0;
-	int TotalReady = 0;
-	int ProductionRemain = -1;
-	int ProductionDuration = 0;
-	SkillProductionState ProdState = SkillProductionState::Idle;
-	std::vector<TechnoClass*> Casters{};
 };
 
 struct SkillPanel
@@ -209,6 +212,7 @@ public:
 	int BarH = 0;
 
 private:
+	friend class SkillButton;
 	void Hide();
 	void EnsureDynamicPanel(SkillPanel& panel);
 	SkillStatus* GetSubjectStatus() const;
