@@ -2615,13 +2615,24 @@ void SkillUIManager::Update()
 		}
 
 	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(subject);
-	if (!ext)
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (!status)
 	{
-		this->Hide();
-		return;
+		for (TechnoClass* candidate : this->SelectedUnits)
+		{
+			TechnoExt::ExtData* candidateExt =
+				candidate ? TechnoExt::ExtMap.Find(candidate) : nullptr;
+			SkillStatus* candidateStatus =
+				candidateExt ? candidateExt->GetScript<SkillStatus>() : nullptr;
+			if (candidateStatus)
+			{
+				subject = candidate;
+				ext = candidateExt;
+				status = candidateStatus;
+				break;
+			}
+		}
 	}
-
-	SkillStatus* status = ext->GetScript<SkillStatus>();
 	if (!status)
 	{
 		this->Hide();
@@ -2630,11 +2641,6 @@ void SkillUIManager::Update()
 
 	TechnoTypeExt::TypeData* typeData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(subject->GetTechnoType());
 	const std::vector<std::string> grantedSets = status->GetGrantedCommandSets();
-	if ((!typeData || typeData->CommandSets.empty()) && grantedSets.empty())
-	{
-		this->Hide();
-		return;
-	}
 
 	CommandSetData* set = nullptr;
 	Debug::Log("[SkillSet] build current=%s subject=%s selected=%d overrides=%d\n",
@@ -3392,7 +3398,8 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 		}
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (unitStatus && unitStatus->HasSkill(skillId) && unitStatus->CanCast(skillId))
+		if (unitStatus && unitStatus->HasSkill(skillId)
+			&& (unitStatus->CanCast(skillId) || unitStatus->CanExecuteReadyNext(skillId)))
 		{
 			this->TargetingUnits.push_back(unit);
 		}
@@ -3401,7 +3408,8 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 	{
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status && status->HasSkill(skillId) && status->CanCast(skillId))
+		if (status && status->HasSkill(skillId)
+			&& (status->CanCast(skillId) || status->CanExecuteReadyNext(skillId)))
 		{
 			this->TargetingUnits.push_back(this->Subject);
 		}
@@ -4696,9 +4704,11 @@ void SkillUIManager::ProcessTargetingInput()
 		{
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			const bool canCast = status && status->CanCast(this->TargetingSkill);
+			const bool readyNext = status && status->CanExecuteReadyNext(this->TargetingSkill);
 			if (!status || !status->HasSkill(this->TargetingSkill)
-				|| !status->CanCast(this->TargetingSkill)
-				|| status->IsReadyNextBlocked(this->TargetingSkill))
+				|| (!canCast && !readyNext)
+				|| (canCast && status->IsReadyNextBlocked(this->TargetingSkill)))
 			{
 				continue;
 			}
