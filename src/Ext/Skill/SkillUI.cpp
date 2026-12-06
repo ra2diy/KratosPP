@@ -685,6 +685,16 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 		SkillUiPendingReport{ unit, skillId, kind, oldValue, newValue, structural, source });
 }
 
+void SkillUIManager::EnqueueLifecycle(TechnoClass* unit, const char* source)
+{
+	if (!unit || !HasSubscription(unit))
+	{
+		return;
+	}
+	EnqueueReport(unit, 0, static_cast<uint8_t>(SkillUiChangeKind::UnitLifecycle),
+		1, 0, true, source);
+}
+
 void SkillUIManager::FlushReports()
 {
 	if (this->PendingReports.empty())
@@ -1792,6 +1802,59 @@ void SkillUIManager::InitIO()
 
 }
 
+void SkillUIManager::PruneDeadUnits()
+{
+	auto alive = [](TechnoClass* unit)
+	{
+		return unit && unit->IsAlive && !unit->InLimbo;
+	};
+	auto prunePanel = [&](SkillPanel& panel)
+	{
+		panel.Units.erase(
+			std::remove_if(panel.Units.begin(), panel.Units.end(),
+				[&](TechnoClass* unit) { return !alive(unit); }),
+			panel.Units.end());
+		for (SkillButton* button : panel.Buttons)
+		{
+			if (!button)
+			{
+				continue;
+			}
+			button->Units.erase(
+				std::remove_if(button->Units.begin(), button->Units.end(),
+					[&](TechnoClass* unit) { return !alive(unit); }),
+				button->Units.end());
+			button->RefreshAvailability();
+		}
+		if (panel.Set && panel.Units.empty())
+		{
+			this->ClearPanel(panel);
+		}
+	};
+	prunePanel(this->UnitPanel);
+	prunePanel(this->ExtraPanel);
+	for (SkillPanel& panel : this->TypedPanels)
+	{
+		prunePanel(panel);
+	}
+	for (SkillPanel& panel : this->GlobalPanels)
+	{
+		prunePanel(panel);
+	}
+	this->Contributions.erase(
+		std::remove_if(this->Contributions.begin(), this->Contributions.end(),
+			[&](const SkillContribution& contribution) { return !alive(contribution.Unit); }),
+		this->Contributions.end());
+	this->ContributionUnits.erase(
+		std::remove_if(this->ContributionUnits.begin(), this->ContributionUnits.end(),
+			[&](TechnoClass* unit) { return !alive(unit); }),
+		this->ContributionUnits.end());
+	for (auto it = this->Subscriptions.begin(); it != this->Subscriptions.end();)
+	{
+		it = alive(it->first) ? std::next(it) : this->Subscriptions.erase(it);
+	}
+}
+
 void SkillUIManager::Hide()
 {
 	this->Visible = false;
@@ -2355,10 +2418,20 @@ void SkillUIManager::UpdateGlobalPanel()
 		+ UnitClass::Array->Count + BuildingClass::Array->Count + AircraftClass::Array->Count;
 	if (unitCount != this->GlobalUnitCount)
 	{
+		const bool grew = unitCount > this->GlobalUnitCount;
+		Debug::Log("[SkillGlobalCount] old=%d new=%d grew=%d\n",
+			this->GlobalUnitCount, unitCount, grew ? 1 : 0);
 		this->GlobalUnitCount = unitCount;
-		this->GlobalDirty = true;
-		this->UnitDirty = true;
-		this->ExtraDirty = true;
+		if (grew)
+		{
+			this->GlobalDirty = true;
+			this->UnitDirty = true;
+			this->ExtraDirty = true;
+		}
+		else
+		{
+			this->PruneDeadUnits();
+		}
 	}
 
 	if (!this->GlobalSetsRegistered)
@@ -2551,6 +2624,7 @@ void SkillUIManager::Update()
 		|| selectedNow != this->LastSelectedCount
 		|| firstNow != this->LastSelectedSubject)
 	{
+		const int oldSelectedCount = static_cast<int>(this->SelectedUnits.size());
 		this->LastSelectedCount = selectedNow;
 		this->LastSelectedSubject = firstNow;
 		auto contains = [](const std::vector<TechnoClass*>& list, TechnoClass* unit)
@@ -2568,11 +2642,29 @@ void SkillUIManager::Update()
 			}
 		}
 		this->SelectedUnits = currentUnits;
-		this->UnitDirty = true;
-		this->ExtraDirty = true;
-		this->GlobalDirty = true;
-		this->ContributionsDirty = true;
-		this->ActiveOverrides.clear();
+		const bool pruneDeadOnly = onlyDeadRemoved
+			&& this->Subject && firstNow == this->Subject;
+		Debug::Log("[SkillSel] old=%d new=%d onlyDead=%d subject=%s first=%s prune=%d\n",
+			static_cast<int>(oldSelectedCount),
+			static_cast<int>(currentUnits.size()),
+			onlyDeadRemoved ? 1 : 0,
+			this->Subject && this->Subject->GetTechnoType()
+				? this->Subject->GetTechnoType()->ID : "none",
+			firstNow && firstNow->GetTechnoType()
+				? firstNow->GetTechnoType()->ID : "none",
+			pruneDeadOnly ? 1 : 0);
+		if (pruneDeadOnly)
+		{
+			this->PruneDeadUnits();
+		}
+		else
+		{
+			this->UnitDirty = true;
+			this->ExtraDirty = true;
+			this->GlobalDirty = true;
+			this->ContributionsDirty = true;
+			this->ActiveOverrides.clear();
+		}
 			if (this->Targeting || this->PlacementMode)
 		{
 			if (!onlyDeadRemoved)

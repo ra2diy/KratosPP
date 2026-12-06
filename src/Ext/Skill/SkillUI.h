@@ -157,6 +157,7 @@ public:
 	static bool ShouldReport(TechnoClass* unit, uint64_t skillId);
 	static void EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
 		int oldValue, int newValue, bool structural, const char* source);
+	static void EnqueueLifecycle(TechnoClass* unit, const char* source);
 	void FlushReports();
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void InvalidateGlobalPanel();
@@ -237,6 +238,7 @@ private:
 		std::string Group{};
 	};
 
+	void PruneDeadUnits();
 	void Hide();
 	void EnsureDynamicPanel(SkillPanel& panel);
 	SkillStatus* GetSubjectStatus() const;
