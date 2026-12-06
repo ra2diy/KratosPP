@@ -943,7 +943,57 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
-	if (productionBuilding)
+	int clockRemain = productionBuilding ? productionRemain : -1;
+	int clockDuration = productionDuration;
+	if (!productionBuilding && cast && skill)
+	{
+		int maxCharge = -1;
+		int maxCooldown = -1;
+		for (TechnoClass* unit : this->Units)
+		{
+			TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
+			SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(skillId) : nullptr;
+			if (!unitRuntime)
+			{
+				continue;
+			}
+			if (skill->MaxCharges > 0 && skill->ChargeTime > 0
+				&& unitRuntime->ChargeCount < skill->MaxCharges)
+			{
+				maxCharge = std::max(maxCharge, unitRuntime->RechargeTimer);
+			}
+			if (unitRuntime->Cooldown > 0)
+			{
+				maxCooldown = std::max(maxCooldown, unitRuntime->Cooldown);
+			}
+		}
+		if (maxCharge > 0 && maxCooldown > 0)
+		{
+			if (maxCharge <= maxCooldown)
+			{
+				clockRemain = maxCharge;
+				clockDuration = skill->ChargeTime;
+			}
+			else
+			{
+				clockRemain = maxCooldown;
+				clockDuration = skill->Cooldown;
+			}
+		}
+		else if (maxCharge > 0)
+		{
+			clockRemain = maxCharge;
+			clockDuration = skill->ChargeTime;
+		}
+		else if (maxCooldown > 0)
+		{
+			clockRemain = maxCooldown;
+			clockDuration = skill->Cooldown;
+		}
+	}
+
+	if (clockRemain > 0 || (productionBuilding && productionRemain >= 0))
 	{
 		static SHPStruct* clockSHP = nullptr;
 		static bool clockChecked = false;
@@ -954,8 +1004,8 @@ bool SkillButton::Draw(bool forced)
 		}
 		if (clockSHP && clockSHP->Frames > 1)
 		{
-			const int duration = std::max(1, productionDuration);
-			const int remain = std::clamp(productionRemain < 0 ? 0 : productionRemain, 0, duration);
+			const int duration = std::max(1, clockDuration);
+			const int remain = std::clamp(clockRemain < 0 ? 0 : clockRemain, 0, duration);
 			const float progress = 1.0f - static_cast<float>(remain) / static_cast<float>(duration);
 			const int lastFrame = std::max(1, static_cast<int>(clockSHP->Frames) - 1);
 			const int frame = std::clamp(
