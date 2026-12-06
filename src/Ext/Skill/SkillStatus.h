@@ -49,6 +49,7 @@ enum class SkillUiChangeKind : uint8_t
 	SkillRevoke,
 	RequirementChange,
 	CostChange,
+	UnitLifecycle,
 };
 
 struct SkillUiChangeReport
@@ -106,11 +107,17 @@ public:
 	virtual void Awake() override;
 	virtual void OnUpdate() override;
 	virtual void Clean() override;
+	virtual void OnRemove() override;
 
 	bool HasSkill(uint64_t skillId) const;
 	void NotifyUIChanged();
 	void ReportUiChange(uint64_t skillId, SkillUiChangeKind kind, int oldValue, int newValue, const char* source, bool structural = false);
-	void CheckCostReports();
+	void CheckCostReports(int availableMoney = -1);
+	void UpdateCostWatchers();
+	static void OnHealthChanged(TechnoClass* unit, int oldValue, int newValue);
+	static void OnAmmoChanged(TechnoClass* unit, int oldValue, int newValue);
+	static void OnMoneyChanged(HouseClass* house, int oldValue, int newValue);
+	static void OnCounterChanged(TechnoClass* unit, const std::string& mark, double oldValue, double newValue);
 	SkillAvailability EvaluateAvailability(const SkillTypeData* data);
 	SkillAvailability EvaluateAvailabilityRaw(const SkillTypeData* data);
 	SkillRuntime* GetRuntime(uint64_t skillId);
@@ -244,7 +251,6 @@ public:
 	uint64_t UIVersion = 0;
 	int LastKnownBalance = -1;
 	int LastKnownAmmo = -2;
-	int CostCheckTimer = 0;
 	int AutoCastEnabledCount = 0;
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	bool RuntimesInitialized = false;
@@ -303,7 +309,7 @@ public:
 private:
 	void RebuildRuntimes();
 	bool CheckPreconditions(const SkillTypeData* data);
-	bool CanPay(const SkillTypeData* data, bool includeMoney = true);
+	bool CanPay(const SkillTypeData* data, bool includeMoney = true, int availableMoney = -1);
 	bool Pay(const SkillTypeData* data, bool includeMoney = true);
 	AbstractClass* ResolveEffectTarget(const SkillTypeData* data, TargetClass target, CellStruct cell);
 	void ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* weapon, TargetClass target, CellStruct cell,

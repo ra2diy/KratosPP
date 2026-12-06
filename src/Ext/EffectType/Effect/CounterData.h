@@ -12,6 +12,16 @@
 #include <Ext/Helper/MathEx.h>
 #include <Ext/EffectType/Effect/StackData.h>
 
+class TechnoClass;
+
+namespace CounterChange
+{
+	using Handler = void(*)(TechnoClass* unit, const std::string& mark, double oldValue, double newValue);
+	void Subscribe(Handler handler);
+	void Unsubscribe(Handler handler);
+	void Notify(TechnoClass* unit, const std::string& mark, double oldValue, double newValue);
+}
+
 enum class CounterAction : int
 {
 	INIT = 0,

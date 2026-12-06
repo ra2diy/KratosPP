@@ -51,6 +51,8 @@ namespace SkillUiReport
 	};
 
 	std::unordered_map<Key, SkillUiChangeReport, KeyHash> Pending;
+	std::unordered_set<TechnoClass*> RemovedUnits;
+	std::unordered_set<TechnoClass*> MoneyWatchers;
 
 	void Emit(TechnoClass* unit, uint64_t skillId, SkillUiChangeKind kind,
 		int oldValue, int newValue, int oldExpire, int newExpire,
@@ -71,6 +73,17 @@ namespace SkillUiReport
 		report.NewExpire = newExpire;
 		report.Structural = structural;
 		report.Source = source ? source : "";
+		if (kind == SkillUiChangeKind::UnitLifecycle)
+		{
+			if (!RemovedUnits.insert(unit).second)
+			{
+				return;
+			}
+			Debug::Log("[SkillLifecycle] unit=%p type=%s source=%s\n",
+				unit,
+				unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
+				report.Source);
+		}
 		Pending[Key{ unit, skillId }] = report;
 	}
 
@@ -185,6 +198,12 @@ namespace
 
 void SkillStatus::Awake()
 {
+	static bool counterSubscribed = false;
+	if (!counterSubscribed)
+	{
+		counterSubscribed = true;
+		CounterChange::Subscribe(&SkillStatus::OnCounterChanged);
+	}
 	RebuildRuntimes();
 	this->NotifyUIChanged();
 }
@@ -199,15 +218,6 @@ void SkillStatus::OnUpdate()
 			std::chrono::duration_cast<std::chrono::microseconds>(
 				std::chrono::steady_clock::now() - perfStart).count());
 	};
-	if (this->CostCheckTimer > 0)
-	{
-		--this->CostCheckTimer;
-	}
-	else
-	{
-		this->CostCheckTimer = 15;
-		this->CheckCostReports();
-	}
 	if (this->Idle)
 	{
 		perfFinish();
@@ -671,11 +681,23 @@ void SkillStatus::ProcessAutoCast()
 		}
 	}
 }
+void SkillStatus::OnRemove()
+{
+	SkillUiReport::MoneyWatchers.erase(this->pTechno);
+	if (!this->Runtimes.empty())
+	{
+		SkillUiReport::Emit(this->pTechno, 0, SkillUiChangeKind::UnitLifecycle,
+			1, 0, 0, 0, true, "remove");
+	}
+	TechnoScript::OnRemove();
+}
+
 void SkillStatus::Clean()
 {
 	TechnoScript::Clean();
 	this->CancelPendingCast();
 	this->Runtimes.clear();
+	SkillUiReport::MoneyWatchers.erase(this->pTechno);
 	this->AutoCastEnabledCount = 0;
 	this->NotifyUIChanged();
 }
@@ -731,6 +753,7 @@ void SkillStatus::RebuildRuntimes()
 			++this->AutoCastEnabledCount;
 		}
 	}
+	this->UpdateCostWatchers();
 }
 
 bool SkillStatus::IsProducing(uint64_t skillId) const
@@ -1943,11 +1966,15 @@ void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 		0, 0, structural, source);
 }
 
-void SkillStatus::CheckCostReports()
+void SkillStatus::CheckCostReports(int availableMoney)
 {
 	if (!this->pTechno)
 	{
 		return;
+	}
+	if (availableMoney < 0 && this->pTechno->Owner)
+	{
+		availableMoney = this->pTechno->Owner->Available_Money();
 	}
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
@@ -1957,16 +1984,24 @@ void SkillStatus::CheckCostReports()
 		{
 			continue;
 		}
-		if (data->CostMoney <= 0 && data->CostHealth <= 0
-			&& data->CostAmmo <= 0 && data->CostCounterMarks.empty()
-			&& data->CostCounter.empty())
+		const bool hasCounter = !data->CostCounter.empty()
+			|| !data->CostCounterMarks.empty();
+		const bool hasOther = data->CostMoney > 0
+			|| data->CostHealth > 0 || data->CostAmmo > 0;
+		if (!hasCounter && !hasOther)
 		{
 			continue;
 		}
-		const int affordable = this->CanPay(data) ? 1 : 0;
+		if (hasCounter && !hasOther)
+		{
+			// Counter-only costs are driven by CounterChange events.
+			continue;
+		}
+		const int affordable = this->CanPay(data, true, availableMoney) ? 1 : 0;
 		if (runtime.LastCostAffordable < 0)
 		{
 			runtime.LastCostAffordable = affordable;
+			this->NotifyUIChanged();
 			continue;
 		}
 		if (runtime.LastCostAffordable != affordable)
@@ -1974,9 +2009,178 @@ void SkillStatus::CheckCostReports()
 			this->ReportUiChange(skillId, SkillUiChangeKind::CostChange,
 				runtime.LastCostAffordable, affordable, "cost");
 			runtime.LastCostAffordable = affordable;
+			this->NotifyUIChanged();
 		}
 	}
 }
+
+void SkillStatus::OnCounterChanged(TechnoClass* unit, const std::string& mark,
+	double oldValue, double newValue)
+{
+	Debug::Log("[CounterHandler] unit=%p mark=%s old=%.2f new=%.2f\n",
+		unit, mark.c_str(), oldValue, newValue);
+	if (!unit || mark.empty())
+	{
+		return;
+	}
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (!status)
+	{
+		return;
+	}
+	for (auto& [skillId, runtime] : status->Runtimes)
+	{
+		SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (!data)
+		{
+			continue;
+		}
+		bool usesMark = data->CostCounter == mark;
+		for (const std::string& candidate : data->CostCounterMarks)
+		{
+			usesMark = usesMark || candidate == mark;
+		}
+		if (!usesMark)
+		{
+			continue;
+		}
+		const int affordable = status->CanPay(data) ? 1 : 0;
+		if (runtime.LastCostAffordable < 0)
+		{
+			runtime.LastCostAffordable = affordable;
+			status->NotifyUIChanged();
+			continue;
+		}
+		if (runtime.LastCostAffordable != affordable)
+		{
+			status->ReportUiChange(skillId, SkillUiChangeKind::CostChange,
+				runtime.LastCostAffordable, affordable, "counter");
+			runtime.LastCostAffordable = affordable;
+			status->NotifyUIChanged();
+		}
+	}
+}
+
+void SkillStatus::OnHealthChanged(TechnoClass* unit, int oldValue, int newValue)
+{
+	if (!unit || oldValue == newValue)
+	{
+		return;
+	}
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (!status)
+	{
+		return;
+	}
+	for (auto& [skillId, runtime] : status->Runtimes)
+	{
+		SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (!data || data->CostHealth <= 0)
+		{
+			continue;
+		}
+		const int affordable = status->CanPay(data) ? 1 : 0;
+		if (runtime.LastCostAffordable < 0)
+		{
+			runtime.LastCostAffordable = affordable;
+			status->NotifyUIChanged();
+			continue;
+		}
+		if (runtime.LastCostAffordable != affordable)
+		{
+			status->ReportUiChange(skillId, SkillUiChangeKind::CostChange,
+				runtime.LastCostAffordable, affordable, "health");
+			runtime.LastCostAffordable = affordable;
+			status->NotifyUIChanged();
+		}
+	}
+}
+
+void SkillStatus::OnAmmoChanged(TechnoClass* unit, int oldValue, int newValue)
+{
+	if (!unit || oldValue == newValue)
+	{
+		return;
+	}
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (!status)
+	{
+		return;
+	}
+	for (auto& [skillId, runtime] : status->Runtimes)
+	{
+		SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (!data || data->CostAmmo <= 0)
+		{
+			continue;
+		}
+		const int affordable = status->CanPay(data) ? 1 : 0;
+		if (runtime.LastCostAffordable < 0)
+		{
+			runtime.LastCostAffordable = affordable;
+			status->NotifyUIChanged();
+			continue;
+		}
+		if (runtime.LastCostAffordable != affordable)
+		{
+			status->ReportUiChange(skillId, SkillUiChangeKind::CostChange,
+				runtime.LastCostAffordable, affordable, "ammo");
+			runtime.LastCostAffordable = affordable;
+			status->NotifyUIChanged();
+		}
+	}
+}
+
+void SkillStatus::OnMoneyChanged(HouseClass* house, int oldValue, int newValue)
+{
+	if (!house || oldValue == newValue)
+	{
+		return;
+	}
+	for (TechnoClass* unit : SkillUiReport::MoneyWatchers)
+	{
+		if (!unit || unit->Owner != house)
+		{
+			continue;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			status->CheckCostReports(newValue);
+		}
+	}
+}
+
+void SkillStatus::UpdateCostWatchers()
+{
+	bool needsMoney = false;
+	for (const auto& [skillId, runtime] : this->Runtimes)
+	{
+		const SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (data && data->CostMoney > 0)
+		{
+			needsMoney = true;
+			break;
+		}
+	}
+	if (needsMoney)
+	{
+		SkillUiReport::MoneyWatchers.insert(this->pTechno);
+	}
+	else
+	{
+		SkillUiReport::MoneyWatchers.erase(this->pTechno);
+	}
+}
+
 bool SkillStatus::GrantSkill(const std::string& skill)
 {
 	SkillTypeData* data = SkillTypeRegistry::GetOrRegister(skill);
@@ -2004,6 +2208,7 @@ bool SkillStatus::GrantSkill(const std::string& skill)
 		this->ReportUiChange(data->Id, SkillUiChangeKind::SkillGrant,
 			0, 1, "grant-skill", true);
 	}
+	this->UpdateCostWatchers();
 	this->NotifyUIChanged();
 	return true;
 }
@@ -2069,6 +2274,7 @@ bool SkillStatus::RevokeSkill(uint64_t skillId)
 		this->ReportUiChange(skillId, SkillUiChangeKind::SkillRevoke,
 			1, 0, "revoke-skill", true);
 	}
+	this->UpdateCostWatchers();
 	this->NotifyUIChanged();
 	return existed;
 }
@@ -2088,6 +2294,7 @@ bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 	}
 	this->ReportUiChange(skillId, SkillUiChangeKind::SkillGrant,
 		0, 1, "restore-skill", true);
+	this->UpdateCostWatchers();
 	this->NotifyUIChanged();
 	return true;
 }
@@ -2210,7 +2417,7 @@ bool SkillStatus::CheckPreconditions(const SkillTypeData* data)
 	return this->CheckRequirements(data->RequireAE, data->RequireMark, data->RequireMode);
 }
 
-bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney)
+bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney, int availableMoney)
 {
 	if (!data || !this->pTechno)
 	{
@@ -2219,10 +2426,20 @@ bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney)
 
 	if (includeMoney && data->CostMoney > 0)
 	{
-		HouseClass* owner = this->pTechno->Owner;
-		if (!owner || !owner->CanTransactMoney(-data->CostMoney))
+		if (availableMoney >= 0)
 		{
-			return false;
+			if (availableMoney < data->CostMoney)
+			{
+				return false;
+			}
+		}
+		else
+		{
+			HouseClass* owner = this->pTechno->Owner;
+			if (!owner || !owner->CanTransactMoney(-data->CostMoney))
+			{
+				return false;
+			}
 		}
 	}
 
@@ -2279,8 +2496,12 @@ bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney)
 				? data->CostCounterAmounts[i]
 				: data->CostCounterAmounts.front();
 			auto it = ae->Counters.find(mark);
-			const bool ok = it != ae->Counters.end() && it->second
-				&& it->second->CountNum >= static_cast<double>(need);
+			const double actual = it != ae->Counters.end() && it->second
+				? it->second->CountNum : -1.0;
+			const bool ok = actual >= static_cast<double>(need);
+			Debug::Log("[SkillCost] skill=%s mark=%s need=%d actual=%.2f ok=%d gate=%d\n",
+				data->ID.c_str(), mark.c_str(), need, actual, ok ? 1 : 0,
+				data->CostCounterOr ? 1 : 0);
 			any = any || ok;
 			all = all && ok;
 		}

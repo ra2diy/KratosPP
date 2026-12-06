@@ -8,6 +8,8 @@
 #include <cwchar>
 #include <cmath>
 #include <chrono>
+#include <unordered_map>
+#include <unordered_set>
 #include <Windows.h>
 #include <utility>
 
