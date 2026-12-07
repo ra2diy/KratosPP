@@ -221,6 +221,9 @@ void SkillStatus::Awake()
 		CounterChange::Subscribe(&SkillStatus::OnCounterChanged);
 	}
 	this->EnsureAmmoInitialized();
+	SkillUIManager::RequestGlobalRebuild();
+	Debug::Log("[GlobalTrace] awake unit=%p type=%s\n", this->pTechno,
+		this->pTechno && this->pTechno->GetTechnoType() ? this->pTechno->GetTechnoType()->ID : "none");
 	Debug::Log("[SkillUnit] type=%s unique=%d health=%d ammo=%d\n",
 		this->pTechno && this->pTechno->GetTechnoType()
 			? this->pTechno->GetTechnoType()->ID : "none",
@@ -717,6 +720,8 @@ void SkillStatus::OnRemove()
 	{
 		SkillUIManager::EnqueueLifecycle(this->pTechno, "remove");
 	}
+	SkillUIManager::RequestGlobalRebuild();
+	Debug::Log("[GlobalTrace] remove unit=%p\n", this->pTechno);
 	SkillUIManager::Instance.RemoveUnit(this->pTechno);
 	TechnoScript::OnRemove();
 }
@@ -2037,6 +2042,10 @@ void SkillStatus::NotifyUIChanged()
 void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 	int oldValue, int newValue, const char* source, bool structural)
 {
+	if (structural)
+	{
+		SkillUIManager::RequestGlobalRebuild();
+	}
 	SkillUIManager::EnqueueReport(this->pTechno, skillId,
 		static_cast<uint8_t>(kind), oldValue, newValue, structural, source);
 }

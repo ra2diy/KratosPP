@@ -3,6 +3,9 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <list>
+#include <algorithm>
+#include <iterator>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -40,7 +43,7 @@ class SkillButton : public GadgetClass
 {
 public:
 	SkillButton(int slot, int x, int y, int width, int height);
-	~SkillButton() override = default;
+	~SkillButton() override;
 
 	virtual bool Draw(bool forced) override;
 	virtual void OnMouseEnter() override;
@@ -68,7 +71,7 @@ class SkillBar : public GadgetClass
 {
 public:
 	SkillBar(int x, int y, int width, int height);
-	~SkillBar() override = default;
+	~SkillBar() override;
 
 	virtual bool Draw(bool forced) override;
 	virtual bool Clicked(DWORD* pKey, GadgetFlag flags, int x, int y, KeyModifier modifier) override;
@@ -77,7 +80,6 @@ public:
 
 	bool IsHovering = false;
 	bool GlobalPanel = false;
-	bool ExtraPanel = false;
 	SkillPanel* Panel = nullptr;
 };
 
@@ -107,9 +109,17 @@ struct SkillContribution
 	int ProductionDuration = 0;
 };
 
+enum class PanelKind
+{
+	Unit,
+	Local,
+	Global
+};
+
 struct SkillPanel
 {
 	uint64_t Id = 0;
+	PanelKind Kind = PanelKind::Unit;
 	std::string Type{};
 	CommandSetData* Set = nullptr;
 	SkillBar* Bar = nullptr;
@@ -118,6 +128,100 @@ struct SkillPanel
 	std::vector<TechnoClass*> Units{};
 	std::unordered_map<uint64_t, bool> CastCache{};
 	std::unordered_map<uint64_t, SkillAggregate> Aggregates{};
+};
+
+class PanelView
+{
+public:
+	using BaseIterator = std::list<SkillPanel>::iterator;
+
+	class iterator
+	{
+	public:
+		iterator(BaseIterator it, BaseIterator end, PanelKind kind)
+			: It(it), End(end), Kind(kind)
+		{
+			Skip();
+		}
+		SkillPanel& operator*() const { return *It; }
+		SkillPanel* operator->() const { return &*It; }
+		iterator& operator++() { ++It; Skip(); return *this; }
+		bool operator!=(const iterator& other) const { return It != other.It; }
+	private:
+		void Skip()
+		{
+			while (It != End && It->Kind != Kind)
+			{
+				++It;
+			}
+		}
+		BaseIterator It;
+		BaseIterator End;
+		PanelKind Kind;
+	};
+
+	PanelView(std::list<SkillPanel>& master, PanelKind kind)
+		: Master(master), Kind(kind)
+	{
+	}
+
+	iterator begin() const { return iterator(Master.begin(), Master.end(), Kind); }
+	iterator end() const { return iterator(Master.end(), Master.end(), Kind); }
+	size_t size() const
+	{
+		return static_cast<size_t>(std::count_if(Master.begin(), Master.end(),
+			[&](const SkillPanel& panel) { return panel.Kind == Kind; }));
+	}
+	bool empty() const { return size() == 0; }
+	void reserve(size_t) {}
+	void clear()
+	{
+		Master.erase(std::remove_if(Master.begin(), Master.end(),
+			[&](const SkillPanel& panel) { return panel.Kind == Kind; }), Master.end());
+	}
+	SkillPanel& emplace_back()
+	{
+		Master.emplace_back();
+		Master.back().Kind = Kind;
+		return Master.back();
+	}
+	SkillPanel& back()
+	{
+		for (auto it = Master.rbegin(); it != Master.rend(); ++it)
+		{
+			if (it->Kind == Kind)
+			{
+				return *it;
+			}
+		}
+		return UnitPanelFallback();
+	}
+	SkillPanel& operator[](size_t index)
+	{
+		size_t current = 0;
+		for (SkillPanel& panel : Master)
+		{
+			if (panel.Kind != Kind)
+			{
+				continue;
+			}
+			if (current++ == index)
+			{
+				return panel;
+			}
+		}
+		return UnitPanelFallback();
+	}
+
+private:
+	static SkillPanel& UnitPanelFallback()
+	{
+		static SkillPanel fallback{};
+		return fallback;
+	}
+
+	std::list<SkillPanel>& Master;
+	PanelKind Kind;
 };
 
 struct SkillUiPendingReport
@@ -143,7 +247,6 @@ public:
 	void RefreshHoverButton();
 	void ProcessHotkeys();
 	void ValidateActiveSkill();
-	void UpdateExtraPanel(SkillStatus* status, TechnoClass* subject);
 	void ClearPanel(SkillPanel& panel);
 	bool BuildPanel(SkillPanel& panel, CommandSetData* set, SkillStatus* status,
 		TechnoClass* subject, const std::vector<TechnoClass*>& units);
@@ -162,6 +265,8 @@ public:
 	void FlushReports();
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void InvalidateGlobalPanel();
+	static void RequestGlobalRebuild();
+	static void OnGadgetDestroyed(GadgetClass* gadget);
 	static void InvalidateAllPanels();
 
 	void OnButtonClick(SkillButton* button);
@@ -184,20 +289,17 @@ public:
 
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);
 
-	SkillPanel UnitPanel{};
-	SkillPanel ExtraPanel{};
-	std::vector<SkillPanel> TypedPanels{};
-	std::vector<SkillPanel> GlobalPanels{};
+	std::list<SkillPanel> Panels{};
+	PanelView TypedPanels{ Panels, PanelKind::Local };
+	PanelView GlobalPanels{ Panels, PanelKind::Global };
+	SkillPanel& UnitPanel = Panels.emplace_back();
 	std::vector<std::string> ActiveOverrides{};
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsRegistered = false;
-	bool GlobalDirty = true;
+	bool GlobalNeedsRebuild = true;
 	bool UnitDirty = true;
-	bool ExtraDirty = true;
 	TechnoClass* LastSelectedSubject = nullptr;
 	int LastSelectedCount = -1;
-	int GlobalUnitCount = -1;
-	int GlobalReconcileTimer = 0;
 
 	bool Visible = false;
 	TechnoClass* Subject = nullptr;

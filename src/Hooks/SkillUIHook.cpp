@@ -60,6 +60,7 @@ DEFINE_HOOK(0x4E1A84, GadgetClass_DTOR_ClearCurrentOverGadget_SkillUI, 0x6)
 	{
 		current = nullptr;
 	}
+	SkillUIManager::OnGadgetDestroyed(pThis);
 	return 0;
 }
 DEFINE_HOOK(0x4AE51E, DisplayClass_GetToolTip_SkillUI, 0x6)

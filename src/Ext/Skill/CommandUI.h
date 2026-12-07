@@ -21,12 +21,6 @@ enum class CommandAction : int
 	Nothing = 6
 };
 
-enum class CommandScope : int
-{
-	Unit = 0,
-	Global = 1
-};
-
 enum class CommandAnchor : int
 {
 	Screen = 0,
@@ -86,7 +80,6 @@ struct CommandSetData
 {
 	std::string ID{};
 
-	CommandScope Scope = CommandScope::Unit;
 	bool IsGlobal = false;
 	int Priority = 0;
 

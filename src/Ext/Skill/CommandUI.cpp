@@ -60,13 +60,6 @@ namespace
 		return CommandAction::CastSkill;
 	}
 
-	CommandScope ParseScope(const std::string& value)
-	{
-		const std::string scope = uppercase(value);
-		if (scope == "GLOBAL") return CommandScope::Global;
-		return CommandScope::Unit;
-	}
-
 	CommandAnchor ParseAnchor(const std::string& value)
 	{
 		const std::string anchor = uppercase(value);
@@ -115,8 +108,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	if (!linked
 		|| (!linked->GetUnparsed("UI.Buttons", probe)
 			&& !linked->GetUnparsed("UI.Slot1", probe)
-			&& !linked->GetUnparsed("UI.Layout", probe)
-			&& !linked->GetUnparsed("UI.Scope", probe)))
+			&& !linked->GetUnparsed("UI.Layout", probe)))
 	{
 		Debug::Log("[CommandSet] [%s] section not found, skipped\n", id.c_str());
 		return nullptr;
@@ -124,7 +116,6 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 
 	CommandSetData data{};
 	data.ID = section;
-	data.Scope = ParseScope(ReadString(reader, "Scope", "Unit"));
 	data.IsGlobal = reader->Get("UI.IsGlobal", false);
 	data.Priority = ReadInt(reader, "Priority", 0);
 	data.Anchor = ParseAnchor(ReadString(reader, "Anchor", "Screen"));

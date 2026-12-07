@@ -34,6 +34,8 @@
 #include <Ext/Helper/StringEx.h>
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Common/PlacementManager.h>
+#include <Common/INI/INI.h>
+#include <Common/INI/INIBufferManager.h>
 #include <Ext/Skill/SkillCastEvent.h>
 #include <Ext/Skill/SkillStatus.h>
 #include <Ext/Skill/SkillTypeData.h>
@@ -1079,6 +1081,11 @@ SkillAggregate SkillUIManager::BuildAggregate(
 	return aggregate;
 }
 
+SkillButton::~SkillButton()
+{
+	SkillUIManager::OnGadgetDestroyed(this);
+}
+
 SkillButton::SkillButton(int slot, int x, int y, int width, int height)
 	: GadgetClass(x, y, width, height, static_cast<GadgetFlag>(static_cast<int>(GadgetFlag::LeftPress) | static_cast<int>(GadgetFlag::RightPress)), false)
 	, Slot(slot)
@@ -1602,6 +1609,11 @@ bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 	return CallEngineGadgetAction(this, flags, pKey, modifier);
 }
 
+SkillBar::~SkillBar()
+{
+	SkillUIManager::OnGadgetDestroyed(this);
+}
+
 SkillBar::SkillBar(int x, int y, int width, int height)
 	: GadgetClass(x, y, width, height, static_cast<GadgetFlag>(0), false)
 {
@@ -1643,6 +1655,12 @@ bool SkillBar::Draw(bool forced)
 {
 	if (this->Disabled || (!SkillUIManager::Instance.Visible && !this->GlobalPanel))
 	{
+		if (this->Panel && this->Panel->Kind == PanelKind::Global)
+		{
+			Debug::Log("[PanelSkip] type=%s disabled=%d visible=%d global=%d\n",
+				this->Panel->Type.c_str(), this->Disabled ? 1 : 0,
+				SkillUIManager::Instance.Visible ? 1 : 0, this->GlobalPanel ? 1 : 0);
+		}
 		return false;
 	}
 
@@ -1661,10 +1679,10 @@ bool SkillBar::Draw(bool forced)
 				}
 			}
 		}
-		Debug::Log("[PanelDraw] type=%s set=%s global=%d extra=%d buttons=%d units=%d x=%d y=%d w=%d h=%d\n",
+		Debug::Log("[PanelDraw] type=%s set=%s global=%d buttons=%d units=%d x=%d y=%d w=%d h=%d\n",
 			this->Panel ? this->Panel->Type.c_str() : "none",
 			this->Panel && this->Panel->Set ? this->Panel->Set->ID.c_str() : "none",
-			this->GlobalPanel ? 1 : 0, this->ExtraPanel ? 1 : 0,
+			this->GlobalPanel ? 1 : 0,
 			buttons, units, this->X, this->Y, this->Width, this->Height);
 	}
 
@@ -1702,8 +1720,7 @@ bool SkillBar::Draw(bool forced)
 
 	const std::vector<SkillButton*>* buttonList = this->Panel
 		? &this->Panel->Buttons
-		: (this->GlobalPanel ? nullptr : (this->ExtraPanel
-			? &SkillUIManager::Instance.ExtraPanel.Buttons : &SkillUIManager::Instance.UnitPanel.Buttons));
+		: (this->GlobalPanel ? nullptr : &SkillUIManager::Instance.UnitPanel.Buttons);
 	if (!buttonList)
 	{
 		return false;
@@ -1759,22 +1776,6 @@ void SkillUIManager::InitClear()
 		this->UnitPanel.Bar = nullptr;
 	}
 
-	for (SkillButton* button : this->ExtraPanel.Buttons)
-	{
-		if (button)
-		{
-			GScreenRemoveButton(GScreenClass::Instance.get(), button);
-			GameDelete(button);
-		}
-	}
-	this->ExtraPanel.Buttons.clear();
-	if (this->ExtraPanel.Bar)
-	{
-		GScreenRemoveButton(GScreenClass::Instance.get(), this->ExtraPanel.Bar);
-		GameDelete(this->ExtraPanel.Bar);
-		this->ExtraPanel.Bar = nullptr;
-	}
-
 	for (SkillPanel& panel : this->GlobalPanels)
 	{
 		for (SkillButton* button : panel.Buttons)
@@ -1820,8 +1821,7 @@ void SkillUIManager::InitClear()
 	this->Subject = nullptr;
 	this->ActiveOverrides.clear();
 	this->GlobalSetsRegistered = false;
-	this->GlobalDirty = true;
-	this->GlobalUnitCount = -1;
+	this->GlobalNeedsRebuild = true;
 }
 
 void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
@@ -1830,11 +1830,12 @@ void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
 	{
 		return;
 	}
+	const bool global = panel.Kind == PanelKind::Global;
 	panel.Bar = GameCreate<SkillBar>(0, 0, 10, 10);
 	if (panel.Bar)
 	{
 		panel.Bar->Panel = &panel;
-		panel.Bar->GlobalPanel = false;
+		panel.Bar->GlobalPanel = global;
 		panel.Bar->Disabled = true;
 		GScreenAddButton(GScreenClass::Instance.get(), panel.Bar);
 	}
@@ -1846,6 +1847,7 @@ void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
 		{
 			break;
 		}
+		button->GlobalPanel = global;
 		button->Button = nullptr;
 		button->Disabled = true;
 		GScreenAddButton(GScreenClass::Instance.get(), button);
@@ -1855,6 +1857,7 @@ void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
 
 void SkillUIManager::InitIO()
 {
+	this->UnitPanel.Kind = PanelKind::Unit;
 	if (this->UnitPanel.Bar || !this->UnitPanel.Buttons.empty())
 	{
 		this->InitClear();
@@ -1899,31 +1902,7 @@ void SkillUIManager::InitIO()
 		this->UnitPanel.Buttons.push_back(button);
 	}
 
-	this->ExtraPanel.Bar = GameCreate<SkillBar>(0, 0, 10, 10);
-	if (this->ExtraPanel.Bar)
-	{
-		this->ExtraPanel.Bar->Zap();
-		this->ExtraPanel.Bar->ExtraPanel = true;
-		this->ExtraPanel.Bar->Panel = &this->ExtraPanel;
-		this->ExtraPanel.Bar->Disabled = true;
-		GScreenAddButton(GScreenClass::Instance.get(), this->ExtraPanel.Bar);
-	}
-	for (int i = 0; i < this->MaxSlots; ++i)
-	{
-		SkillButton* button = GameCreate<SkillButton>(i, 0, 0, this->ButtonWidth, this->ButtonHeight);
-		if (!button)
-		{
-			continue;
-		}
-		button->Zap();
-		button->Button = nullptr;
-		button->Disabled = true;
-		GScreenAddButton(GScreenClass::Instance.get(), button);
-		this->ExtraPanel.Buttons.push_back(button);
-	}
-
 	this->GlobalPanels.clear();
-	this->GlobalPanels.resize(8);
 	for (SkillPanel& panel : this->GlobalPanels)
 	{
 		panel.Bar = GameCreate<SkillBar>(0, 0, 10, 10);
@@ -1983,7 +1962,6 @@ void SkillUIManager::PruneDeadUnits()
 		}
 	};
 	prunePanel(this->UnitPanel);
-	prunePanel(this->ExtraPanel);
 	for (SkillPanel& panel : this->TypedPanels)
 	{
 		prunePanel(panel);
@@ -2034,7 +2012,6 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		}
 	};
 	removeFromPanel(this->UnitPanel);
-	removeFromPanel(this->ExtraPanel);
 	for (SkillPanel& panel : this->TypedPanels)
 	{
 		removeFromPanel(panel);
@@ -2072,20 +2049,6 @@ void SkillUIManager::Hide()
 	if (this->UnitPanel.Bar)
 	{
 		this->UnitPanel.Bar->Disabled = true;
-	}
-	if (this->ExtraPanel.Bar)
-	{
-		this->ExtraPanel.Bar->Disabled = true;
-	}
-	for (SkillButton* button : this->ExtraPanel.Buttons)
-	{
-		if (button)
-		{
-			button->Button = nullptr;
-			button->Subject = nullptr;
-			button->Units.clear();
-			button->Disabled = true;
-		}
 	}
 	for (SkillButton* button : this->UnitPanel.Buttons)
 	{
@@ -2141,7 +2104,6 @@ void SkillUIManager::ProcessHotkeys()
 		}
 	};
 	scan(this->UnitPanel, true);
-	scan(this->ExtraPanel, true);
 	for (const SkillPanel& panel : this->TypedPanels)
 	{
 		scan(panel, false);
@@ -2200,7 +2162,6 @@ void SkillUIManager::RefreshHoverButton()
 		}
 	};
 	scan(this->UnitPanel.Buttons);
-	scan(this->ExtraPanel.Buttons);
 	for (const SkillPanel& panel : this->TypedPanels)
 	{
 		scan(panel.Buttons);
@@ -2221,7 +2182,6 @@ void SkillUIManager::RefreshHoverButton()
 		}
 	};
 	syncHover(this->UnitPanel.Buttons);
-	syncHover(this->ExtraPanel.Buttons);
 	for (const SkillPanel& panel : this->TypedPanels)
 	{
 		syncHover(panel.Buttons);
@@ -2232,27 +2192,56 @@ void SkillUIManager::RefreshHoverButton()
 	}
 }
 
+void SkillUIManager::RequestGlobalRebuild()
+{
+	SkillUIManager::Instance.GlobalNeedsRebuild = true;
+	Debug::Log("[GlobalTrace] request frame=%llu\n",
+		static_cast<unsigned long long>(SkillPerf::Frames));
+}
+
+void SkillUIManager::OnGadgetDestroyed(GadgetClass* gadget)
+{
+	if (!gadget)
+	{
+		return;
+	}
+	for (SkillPanel& panel : SkillUIManager::Instance.Panels)
+	{
+		if (panel.Bar == gadget)
+		{
+			Debug::Log("[PanelGadget] destroyed bar type=%s kind=%d\n",
+				panel.Type.c_str(), static_cast<int>(panel.Kind));
+			panel.Bar = nullptr;
+		}
+		for (SkillButton*& button : panel.Buttons)
+		{
+			if (button == gadget)
+			{
+				Debug::Log("[PanelGadget] destroyed button type=%s kind=%d\n",
+					panel.Type.c_str(), static_cast<int>(panel.Kind));
+				button = nullptr;
+			}
+		}
+	}
+}
+
 void SkillUIManager::InvalidateGlobalPanel()
 {
-	SkillUIManager::Instance.GlobalDirty = true;
-	for (SkillPanel& panel : SkillUIManager::Instance.GlobalPanels)
-	{
-		}
+	RequestGlobalRebuild();
 }
 
 void SkillUIManager::InvalidateAllPanels()
 {
 	SkillUIManager::Instance.UnitDirty = true;
-	SkillUIManager::Instance.ExtraDirty = true;
-	SkillUIManager::Instance.GlobalDirty = true;
+	RequestGlobalRebuild();
 	SkillUIManager::Instance.ContributionsDirty = true;
-	for (SkillPanel& panel : SkillUIManager::Instance.GlobalPanels)
-	{
-		}
 }
 
 void SkillUIManager::ClearPanel(SkillPanel& panel)
 {
+	Debug::Log("[PanelClear] type=%s kind=%d set=%s bar=%p\n",
+		panel.Type.c_str(), static_cast<int>(panel.Kind),
+		panel.Set ? panel.Set->ID.c_str() : "none", panel.Bar);
 	this->UnregisterPanelSubscriptions(panel);
 	panel.CastCache.clear();
 	panel.Aggregates.clear();
@@ -2540,142 +2529,78 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 	}
 }
 
-void SkillUIManager::UpdateExtraPanel(SkillStatus* status, TechnoClass* subject)
-{
-	ClearPanel(this->ExtraPanel);
-	if (!status || !subject)
-	{
-		return;
-	}
-
-	CommandSetData* set = nullptr;
-	for (const std::string& id : status->GetGrantedCommandSets())
-	{
-		CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
-		if (!candidate || candidate->Scope != CommandScope::Unit || candidate->IsGlobal)
-		{
-			continue;
-		}
-		if (!set || candidate->Priority > set->Priority)
-		{
-			set = candidate;
-		}
-	}
-	if (!set)
-	{
-		return;
-	}
-
-	if (!BuildPanel(this->ExtraPanel, set, status, subject, { subject }))
-	{
-		return;
-	}
-	const RectangleStruct& view = DSurface::ViewBounds.get();
-	int count = 0;
-	for (SkillButton* button : this->ExtraPanel.Buttons)
-	{
-		if (button && button->Button)
-		{
-			++count;
-		}
-	}
-	const int columns = set->Columns > 0 ? set->Columns : std::max(1, count);
-	const int spacing = ClampInt(set->Spacing, 0, 32);
-	const int gridWidth = columns * ClampInt(set->ButtonWidth, 16, 128) + (columns - 1) * spacing;
-	const int gridHeight = ((count + columns - 1) / columns)
-		* ClampInt(set->ButtonHeight, 16, 128) + (((count + columns - 1) / columns) - 1) * spacing;
-	int x = 0;
-	int y = 0;
-	if (set->Anchor == CommandAnchor::Unit && subject && TacticalClass::Instance)
-	{
-		Point2D screen{};
-		if (TacticalClass::Instance->CoordsToClient(subject->GetCoords(), &screen))
-		{
-			x = screen.X + set->X;
-			y = screen.Y + set->Y;
-		}
-	}
-	else
-	{
-		const RectangleStruct& view = DSurface::ViewBounds.get();
-		const int right = this->BarW > 0 ? this->BarX + this->BarW : view.X + view.Width - 8;
-		const int bottom = this->BarH > 0 ? this->BarY : view.Y + view.Height - 8;
-		x = right - gridWidth;
-		y = bottom - gridHeight - 6;
-	}
-	LayoutPanel(this->ExtraPanel, x, y);
-}
-
 void SkillUIManager::UpdateGlobalPanel()
 {
-	const int unitCount = TechnoClass::Array->Count + InfantryClass::Array->Count
-		+ UnitClass::Array->Count + BuildingClass::Array->Count + AircraftClass::Array->Count;
-	if (unitCount != this->GlobalUnitCount)
+	if (this->GlobalNeedsRebuild || !this->GlobalSetsRegistered)
 	{
-		const bool grew = unitCount > this->GlobalUnitCount;
-		this->GlobalUnitCount = unitCount;
-		if (grew)
-		{
-			this->GlobalDirty = true;
-			this->UnitDirty = true;
-			this->ExtraDirty = true;
-		}
-		else
-		{
-			this->PruneDeadUnits();
-		}
+		Debug::Log("[GlobalTrace] build enter frame=%llu needs=%d registered=%d\n",
+			static_cast<unsigned long long>(SkillPerf::Frames),
+			this->GlobalNeedsRebuild ? 1 : 0,
+			this->GlobalSetsRegistered ? 1 : 0);
 	}
-
 	if (!this->GlobalSetsRegistered)
 	{
-		for (int i = 0; i < TechnoTypeClass::Array->Count; ++i)
+		const auto rules = INI::GetRules();
+		if (!rules.empty())
 		{
-			TechnoTypeClass* type = TechnoTypeClass::Array->GetItem(i);
-			TechnoTypeExt::TypeData* typeData = type
-				? GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(type) : nullptr;
-			if (!typeData)
+			for (const std::string& fileName : rules)
 			{
-				continue;
+				INIFileBuffer* file = INIBufferManager::FindFile(fileName);
+				if (!file)
+				{
+					continue;
+				}
+				for (const std::string& section : file->GetSectionNames())
+				{
+					INIBufferReader* reader = INI::GetSection(INI::Rules, section.c_str());
+					if (reader && reader->Get<bool>("UI.IsGlobal", false))
+					{
+						CommandSetRegistry::GetOrRegister(section);
+					}
+				}
 			}
-			for (const std::string& setId : typeData->CommandSets)
+			this->GlobalSetsRegistered = true;
+		}
+	}
+
+	if (!this->GlobalNeedsRebuild)
+	{
+		return;
+	}
+
+	auto setHasSkill = [&](const CommandSetData* set, SkillStatus* status) -> bool
+	{
+		if (!set || !status)
+		{
+			return false;
+		}
+		auto buttonHas = [&](CommandButtonData* button) -> bool
+		{
+			return button && button->Action == CommandAction::CastSkill
+				&& status->HasSkill(button->SkillId);
+		};
+		for (const std::string& id : set->Buttons)
+		{
+			if (buttonHas(CommandSetRegistry::GetButton(id)))
 			{
-				CommandSetRegistry::GetOrRegister(setId);
+				return true;
 			}
 		}
-		this->GlobalSetsRegistered = true;
-	}
-
-	if (!this->GlobalDirty)
-	{
-		if (++this->GlobalReconcileTimer < 60)
+		for (const auto& [slot, ids] : set->SlotButtons)
 		{
-			return;
+			for (const std::string& id : ids)
+			{
+				if (buttonHas(CommandSetRegistry::GetButton(id)))
+				{
+					return true;
+				}
+			}
 		}
-		this->GlobalReconcileTimer = 0;
-		this->GlobalDirty = true;
-	}
-
-	for (SkillPanel& panel : this->GlobalPanels)
-	{
-		ClearPanel(panel);
-	}
-
-	std::vector<CommandSetData*> sets{};
-	for (const auto& [id, set] : CommandSetRegistry::GetAllSets())
-	{
-		if (set.IsGlobal)
-		{
-			sets.push_back(const_cast<CommandSetData*>(&set));
-		}
-	}
-	std::sort(sets.begin(), sets.end(), [](CommandSetData* a, CommandSetData* b)
-	{
-		return a->Priority > b->Priority;
-	});
+		return false;
+	};
 
 	auto collectUnits = [&](CommandSetData* set) -> std::vector<TechnoClass*>
 	{
-		(void)set;
 		std::vector<TechnoClass*> units{};
 		auto scanArray = [&](auto* array)
 		{
@@ -2701,7 +2626,8 @@ void SkillUIManager::UpdateGlobalPanel()
 				{
 					status = ext->FindOrAttach<SkillStatus>();
 				}
-				if (status && std::find(units.begin(), units.end(), unit) == units.end())
+				if (setHasSkill(set, status)
+					&& std::find(units.begin(), units.end(), unit) == units.end())
 				{
 					units.push_back(unit);
 				}
@@ -2715,38 +2641,96 @@ void SkillUIManager::UpdateGlobalPanel()
 		return units;
 	};
 
-	const RectangleStruct& view = DSurface::ViewBounds.get();
-	size_t panelIndex = 0;
-	for (CommandSetData* set : sets)
+	struct GlobalCandidate
 	{
-		if (panelIndex >= this->GlobalPanels.size())
+		CommandSetData* Set = nullptr;
+		std::vector<TechnoClass*> Units;
+	};
+	std::vector<GlobalCandidate> candidates{};
+	for (const auto& [id, set] : CommandSetRegistry::GetAllSets())
+	{
+		if (!set.IsGlobal)
 		{
-			break;
+			continue;
 		}
-		std::vector<TechnoClass*> units = collectUnits(set);
+		CommandSetData* raw = const_cast<CommandSetData*>(&set);
+		std::vector<TechnoClass*> units = collectUnits(raw);
 		if (units.empty())
 		{
 			continue;
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(units.front());
+		auto found = std::find_if(candidates.begin(), candidates.end(),
+			[&](const GlobalCandidate& entry) { return entry.Set->Group == raw->Group; });
+		if (found == candidates.end())
+		{
+			candidates.push_back(GlobalCandidate{ raw, std::move(units) });
+		}
+		else
+		{
+			for (TechnoClass* unit : units)
+			{
+				if (std::find(found->Units.begin(), found->Units.end(), unit) == found->Units.end())
+				{
+					found->Units.push_back(unit);
+				}
+			}
+			if (raw->Priority > found->Set->Priority)
+			{
+				found->Set = raw;
+			}
+		}
+	}
+	std::sort(candidates.begin(), candidates.end(), [](const GlobalCandidate& a, const GlobalCandidate& b)
+	{
+		return a.Set->Priority > b.Set->Priority;
+	});
+
+	size_t panelIndex = 0;
+	for (const GlobalCandidate& candidate : candidates)
+	{
+		if (!candidate.Set || candidate.Units.empty())
+		{
+			continue;
+		}
+		SkillPanel* panel = nullptr;
+		for (SkillPanel& existing : this->GlobalPanels)
+		{
+			if (existing.Type == candidate.Set->Group)
+			{
+				panel = &existing;
+				break;
+			}
+		}
+		if (!panel)
+		{
+			this->GlobalPanels.emplace_back();
+			panel = &this->GlobalPanels.back();
+			panel->Type = candidate.Set->Group;
+			this->EnsureDynamicPanel(*panel);
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(candidate.Units.front());
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 		if (!status)
 		{
 			continue;
 		}
-		SkillPanel& panel = this->GlobalPanels[panelIndex];
-		if (!this->RefreshPanel(panel, set, status, units.front(), units))
-		{
-			continue;
-		}
+		this->RefreshPanel(*panel, candidate.Set, status, candidate.Units.front(), candidate.Units);
 		++panelIndex;
 	}
-	for (size_t i = panelIndex; i < this->GlobalPanels.size(); ++i)
+	for (size_t i = 0; i < this->GlobalPanels.size(); ++i)
 	{
-		ClearPanel(this->GlobalPanels[i]);
+		const bool active = std::any_of(candidates.begin(), candidates.end(),
+			[&](const GlobalCandidate& entry) { return entry.Set->Group == this->GlobalPanels[i].Type; });
+		if (!active)
+		{
+			ClearPanel(this->GlobalPanels[i]);
+		}
 	}
-		this->GlobalReconcileTimer = 0;
-this->GlobalDirty = false;
+	Debug::Log("[GlobalTrace] build done frame=%llu candidates=%d panels=%d needs_cleared=1\n",
+		static_cast<unsigned long long>(SkillPerf::Frames),
+		static_cast<int>(candidates.size()),
+		static_cast<int>(this->GlobalPanels.size()));
+	this->GlobalNeedsRebuild = false;
 	++SkillPerf::GlobalRebuilds;
 	for (const SkillPanel& panel : this->GlobalPanels)
 	{
@@ -2758,6 +2742,14 @@ void SkillUIManager::Update()
 {
 	++SkillPerf::Frames;
 	this->FlushReports();
+	if (this->GlobalNeedsRebuild)
+	{
+		Debug::Log("[GlobalTrace] ui frame=%llu selected=%d needs=1 registered=%d\n",
+			static_cast<unsigned long long>(SkillPerf::Frames),
+			static_cast<int>(this->SelectedUnits.size()),
+			this->GlobalSetsRegistered ? 1 : 0);
+	}
+	this->UpdateGlobalPanel();
 	if (SkillPerf::Frames % 100 == 0)
 	{
 		Debug::Log("[Perf] frame=%llu selScan=%llu statusCalls=%llu statusTicks=%llu panelBuilds=%llu anyCalls=%llu anyUnits=%llu globalRebuilds=%llu globalUnits=%llu statusUs=%llu uiUs=%llu drawUs=%llu\n",
@@ -2870,8 +2862,7 @@ void SkillUIManager::Update()
 		else
 		{
 			this->UnitDirty = true;
-			this->ExtraDirty = true;
-			this->GlobalDirty = true;
+			RequestGlobalRebuild();
 			this->ContributionsDirty = true;
 			this->ActiveOverrides.clear();
 		}
@@ -2904,7 +2895,6 @@ void SkillUIManager::Update()
 		// TargetingPool is maintained by OnSkillChanged reports:
 		// cooldown expiry adds the unit, cast start removes it.
 	}
-	this->UpdateGlobalPanel();
 	this->RefreshHoverButton();
 	this->ValidateActiveSkill();
 	ProcessTargetingInput();
@@ -3053,10 +3043,8 @@ void SkillUIManager::Update()
 	}
 
 	const bool rebuildUnit = this->UnitDirty;
-	const bool rebuildExtra = this->ExtraDirty;
 	this->UnitDirty = false;
-	this->ExtraDirty = false;
-	if (!rebuildUnit && !rebuildExtra)
+	if (!rebuildUnit)
 	{
 		return;
 	}
@@ -3197,8 +3185,7 @@ void SkillUIManager::Update()
 		for (const std::string& id : candidateIds)
 		{
 			CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
-			if (!candidate || candidate->Scope != CommandScope::Unit
-				|| candidate->IsGlobal || !candidate->Type.empty())
+			if (!candidate || candidate->IsGlobal || !candidate->Type.empty())
 			{
 				continue;
 			}
@@ -3213,7 +3200,6 @@ void SkillUIManager::Update()
 	{
 		static CommandSetData fallback{};
 		fallback.ID = "__DefaultUnitSet";
-		fallback.Scope = CommandScope::Unit;
 		fallback.Layout = CommandLayout::Grid;
 		fallback.ScreenAnchor = "BottomRight";
 		fallback.X = -8;
@@ -3226,7 +3212,7 @@ void SkillUIManager::Update()
 		set = &fallback;
 	}
 
-	if (set->Scope == CommandScope::Unit
+	if (!set->IsGlobal
 		&& uppercase(set->VisibleSelection) == "SINGLE"
 		&& selectedCount != 1)
 	{
@@ -3241,60 +3227,84 @@ void SkillUIManager::Update()
 		static_cast<int>(this->ActiveOverrides.size()));
 	this->RefreshPanel(this->UnitPanel, set, status, subject, panelUnits);
 
-	std::vector<std::pair<std::string, CommandSetData*>> typedSets{};
-	for (TechnoClass* unit : panelUnits)
+	struct TypedPanelCandidate
 	{
-		if (!unit)
+		std::string Group;
+		CommandSetData* Set = nullptr;
+		std::vector<TechnoClass*> Units;
+	};
+	std::vector<TypedPanelCandidate> typedSets{};
+
+	auto addTypedCandidate = [&](CommandSetData* candidate,
+		TechnoClass* unit, const std::vector<TechnoClass*>& unitScope)
+	{
+		if (!candidate || candidate->IsGlobal || candidate->Group.empty())
 		{
-			continue;
+			return;
 		}
-		std::vector<std::string> ids{};
-		TechnoTypeExt::TypeData* unitTypeData =
-			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
-		if (unitTypeData)
+		auto found = std::find_if(typedSets.begin(), typedSets.end(),
+			[&](const TypedPanelCandidate& entry) { return entry.Group == candidate->Group; });
+		if (found == typedSets.end())
 		{
-			ids.insert(ids.end(), unitTypeData->CommandSets.begin(), unitTypeData->CommandSets.end());
+			typedSets.push_back(TypedPanelCandidate{ candidate->Group, candidate, unitScope });
+			return;
 		}
-		TechnoExt::ExtData* unitExt = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
-		if (unitStatus)
+		for (TechnoClass* scopeUnit : unitScope)
 		{
-			const auto granted = unitStatus->GetGrantedCommandSets();
-			ids.insert(ids.end(), granted.begin(), granted.end());
+			if (scopeUnit
+				&& std::find(found->Units.begin(), found->Units.end(), scopeUnit) == found->Units.end())
+			{
+				found->Units.push_back(scopeUnit);
+			}
 		}
-		for (const std::string& id : ids)
+		if (candidate->Priority > found->Set->Priority
+			|| (candidate->Priority == found->Set->Priority
+				&& candidate->Combine && !found->Set->Combine))
 		{
-			CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
-			if (!candidate || candidate->Scope != CommandScope::Unit
-				|| candidate->IsGlobal || candidate->Group.empty())
+			if (candidate->Priority == found->Set->Priority)
+			{
+				Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
+					candidate->Group.c_str(), candidate->ID.c_str(),
+					found->Set->ID.c_str(), candidate->Priority,
+					candidate->Combine ? 1 : 0, found->Set->Combine ? 1 : 0);
+			}
+			found->Set = candidate;
+		}
+		else if (candidate->Priority == found->Set->Priority)
+		{
+			Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
+				candidate->Group.c_str(), found->Set->ID.c_str(),
+				candidate->ID.c_str(), candidate->Priority,
+				found->Set->Combine ? 1 : 0, candidate->Combine ? 1 : 0);
+		}
+	};
+
+	for (const CasterGroup& casterGroup : groups)
+	{
+		for (TechnoClass* unit : casterGroup.Units)
+		{
+			if (!unit)
 			{
 				continue;
 			}
-			auto found = std::find_if(typedSets.begin(), typedSets.end(),
-				[&](const auto& entry) { return entry.first == candidate->Group; });
-			if (found == typedSets.end())
+			std::vector<std::string> ids{};
+			TechnoTypeExt::TypeData* unitTypeData =
+				GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
+			if (unitTypeData)
 			{
-				typedSets.push_back({ candidate->Group, candidate });
+				ids.insert(ids.end(), unitTypeData->CommandSets.begin(), unitTypeData->CommandSets.end());
 			}
-			else if (candidate->Priority > found->second->Priority
-				|| (candidate->Priority == found->second->Priority
-					&& candidate->Combine && !found->second->Combine))
+			TechnoExt::ExtData* unitExt = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
+			if (unitStatus)
 			{
-				if (candidate->Priority == found->second->Priority)
-				{
-					Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
-						candidate->Group.c_str(), candidate->ID.c_str(),
-						found->second->ID.c_str(), candidate->Priority,
-						candidate->Combine ? 1 : 0, found->second->Combine ? 1 : 0);
-				}
-				found->second = candidate;
+				const auto granted = unitStatus->GetGrantedCommandSets();
+				ids.insert(ids.end(), granted.begin(), granted.end());
 			}
-			else if (candidate->Priority == found->second->Priority)
+			for (const std::string& id : ids)
 			{
-				Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
-					candidate->Group.c_str(), found->second->ID.c_str(),
-					candidate->ID.c_str(), candidate->Priority,
-					found->second->Combine ? 1 : 0, candidate->Combine ? 1 : 0);
+				CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
+				addTypedCandidate(candidate, unit, { unit });
 			}
 		}
 	}
@@ -3302,47 +3312,17 @@ void SkillUIManager::Update()
 	for (const std::string& id : this->ActiveOverrides)
 	{
 		CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
-		if (!candidate || candidate->Scope != CommandScope::Unit
-			|| candidate->IsGlobal || candidate->Group.empty())
-		{
-			continue;
-		}
-		auto found = std::find_if(typedSets.begin(), typedSets.end(),
-			[&](const auto& entry) { return entry.first == candidate->Group; });
-		if (found == typedSets.end())
-		{
-			typedSets.push_back({ candidate->Group, candidate });
-		}
-		else if (candidate->Priority > found->second->Priority
-			|| (candidate->Priority == found->second->Priority
-				&& candidate->Combine && !found->second->Combine))
-		{
-			if (candidate->Priority == found->second->Priority)
-			{
-				Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
-					candidate->Group.c_str(), candidate->ID.c_str(),
-					found->second->ID.c_str(), candidate->Priority,
-					candidate->Combine ? 1 : 0, found->second->Combine ? 1 : 0);
-			}
-			found->second = candidate;
-		}
-		else if (candidate->Priority == found->second->Priority)
-		{
-			Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
-				candidate->Group.c_str(), found->second->ID.c_str(),
-				candidate->ID.c_str(), candidate->Priority,
-				found->second->Combine ? 1 : 0, candidate->Combine ? 1 : 0);
-		}
+		addTypedCandidate(candidate, nullptr, this->ActiveUnits);
 	}
 
-	for (auto& [type, typedSet] : typedSets)
+	for (const TypedPanelCandidate& candidate : typedSets)
 	{
 		SkillPanel* panel = nullptr;
-		for (SkillPanel& candidate : this->TypedPanels)
+		for (SkillPanel& existing : this->TypedPanels)
 		{
-			if (candidate.Type == type)
+			if (existing.Type == candidate.Group)
 			{
-				panel = &candidate;
+				panel = &existing;
 				break;
 			}
 		}
@@ -3350,18 +3330,18 @@ void SkillUIManager::Update()
 		{
 			this->TypedPanels.emplace_back();
 			panel = &this->TypedPanels.back();
-			panel->Type = type;
+			panel->Type = candidate.Group;
 			this->EnsureDynamicPanel(*panel);
 		}
 		if (panel)
 		{
-			this->RefreshPanel(*panel, typedSet, status, subject, panelUnits);
+			this->RefreshPanel(*panel, candidate.Set, status, subject, candidate.Units);
 		}
 	}
 	for (SkillPanel& panel : this->TypedPanels)
 	{
 		const bool active = std::any_of(typedSets.begin(), typedSets.end(),
-			[&](const auto& entry) { return entry.first == panel.Type; });
+			[&](const TypedPanelCandidate& entry) { return entry.Group == panel.Type; });
 		if (!active)
 		{
 			this->ClearPanel(panel);
@@ -3403,7 +3383,6 @@ void SkillUIManager::Update()
 		}
 	}
 
-	this->ClearPanel(this->ExtraPanel);
 	this->Subject = subject;
 	this->Visible = true;
 }
@@ -5333,14 +5312,6 @@ bool SkillUIManager::IsMouseOver() const
 		return true;
 	}
 
-	if (this->ExtraPanel.Bar && !this->ExtraPanel.Bar->Disabled
-		&& point.X >= this->ExtraPanel.Bar->X
-		&& point.X < this->ExtraPanel.Bar->X + this->ExtraPanel.Bar->Width
-		&& point.Y >= this->ExtraPanel.Bar->Y
-		&& point.Y < this->ExtraPanel.Bar->Y + this->ExtraPanel.Bar->Height)
-	{
-		return true;
-	}
 
 	for (const SkillPanel& panel : this->TypedPanels)
 	{
