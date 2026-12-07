@@ -3626,8 +3626,10 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		else
 		{
 			CellClass* targetCell = MapClass::Instance->GetCellAt(cell);
+			ObjectClass* targetObject = target.As_Object()
+				? abstract_cast<ObjectClass*>(target.As_Object()) : nullptr;
 			issued = targetCell && this->pTechno->ClickedMission(
-				Mission::Attack, nullptr, targetCell, nullptr);
+				Mission::Attack, targetObject, targetCell, nullptr);
 		}
 		this->Pending.IssuingCommand = false;
 		if (!issued)

@@ -3095,8 +3095,16 @@ void SkillUIManager::Update()
 			}
 			else if (this->TargetingKind == 3 && hoverObject)
 			{
-				invalidTarget = !casterStatus
-					|| !casterStatus->IsValidTarget(this->TargetingSkill, hoverObject);
+				TechnoClass* hoverTechno = abstract_cast<TechnoClass*>(hoverObject);
+				if (!hoverTechno && skill && skill->AllowGround)
+				{
+					invalidTarget = false;
+				}
+				else
+				{
+					invalidTarget = !casterStatus
+						|| !casterStatus->IsValidTarget(this->TargetingSkill, hoverObject);
+				}
 			}
 
 			if (invalidTarget
@@ -4902,9 +4910,25 @@ void SkillUIManager::ProcessTargetingInput()
 		if (kind == 2 || kind == 3)
 		{
 			ObjectClass* object = pCell ? pCell->GetContent() : nullptr;
-			if (object)
+			TechnoClass* objectTechno = abstract_cast<TechnoClass*>(object);
+			if (object && !objectTechno)
 			{
-				TechnoClass* objectTechno = abstract_cast<TechnoClass*>(object);
+				// Trees and other non-Techno cell content are valid ground
+				// targets when the skill allows ground placement.
+				if (data && data->AllowGround)
+				{
+					kind = 1;
+					target = TargetClass(object);
+				}
+				else
+				{
+					Debug::Log("[SkillUI] non-techno target not allowed on ground\n");
+					leftWasDown = leftDown;
+					return;
+				}
+			}
+			else if (object)
+			{
 				bool clickedCaster = false;
 				for (TechnoClass* unit : this->TargetingPool)
 				{
@@ -5061,7 +5085,9 @@ void SkillUIManager::ProcessTargetingInput()
 			CellStruct castCell = cell;
 			AbstractClass* castTarget = kind == 2
 				? static_cast<AbstractClass*>(pCell->GetContent())
-				: static_cast<AbstractClass*>(pCell);
+				: (target.As_Object()
+					? static_cast<AbstractClass*>(target.As_Object())
+					: static_cast<AbstractClass*>(pCell));
 			uint8_t castKind = kind;
 			if (selfCaster && unit == selfCaster)
 			{
