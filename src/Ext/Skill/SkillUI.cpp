@@ -45,6 +45,81 @@
 SkillUIManager SkillUIManager::Instance{};
 namespace
 {
+	constexpr int GadgetVtableSlots = 33;
+
+	void** GetEngineGadgetVtable()
+	{
+		static void** cached = nullptr;
+		if (!cached)
+		{
+			GadgetClass* probe = GameCreate<GadgetClass>(
+				0, 0, 1, 1, static_cast<GadgetFlag>(0), false);
+			if (probe)
+			{
+				cached = *reinterpret_cast<void***>(probe);
+				GameDelete(probe);
+			}
+		}
+		return cached;
+	}
+
+	void InstallSkillGadgetVtable(void* self, bool bar)
+	{
+		void** engine = GetEngineGadgetVtable();
+		if (!engine || !self)
+		{
+			return;
+		}
+
+		static void* buttonVtable[GadgetVtableSlots]{};
+		static void* barVtable[GadgetVtableSlots]{};
+		static bool buttonReady = false;
+		static bool barReady = false;
+
+		void** table = bar ? barVtable : buttonVtable;
+		bool& ready = bar ? barReady : buttonReady;
+		void** own = *reinterpret_cast<void***>(self);
+
+		if (!ready)
+		{
+			for (int i = 0; i < GadgetVtableSlots; ++i)
+			{
+				table[i] = engine[i];
+			}
+			ready = true;
+		}
+
+		table[0] = own[0];
+		table[27] = own[27]; // Draw
+		table[28] = own[28]; // OnMouseEnter
+		table[29] = own[29]; // OnMouseLeave
+		if (bar)
+		{
+			table[32] = own[32]; // Clicked
+		}
+		else
+		{
+			table[31] = own[31]; // Action
+		}
+
+		*reinterpret_cast<void***>(self) = table;
+	}
+
+	bool CallEngineGadgetAction(GadgetClass* self, GadgetFlag flags,
+		DWORD* key, KeyModifier modifier)
+	{
+		void** engine = GetEngineGadgetVtable();
+		if (!engine)
+		{
+			return false;
+		}
+		using ActionFn = bool(__thiscall*)(GadgetClass*, GadgetFlag, DWORD*, KeyModifier);
+		return reinterpret_cast<ActionFn>(engine[31])(self, flags, key, modifier);
+	}
+}
+
+namespace
+{
 	struct RangeCircleArc
 	{
 		CoordStruct Center{};
@@ -863,10 +938,13 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
 			pool.erase(it);
 		}
 	}
-	updatePanel(SkillUIManager::Instance.UnitPanel);
-	for (SkillPanel& panel : SkillUIManager::Instance.TypedPanels)
+	if (SkillUIManager::Instance.Visible)
 	{
-		updatePanel(panel);
+		updatePanel(SkillUIManager::Instance.UnitPanel);
+		for (SkillPanel& panel : SkillUIManager::Instance.TypedPanels)
+		{
+			updatePanel(panel);
+		}
 	}
 	for (SkillPanel& panel : SkillUIManager::Instance.GlobalPanels)
 	{
@@ -1005,6 +1083,7 @@ SkillButton::SkillButton(int slot, int x, int y, int width, int height)
 	: GadgetClass(x, y, width, height, static_cast<GadgetFlag>(static_cast<int>(GadgetFlag::LeftPress) | static_cast<int>(GadgetFlag::RightPress)), false)
 	, Slot(slot)
 {
+	InstallSkillGadgetVtable(this, false);
 }
 
 void SkillButton::RefreshAvailability()
@@ -1520,12 +1599,13 @@ bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 	{
 		SkillUIManager::Instance.OnButtonRightClick(this);
 	}
-	return this->GadgetClass::Action(flags, pKey, modifier);
+	return CallEngineGadgetAction(this, flags, pKey, modifier);
 }
 
 SkillBar::SkillBar(int x, int y, int width, int height)
 	: GadgetClass(x, y, width, height, static_cast<GadgetFlag>(0), false)
 {
+	InstallSkillGadgetVtable(this, true);
 }
 
 namespace
@@ -3002,6 +3082,13 @@ void SkillUIManager::Update()
 			continue;
 		}
 
+		TechnoExt::ExtData* skillExt = TechnoExt::ExtMap.Find(techno);
+		SkillStatus* skillStatus = skillExt ? skillExt->GetScript<SkillStatus>() : nullptr;
+		if (!skillStatus || !skillStatus->HasAnySkill())
+		{
+			continue;
+		}
+
 		++selectedCount;
 		auto it = std::find_if(groups.begin(), groups.end(),
 			[type](const CasterGroup& group) { return group.Type == type; });
@@ -3046,8 +3133,7 @@ void SkillUIManager::Update()
 		this->ActiveOverrides.clear();
 		}
 	this->ActiveGroupType = groups[activeGroup].Type;
-	this->ActiveUnits = this->SelectedUnits.empty()
-		? groups[activeGroup].Units : this->SelectedUnits;
+	this->ActiveUnits = groups[activeGroup].Units;
 	TechnoClass* subject = this->ActiveUnits.front();
 
 	if (subject != this->Subject)
@@ -3057,23 +3143,6 @@ void SkillUIManager::Update()
 
 	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(subject);
 	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-	if (!status)
-	{
-		for (TechnoClass* candidate : this->SelectedUnits)
-		{
-			TechnoExt::ExtData* candidateExt =
-				candidate ? TechnoExt::ExtMap.Find(candidate) : nullptr;
-			SkillStatus* candidateStatus =
-				candidateExt ? candidateExt->GetScript<SkillStatus>() : nullptr;
-			if (candidateStatus)
-			{
-				subject = candidate;
-				ext = candidateExt;
-				status = candidateStatus;
-				break;
-			}
-		}
-	}
 	if (!status)
 	{
 		this->Hide();
@@ -3087,7 +3156,7 @@ void SkillUIManager::Update()
 	if (!set)
 	{
 		std::vector<std::string> candidateIds{};
-		for (TechnoClass* unit : this->SelectedUnits)
+		for (TechnoClass* unit : this->ActiveUnits)
 		{
 			if (!unit)
 			{
@@ -3165,8 +3234,7 @@ void SkillUIManager::Update()
 		return;
 	}
 
-	std::vector<TechnoClass*> panelUnits =
-		this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+	std::vector<TechnoClass*> panelUnits = this->ActiveUnits;
 	Debug::Log("[PanelSet] set=%s group=%s priority=%d selected=%d overrides=%d\n",
 		set->ID.c_str(), set->Group.c_str(), set->Priority,
 		static_cast<int>(panelUnits.size()),

@@ -111,6 +111,7 @@ public:
 	virtual void OnRemove() override;
 
 	bool HasSkill(uint64_t skillId) const;
+	bool HasAnySkill() const;
 	void NotifyUIChanged();
 	void ReportUiChange(uint64_t skillId, SkillUiChangeKind kind, int oldValue, int newValue, const char* source, bool structural = false);
 	void CheckCostReports(int availableMoney = -1);

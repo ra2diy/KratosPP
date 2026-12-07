@@ -2024,6 +2024,11 @@ bool SkillStatus::HasSkill(uint64_t skillId) const
 	return this->Runtimes.find(skillId) != this->Runtimes.end();
 }
 
+bool SkillStatus::HasAnySkill() const
+{
+	return !this->Runtimes.empty();
+}
+
 void SkillStatus::NotifyUIChanged()
 {
 	++this->UIVersion;
