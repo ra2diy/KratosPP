@@ -53,11 +53,19 @@ void TechnoStatus::OnUpdate_GiftBox()
 				if (GiftBox->Data.Destroy)
 				{
 					pTechno->TakeDamage(pTechno->Health + 1, pTechno->GetTechnoType()->Crewed);
+					// 建筑变建筑时宿主已经预 Limbo，伤害打完后要手动 UnInit
+					if (pTechno->InLimbo)
+					{
+						pTechno->UnInit();
+					}
 				}
 				else
 				{
 					pTechno->Health = 0;
-					pTechno->Limbo();
+					if (!pTechno->InLimbo)
+					{
+						pTechno->Limbo();
+					}
 					pTechno->UnInit();
 				}
 				_isDead = true;
@@ -144,7 +152,7 @@ void TechnoStatus::ReleaseGift(std::vector<std::string> gifts, GiftBoxData data)
 	CoordStruct location;
 	if (data.RealCoords)
 	{
-		location = pTechno->GetRenderCoords();
+		location = pTechno->Location;
 	}
 	else
 	{
@@ -187,7 +195,8 @@ void TechnoStatus::ReleaseGift(std::vector<std::string> gifts, GiftBoxData data)
 	boxState.pOwner = pTechno;
 	boxState.pHouse = pHouse;
 
-	// 开刷
+	// 开刷：创建和继承在 ReleaseGifts 内完成，宿主让格由 ReleaseGifts
+	// 在继承之后执行，避免提前 Limbo 触发 OnRemove 丢 AE。
 	ReleaseGifts(gifts, GiftBox->GetGiftData(), boxState,
 		[&](TechnoClass* pGift, TechnoStatus*& pGiftStatus, AttachEffect*& pGiftAEM)
 		{
@@ -247,9 +256,12 @@ void TechnoStatus::ReleaseGift(std::vector<std::string> gifts, GiftBoxData data)
 			// 继承AE管理器
 			if (inheritAE)
 			{
-				inheritAE = false;
-				// 继承AE并修改变量
-				pGiftAEM = InheritAE(this, pGiftStatus);
+				// 只有真正继承成功才关闭标记；失败时让后续礼物继续尝试
+				if (AttachEffect* inheritedAEM = InheritAE(this, pGiftStatus))
+				{
+					inheritAE = false;
+					pGiftAEM = inheritedAEM;
+				}
 			}
 		});
 }

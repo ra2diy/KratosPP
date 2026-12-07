@@ -57,6 +57,9 @@ enum class LocoType
 
 LocoType GetLocoType(TechnoClass* pTechno);
 
+// 复制一个相同的 Techno（不 Unlimbo），复制基础属性、状态组件和 AE
+TechnoClass* CopyTechno(TechnoClass* pSource, HouseClass* pHouse = nullptr);
+
 bool IsDead(TechnoClass* pTechno);
 bool IsDeadOrInvisible(TechnoClass* pTechno);
 

@@ -10,6 +10,7 @@
 #include <Extension/TechnoExt.h>
 
 #include <Ext/Common/FireSuperManager.h>
+#include <Ext/Common/PlacementManager.h>
 
 class SaveGameHook
 {
@@ -20,6 +21,8 @@ public:
 		EventSystems::SaveLoad.AddHandler(Events::LoadGameEvent, INIConstant::LoadGameModeName);
 		EventSystems::SaveLoad.AddHandler(Events::SaveGameEvent, FireSuperManager::SaveSuperQueue);
 		EventSystems::SaveLoad.AddHandler(Events::LoadGameEvent, FireSuperManager::LoadSuperQueue);
+		EventSystems::SaveLoad.AddHandler(Events::SaveGameEvent, PlacementManager::SaveQueue);
+		EventSystems::SaveLoad.AddHandler(Events::LoadGameEvent, PlacementManager::LoadQueue);
 		EventSystems::SaveLoad.AddHandler(Events::LoadGameEvent, TechnoExt::ClearAllArray);
 	}
 };

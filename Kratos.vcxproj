@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="16.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <ShowAllFiles>true</ShowAllFiles>
@@ -17,8 +17,16 @@
     <ClCompile Include="src\Common.cpp" />
     <ClCompile Include="src\Common\Components\Component.cpp" />
     <ClCompile Include="src\Common\Components\ComponentPool.cpp" />
+    <ClCompile Include="src\Ext\Common\PlacementManager.cpp" />
+    <ClCompile Include="src\Ext\Common\ScenarioInitScope.cpp" />
     <ClCompile Include="src\Common\EventSystems\EventSystem.cpp" />
     <ClCompile Include="src\CRTExt.cpp" />
+    <ClCompile Include="src\Ext\AnimType\SpringyAnim.cpp" />
+    <ClCompile Include="src\Ext\Common\SpringyRefresh.cpp" />
+    <ClCompile Include="src\Ext\Common\SpringySHP.cpp" />
+    <ClCompile Include="src\Ext\EffectType\Effect\SpringyEffect.cpp" />
+    <ClCompile Include="src\Ext\StateType\State\SpringyState.cpp" />
+    <ClCompile Include="src\Ext\TechnoType\Status\Springy.cpp" />
     <ClCompile Include="src\Extension.cpp" />
     <ClCompile Include="src\Extension\AnimExt.cpp" />
     <ClCompile Include="src\Extension\AnimTypeExt.cpp" />
@@ -180,6 +188,7 @@
     <ClCompile Include="src\Hooks\BulletExtHook.cpp" />
     <ClCompile Include="src\Hooks\BulletTypeExtHook.cpp" />
     <ClCompile Include="src\Hooks\CrushHook.cpp" />
+    <ClCompile Include="src\Hooks\DrawExHook.cpp" />
     <ClCompile Include="src\Hooks\EBoltExtHook.cpp" />
     <ClCompile Include="src\Hooks\HouseExtHook.cpp" />
     <ClCompile Include="src\Hooks\GeneralHook.cpp" />
@@ -225,6 +234,8 @@
     <ClInclude Include="src\Common\KratosSession.h" />
     <ClInclude Include="src\Common\Components\Component.h" />
     <ClInclude Include="src\Common\Components\ComponentPool.h" />
+    <ClInclude Include="src\Ext\Common\PlacementManager.h" />
+    <ClInclude Include="src\Ext\Common\ScenarioInitScope.h" />
     <ClInclude Include="src\Common\Components\Scriptable.h" />
     <ClInclude Include="src\Common\Components\ScriptComponent.h" />
     <ClInclude Include="src\Common\EventSystems\EventSystem.h" />
@@ -239,6 +250,16 @@
     <ClInclude Include="src\Common\INI\INIReaderManager.h" />
     <ClInclude Include="src\Common\MyDelegate.h" />
     <ClInclude Include="src\CRTExt.h" />
+    <ClInclude Include="src\Ext\AnimType\SpringyAnim.h" />
+    <ClInclude Include="src\Ext\Common\SpringyHelper.h" />
+    <ClInclude Include="src\Ext\Common\SpringyRefresh.h" />
+    <ClInclude Include="src\Ext\Common\SpringySHP.h" />
+    <ClInclude Include="src\Ext\Common\SpringyVoxelSprite.h" />
+    <ClInclude Include="src\Ext\Common\SpringyTransform.h" />
+    <ClInclude Include="src\Ext\Common\SpringyVoxelCache.h" />
+    <ClInclude Include="src\Ext\EffectType\Effect\SpringyEffect.h" />
+    <ClInclude Include="src\Ext\StateType\State\SpringyData.h" />
+    <ClInclude Include="src\Ext\StateType\State\SpringyState.h" />
     <ClInclude Include="src\Extension.h" />
     <ClInclude Include="src\Extension\AnimExt.h" />
     <ClInclude Include="src\Extension\AnimTypeExt.h" />
