@@ -742,7 +742,7 @@ void SkillStatus::OnRemove()
 void SkillStatus::Clean()
 {
 	TechnoScript::Clean();
-	this->CancelPendingCast();
+	this->CancelPendingCast(false);
 	this->Runtimes.clear();
 	// Unregister only on real removal; Clean() also runs during pool construction.
 	this->AutoCastEnabledCount = 0;
@@ -1352,6 +1352,14 @@ bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cel
 		return this->PlaceProductionAt(skillId, cell);
 	}
 
+	if (!abstract_cast<FootClass*>(this->pTechno))
+	{
+		it->second.PendingPlace = false;
+		it->second.PendingPlaceCell = {};
+		Debug::Log("[SkillProduction] [%s] placement out of range and caster cannot move\n",
+			data->ID.c_str());
+		return false;
+	}
 	it->second.PendingPlaceCell = cell;
 	it->second.PendingPlace = true;
 	this->MoveToRange(cell, data->Range);
@@ -3573,6 +3581,11 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	if (data->Range > 0 && !this->IsInRange(cell, data->Range, data->MinRange))
 	{
+		if (!abstract_cast<FootClass*>(this->pTechno))
+		{
+			Debug::Log("[Skill] [%s] out of range and caster cannot move\n", data->ID.c_str());
+			return;
+		}
 		this->Pending = {};
 		this->Pending.Active = true;
 		this->Pending.SkillId = skillId;
@@ -3740,7 +3753,7 @@ bool SkillStatus::HasPendingCast() const
 	return this->Pending.Active;
 }
 
-void SkillStatus::CancelPendingCast()
+void SkillStatus::CancelPendingCast(bool report)
 {
 	if (this->Pending.Active)
 	{
@@ -3752,7 +3765,16 @@ void SkillStatus::CancelPendingCast()
 	const uint64_t pendingSkill = this->Pending.SkillId;
 	const bool pendingActive = this->Pending.Active;
 	this->Pending = {};
-	if (pendingActive && pendingSkill != 0)
+	this->PendingReadyProduction = 0;
+	for (auto& [skillId, prod] : this->Productions)
+	{
+		prod.PendingPlace = false;
+		prod.ClearingPlace = false;
+		prod.ClearTimer = 0;
+		prod.ClearCheckTimer = 0;
+		prod.PendingPlaceCell = {};
+	}
+	if (report && pendingActive && pendingSkill != 0)
 	{
 		this->ReportUiChange(pendingSkill, SkillUiChangeKind::PendingEnd,
 			1, 0, "cancel-pending");

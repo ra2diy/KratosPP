@@ -3654,6 +3654,7 @@ void SkillUIManager::OpenSet(const std::string& id)
 
 void SkillUIManager::Cancel()
 {
+	this->CancelPendingForUnits();
 	this->ActiveOverrides.clear();
 	this->LocalRefreshRequested = true;
 }
@@ -3855,6 +3856,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 
 void SkillUIManager::EndPlacement()
 {
+	this->CancelPendingForUnits();
 	this->PlacementMode = false;
 	this->PlacementSkill = 0;
 	this->EndTargeting();
@@ -4631,27 +4633,37 @@ void SkillUIManager::DrawRangeCircles()
 			}
 		}
 	}
-}void SkillUIManager::CancelTargetingAndPending()
+}
+
+void SkillUIManager::CancelPendingForUnits()
 {
-	for (TechnoClass* unit : this->TargetingPool)
+	auto cancel = [&](TechnoClass* unit)
 	{
 		if (!unit)
 		{
-			continue;
+			return;
 		}
-
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		if (!ext)
-		{
-			continue;
-		}
-
-		if (SkillStatus* status = ext->GetScript<SkillStatus>())
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
 		{
 			status->CancelPendingCast();
 		}
+	};
+	for (TechnoClass* unit : this->TargetingPool)
+	{
+		cancel(unit);
 	}
+	for (TechnoClass* unit : this->SelectedUnits)
+	{
+		cancel(unit);
+	}
+	cancel(this->Subject);
+}
 
+void SkillUIManager::CancelTargetingAndPending()
+{
+	this->CancelPendingForUnits();
 	this->CancelTargeting();
 }
 bool SkillUIManager::IsTargeting() const
@@ -4731,6 +4743,8 @@ void SkillUIManager::ProcessTargetingInput()
 					SkillTypeRegistry::Get(this->PlacementSkill);
 				std::vector<TechnoClass*> casters = this->TargetingPool;
 				FilterCasterUnits(placementSkill, casters, cell);
+				bool anyPlaced = false;
+				bool anyImmobile = false;
 				for (TechnoClass* unit : casters)
 				{
 					if (!unit)
@@ -4745,8 +4759,19 @@ void SkillUIManager::ProcessTargetingInput()
 						{
 							used = unit;
 						}
-						status->RequestPlaceProduction(this->PlacementSkill, cell);
+						if (!abstract_cast<FootClass*>(unit))
+						{
+							anyImmobile = true;
+						}
+						anyPlaced = status->RequestPlaceProduction(this->PlacementSkill, cell) || anyPlaced;
 					}
+				}
+				if (!anyPlaced && anyImmobile)
+				{
+					this->TargetingWaitRelease = true;
+					this->SuppressNextClick = true;
+					leftWasDown = lmbDown;
+					return;
 				}
 			}
 			this->SuppressNextClick = true;
@@ -4995,6 +5020,30 @@ void SkillUIManager::ProcessTargetingInput()
 				this->SuppressNextClick = true;
 				return;
 			}
+		bool anyUsableCaster = false;
+		for (TechnoClass* unit : casters)
+		{
+			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (!status)
+			{
+				continue;
+			}
+			if (!data || data->Range <= 0 || status->IsInRange(cell, data->Range, data->MinRange)
+				|| abstract_cast<FootClass*>(unit))
+			{
+				anyUsableCaster = true;
+				break;
+			}
+		}
+		if (!anyUsableCaster)
+		{
+			PlaySkillFailSound(data);
+			this->TargetingWaitRelease = true;
+			this->SuppressNextClick = true;
+			leftWasDown = leftDown;
+			return;
+		}
 		Debug::Log("[SkillPlacement] target click skill=%llu cell=%d,%d kind=%d casters=%d shift=%d\n",
 			static_cast<unsigned long long>(this->TargetingSkill), cell.X, cell.Y,
 			static_cast<int>(kind), static_cast<int>(casters.size()),

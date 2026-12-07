@@ -157,7 +157,7 @@ public:
 	bool IsValidTarget(uint64_t skillId, AbstractClass* target);
 	void ToggleAutoCast(uint64_t skillId);
 	void SetAutoCastEnabled(uint64_t skillId, bool enabled);
-	void CancelPendingCast();
+	void CancelPendingCast(bool report = true);
 	void OnNewOrder();
 	void LockChannel();
 	bool IsProducing(uint64_t skillId) const;

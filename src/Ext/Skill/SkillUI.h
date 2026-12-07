@@ -165,6 +165,7 @@ public:
 	void EnsureFocus();
 	void CycleFocus();
 	void ReleasePanelButtons(SkillPanel& panel);
+	void CancelPendingForUnits();
 	void RefreshHoverButton();
 	void ProcessHotkeys();
 	void ValidateActiveSkill();
