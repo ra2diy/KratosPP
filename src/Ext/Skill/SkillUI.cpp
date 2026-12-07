@@ -216,9 +216,28 @@ namespace
 		return std::max(minValue, std::min(value, maxValue));
 	}
 
+
 	using GScreenButtonFn = bool(__thiscall*)(GScreenClass*, GadgetClass*);
 	static const GScreenButtonFn GScreenAddButton = reinterpret_cast<GScreenButtonFn>(0x4F4410);
 	static const GScreenButtonFn GScreenRemoveButton = reinterpret_cast<GScreenButtonFn>(0x4F4450);
+
+	void ClearGadgetReferences(GadgetClass* gadget)
+	{
+		if (!gadget)
+		{
+			return;
+		}
+		GadgetClass*& currentOver = *reinterpret_cast<GadgetClass**>(0x8B3E94);
+		if (currentOver == gadget)
+		{
+			currentOver = nullptr;
+		}
+		if (SkillUIManager::Instance.CurrentButton
+			== reinterpret_cast<SkillButton*>(gadget))
+		{
+			SkillUIManager::Instance.CurrentButton = nullptr;
+		}
+	}
 	MouseCursorType BuiltinCursor(const std::string& name)
 	{
 		static const std::map<std::string, MouseCursorType> names{
@@ -716,7 +735,7 @@ void SkillUIManager::RegisterPanelSubscriptions(SkillPanel& panel)
 				[&](const SubscriptionRef& ref) { return ref.PanelId == panelId; });
 			if (!exists)
 			{
-				refs.push_back(SubscriptionRef{ panelId, panel.Type });
+				refs.push_back(SubscriptionRef{ panelId, panel.Group });
 			}
 		}
 	}
@@ -877,8 +896,39 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
 	}
 	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-	if (!status || !status->HasSkill(skillId))
+	if (!status)
 	{
+		return;
+	}
+	if (!status->HasSkill(skillId))
+	{
+		auto& contributions = SkillUIManager::Instance.Contributions;
+		contributions.erase(
+			std::remove_if(contributions.begin(), contributions.end(),
+				[&](const SkillContribution& item)
+				{
+					return item.Unit == unit && item.SkillId == skillId;
+				}),
+			contributions.end());
+		for (SkillPanel& panel : SkillUIManager::Instance.Panels)
+		{
+			if (std::find(panel.Units.begin(), panel.Units.end(), unit) != panel.Units.end())
+			{
+				panel.Aggregates[skillId] =
+					SkillUIManager::Instance.BuildAggregate(panel.Units, skillId);
+			}
+			for (SkillButton* button : panel.Buttons)
+			{
+				if (!button || !button->Button || button->Button->SkillId != skillId)
+				{
+					continue;
+				}
+				button->Units.erase(
+					std::remove(button->Units.begin(), button->Units.end(), unit),
+					button->Units.end());
+				button->RefreshAvailability();
+			}
+		}
 		return;
 	}
 	SkillRuntime* runtime = status->GetRuntime(skillId);
@@ -940,23 +990,19 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId)
 			pool.erase(it);
 		}
 	}
-	if (SkillUIManager::Instance.Visible)
+	for (SkillPanel& panel : SkillUIManager::Instance.Panels)
 	{
-		updatePanel(SkillUIManager::Instance.UnitPanel);
-		for (SkillPanel& panel : SkillUIManager::Instance.TypedPanels)
+		if (!panel.Global && !SkillUIManager::Instance.Visible)
 		{
-			updatePanel(panel);
+			continue;
 		}
-	}
-	for (SkillPanel& panel : SkillUIManager::Instance.GlobalPanels)
-	{
 		updatePanel(panel);
 	}
 }
 
 void SkillUIManager::EnsureContributions(const std::vector<TechnoClass*>& units)
 {
-	bool changed = this->ContributionsDirty || units.size() != this->ContributionUnits.size();
+	bool changed = units.size() != this->ContributionUnits.size();
 	if (!changed)
 	{
 		for (size_t i = 0; i < units.size(); ++i)
@@ -978,7 +1024,6 @@ void SkillUIManager::EnsureContributions(const std::vector<TechnoClass*>& units)
 void SkillUIManager::RescanContributions(const std::vector<TechnoClass*>& units)
 {
 	this->ContributionUnits = units;
-	this->ContributionsDirty = false;
 	for (TechnoClass* unit : units)
 	{
 		if (!unit)
@@ -1154,6 +1199,12 @@ static SHPStruct* GetPanelDarken(CommandSetData* set)
 
 bool SkillButton::Draw(bool forced)
 {
+	if (this->Panel && !this->Panel->Global
+		&& !SkillUIManager::Instance.FocusedGroup.empty()
+		&& this->Panel->Group != SkillUIManager::Instance.FocusedGroup)
+	{
+		return false;
+	}
 	if (!forced)
 	{
 		return false;
@@ -1594,6 +1645,12 @@ void SkillButton::OnMouseLeave()
 
 bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 {
+	if (this->Panel && !this->Panel->Global
+		&& !SkillUIManager::Instance.FocusedGroup.empty()
+		&& this->Panel->Group != SkillUIManager::Instance.FocusedGroup)
+	{
+		return false;
+	}
 	Debug::Log("[SkillInput] Action button=%s skill=%llu castDisabled=%d flags=%d\n",
 		this->Button ? this->Button->ID.c_str() : "none",
 		this->Button ? static_cast<unsigned long long>(this->Button->SkillId) : 0ULL,
@@ -1653,13 +1710,17 @@ namespace
 
 bool SkillBar::Draw(bool forced)
 {
+	if (this->Panel && !this->Panel->Global
+		&& !SkillUIManager::Instance.FocusedGroup.empty()
+		&& this->Panel->Group != SkillUIManager::Instance.FocusedGroup)
+	{
+		return false;
+	}
 	if (this->Disabled || (!SkillUIManager::Instance.Visible && !this->GlobalPanel))
 	{
-		if (this->Panel && this->Panel->Kind == PanelKind::Global)
+		if (this->Panel)
 		{
-			Debug::Log("[PanelSkip] type=%s disabled=%d visible=%d global=%d\n",
-				this->Panel->Type.c_str(), this->Disabled ? 1 : 0,
-				SkillUIManager::Instance.Visible ? 1 : 0, this->GlobalPanel ? 1 : 0);
+
 		}
 		return false;
 	}
@@ -1680,7 +1741,7 @@ bool SkillBar::Draw(bool forced)
 			}
 		}
 		Debug::Log("[PanelDraw] type=%s set=%s global=%d buttons=%d units=%d x=%d y=%d w=%d h=%d\n",
-			this->Panel ? this->Panel->Type.c_str() : "none",
+			this->Panel ? this->Panel->Group.c_str() : "none",
 			this->Panel && this->Panel->Set ? this->Panel->Set->ID.c_str() : "none",
 			this->GlobalPanel ? 1 : 0,
 			buttons, units, this->X, this->Y, this->Width, this->Height);
@@ -1719,8 +1780,7 @@ bool SkillBar::Draw(bool forced)
 	}
 
 	const std::vector<SkillButton*>* buttonList = this->Panel
-		? &this->Panel->Buttons
-		: (this->GlobalPanel ? nullptr : &SkillUIManager::Instance.UnitPanel.Buttons);
+		? &this->Panel->Buttons : nullptr;
 	if (!buttonList)
 	{
 		return false;
@@ -1758,70 +1818,33 @@ void SkillBar::OnMouseLeave()
 void SkillUIManager::InitClear()
 {
 	this->CurrentButton = nullptr;
-
-	for (SkillButton* button : this->UnitPanel.Buttons)
+	for (SkillPanel& panel : this->Panels)
 	{
-		if (button)
-		{
-			GScreenRemoveButton(GScreenClass::Instance.get(), button);
-			GameDelete(button);
-		}
-	}
-	this->UnitPanel.Buttons.clear();
-
-	if (this->UnitPanel.Bar)
-	{
-		GScreenRemoveButton(GScreenClass::Instance.get(), this->UnitPanel.Bar);
-		GameDelete(this->UnitPanel.Bar);
-		this->UnitPanel.Bar = nullptr;
-	}
-
-	for (SkillPanel& panel : this->GlobalPanels)
-	{
-		for (SkillButton* button : panel.Buttons)
-		{
-			if (button)
-			{
-				GScreenRemoveButton(GScreenClass::Instance.get(), button);
-				GameDelete(button);
-			}
-		}
-		panel.Buttons.clear();
+		this->ReleasePanelButtons(panel);
 		if (panel.Bar)
 		{
+			ClearGadgetReferences(panel.Bar);
 			GScreenRemoveButton(GScreenClass::Instance.get(), panel.Bar);
 			GameDelete(panel.Bar);
 			panel.Bar = nullptr;
 		}
 	}
-	for (SkillPanel& panel : this->TypedPanels)
-	{
-		for (SkillButton* button : panel.Buttons)
-		{
-			if (button)
-			{
-				GScreenRemoveButton(GScreenClass::Instance.get(), button);
-				GameDelete(button);
-			}
-		}
-		panel.Buttons.clear();
-		if (panel.Bar)
-		{
-			GScreenRemoveButton(GScreenClass::Instance.get(), panel.Bar);
-			GameDelete(panel.Bar);
-			panel.Bar = nullptr;
-		}
-	}
-	this->TypedPanels.clear();
+	this->Panels.clear();
+
 	this->Contributions.clear();
 	this->ContributionUnits.clear();
-	this->ContributionsDirty = true;
-
+	this->GlobalCandidates.clear();
+	this->GlobalUnits.clear();
+	this->GlobalIndexInitialized = false;
+	this->GlobalRefreshRequested = false;
+	this->LocalRefreshRequested = false;
+	this->GlobalSetsRegistered = false;
+	this->FocusedGroup.clear();
+	this->FocusedPriority = 0;
+	this->FocusCycleRequested = false;
 	this->Visible = false;
 	this->Subject = nullptr;
 	this->ActiveOverrides.clear();
-	this->GlobalSetsRegistered = false;
-	this->GlobalNeedsRebuild = true;
 }
 
 void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
@@ -1830,7 +1853,7 @@ void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
 	{
 		return;
 	}
-	const bool global = panel.Kind == PanelKind::Global;
+	const bool global = panel.Global;
 	panel.Bar = GameCreate<SkillBar>(0, 0, 10, 10);
 	if (panel.Bar)
 	{
@@ -1839,31 +1862,11 @@ void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
 		panel.Bar->Disabled = true;
 		GScreenAddButton(GScreenClass::Instance.get(), panel.Bar);
 	}
-	for (int i = 0; i < this->MaxSlots; ++i)
-	{
-		SkillButton* button = GameCreate<SkillButton>(
-			i, 0, 0, this->ButtonWidth, this->ButtonHeight);
-		if (!button)
-		{
-			break;
-		}
-		button->GlobalPanel = global;
-		button->Button = nullptr;
-		button->Disabled = true;
-		GScreenAddButton(GScreenClass::Instance.get(), button);
-		panel.Buttons.push_back(button);
-	}
 }
 
 void SkillUIManager::InitIO()
 {
-	this->UnitPanel.Kind = PanelKind::Unit;
-	if (this->UnitPanel.Bar || !this->UnitPanel.Buttons.empty())
-	{
-		this->InitClear();
-	}
-	this->TypedPanels.clear();
-	this->TypedPanels.reserve(16);
+	this->InitClear();
 
 	INIBufferReader* reader = INI::GetSection(INI::Rules, "SkillUI");
 	if (reader)
@@ -1871,64 +1874,15 @@ void SkillUIManager::InitIO()
 		this->ButtonWidth = reader->Get("UI.ButtonWidth", this->ButtonWidth);
 		this->ButtonHeight = reader->Get("UI.ButtonHeight", this->ButtonHeight);
 		this->Spacing = reader->Get("UI.Spacing", this->Spacing);
-		this->GroupSwitchKey = reader->Get("UI.GroupSwitchKey", this->GroupSwitchKey);
+		this->FocusKey = reader->Get("UI.FocusKey", this->FocusKey);
 	}
 
 	this->ButtonWidth = ClampInt(this->ButtonWidth, 16, 128);
 	this->ButtonHeight = ClampInt(this->ButtonHeight, 16, 128);
 	this->Spacing = ClampInt(this->Spacing, 0, 32);
-	this->GroupSwitchKey = ClampInt(this->GroupSwitchKey, 1, 255);
+	this->FocusKey = ClampInt(this->FocusKey, 1, 255);
 
-	this->UnitPanel.Bar = GameCreate<SkillBar>(0, 0, 10, 10);
-	if (this->UnitPanel.Bar)
-	{
-		this->UnitPanel.Bar->Zap();
-		this->UnitPanel.Bar->Panel = &this->UnitPanel;
-		this->UnitPanel.Bar->Disabled = true;
-		GScreenAddButton(GScreenClass::Instance.get(), this->UnitPanel.Bar);
-	}
 
-	for (int i = 0; i < this->MaxSlots; ++i)
-	{
-		SkillButton* button = GameCreate<SkillButton>(i, 0, 0, this->ButtonWidth, this->ButtonHeight);
-		if (!button)
-		{
-			continue;
-		}
-		button->Zap();
-		button->Button = nullptr;
-		button->Disabled = true;
-		GScreenAddButton(GScreenClass::Instance.get(), button);
-		this->UnitPanel.Buttons.push_back(button);
-	}
-
-	this->GlobalPanels.clear();
-	for (SkillPanel& panel : this->GlobalPanels)
-	{
-		panel.Bar = GameCreate<SkillBar>(0, 0, 10, 10);
-		if (panel.Bar)
-		{
-			panel.Bar->Zap();
-			panel.Bar->GlobalPanel = true;
-			panel.Bar->Panel = &panel;
-			panel.Bar->Disabled = true;
-			GScreenAddButton(GScreenClass::Instance.get(), panel.Bar);
-		}
-		for (int i = 0; i < this->MaxSlots; ++i)
-		{
-			SkillButton* button = GameCreate<SkillButton>(i, 0, 0, this->ButtonWidth, this->ButtonHeight);
-			if (!button)
-			{
-				continue;
-			}
-			button->Zap();
-			button->GlobalPanel = true;
-			button->Button = nullptr;
-			button->Disabled = true;
-			GScreenAddButton(GScreenClass::Instance.get(), button);
-			panel.Buttons.push_back(button);
-		}
-	}
 
 }
 
@@ -1961,12 +1915,7 @@ void SkillUIManager::PruneDeadUnits()
 			this->ClearPanel(panel);
 		}
 	};
-	prunePanel(this->UnitPanel);
-	for (SkillPanel& panel : this->TypedPanels)
-	{
-		prunePanel(panel);
-	}
-	for (SkillPanel& panel : this->GlobalPanels)
+	for (SkillPanel& panel : this->Panels)
 	{
 		prunePanel(panel);
 	}
@@ -2011,12 +1960,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 			this->ClearPanel(panel);
 		}
 	};
-	removeFromPanel(this->UnitPanel);
-	for (SkillPanel& panel : this->TypedPanels)
-	{
-		removeFromPanel(panel);
-	}
-	for (SkillPanel& panel : this->GlobalPanels)
+	for (SkillPanel& panel : this->Panels)
 	{
 		removeFromPanel(panel);
 	}
@@ -2028,7 +1972,6 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	removeUnit(this->ContributionUnits);
 	this->Subscriptions.erase(unit);
 	removeUnit(this->SelectedUnits);
-	removeUnit(this->ActiveUnits);
 	removeUnit(this->TargetingPool);
 	if (this->Subject == unit)
 	{
@@ -2043,24 +1986,13 @@ void SkillUIManager::Hide()
 	this->Subscriptions.clear();
 	this->PendingReports.clear();
 	this->Subject = nullptr;
-	this->ActiveGroupType = nullptr;
-	this->ActiveUnits.clear();
 	this->ActiveOverrides.clear();
-	if (this->UnitPanel.Bar)
+	for (SkillPanel& panel : this->Panels)
 	{
-		this->UnitPanel.Bar->Disabled = true;
-	}
-	for (SkillButton* button : this->UnitPanel.Buttons)
-	{
-		if (button)
+		if (panel.Global)
 		{
-			button->Button = nullptr;
-			button->Subject = nullptr;
-			button->Disabled = true;
+			continue;
 		}
-	}
-	for (SkillPanel& panel : this->TypedPanels)
-	{
 		if (panel.Bar)
 		{
 			panel.Bar->Disabled = true;
@@ -2103,14 +2035,14 @@ void SkillUIManager::ProcessHotkeys()
 			}
 		}
 	};
-	scan(this->UnitPanel, true);
-	for (const SkillPanel& panel : this->TypedPanels)
+	for (const SkillPanel& panel : this->Panels)
 	{
-		scan(panel, false);
-	}
-	for (const SkillPanel& panel : this->GlobalPanels)
-	{
-		scan(panel, false);
+		if (!panel.Global && !this->FocusedGroup.empty()
+			&& panel.Group != this->FocusedGroup)
+		{
+			continue;
+		}
+		scan(panel, !panel.Global);
 	}
 }
 
@@ -2161,13 +2093,13 @@ void SkillUIManager::RefreshHoverButton()
 			}
 		}
 	};
-	scan(this->UnitPanel.Buttons);
-	for (const SkillPanel& panel : this->TypedPanels)
+	for (const SkillPanel& panel : this->Panels)
 	{
-		scan(panel.Buttons);
-	}
-	for (const SkillPanel& panel : this->GlobalPanels)
-	{
+		if (!panel.Global && !this->FocusedGroup.empty()
+			&& panel.Group != this->FocusedGroup)
+		{
+			continue;
+		}
 		scan(panel.Buttons);
 	}
 
@@ -2181,22 +2113,21 @@ void SkillUIManager::RefreshHoverButton()
 			}
 		}
 	};
-	syncHover(this->UnitPanel.Buttons);
-	for (const SkillPanel& panel : this->TypedPanels)
+	for (const SkillPanel& panel : this->Panels)
 	{
-		syncHover(panel.Buttons);
-	}
-	for (const SkillPanel& panel : this->GlobalPanels)
-	{
+		if (!panel.Global && !this->FocusedGroup.empty()
+			&& panel.Group != this->FocusedGroup)
+		{
+			continue;
+		}
 		syncHover(panel.Buttons);
 	}
 }
 
 void SkillUIManager::RequestGlobalRebuild()
 {
-	SkillUIManager::Instance.GlobalNeedsRebuild = true;
-	Debug::Log("[GlobalTrace] request frame=%llu\n",
-		static_cast<unsigned long long>(SkillPerf::Frames));
+	SkillUIManager::Instance.GlobalRefreshRequested = true;
+	SkillUIManager::Instance.LocalRefreshRequested = true;
 }
 
 void SkillUIManager::OnGadgetDestroyed(GadgetClass* gadget)
@@ -2205,20 +2136,19 @@ void SkillUIManager::OnGadgetDestroyed(GadgetClass* gadget)
 	{
 		return;
 	}
+	ClearGadgetReferences(gadget);
 	for (SkillPanel& panel : SkillUIManager::Instance.Panels)
 	{
 		if (panel.Bar == gadget)
 		{
-			Debug::Log("[PanelGadget] destroyed bar type=%s kind=%d\n",
-				panel.Type.c_str(), static_cast<int>(panel.Kind));
+
 			panel.Bar = nullptr;
 		}
 		for (SkillButton*& button : panel.Buttons)
 		{
 			if (button == gadget)
 			{
-				Debug::Log("[PanelGadget] destroyed button type=%s kind=%d\n",
-					panel.Type.c_str(), static_cast<int>(panel.Kind));
+
 				button = nullptr;
 			}
 		}
@@ -2232,31 +2162,33 @@ void SkillUIManager::InvalidateGlobalPanel()
 
 void SkillUIManager::InvalidateAllPanels()
 {
-	SkillUIManager::Instance.UnitDirty = true;
+	SkillUIManager::Instance.LocalRefreshRequested = true;
 	RequestGlobalRebuild();
-	SkillUIManager::Instance.ContributionsDirty = true;
+}
+
+void SkillUIManager::ReleasePanelButtons(SkillPanel& panel)
+{
+	std::vector<SkillButton*> buttons = std::move(panel.Buttons);
+	panel.Buttons.clear();
+	for (SkillButton* button : buttons)
+	{
+		if (!button)
+		{
+			continue;
+		}
+		ClearGadgetReferences(button);
+		GScreenRemoveButton(GScreenClass::Instance.get(), button);
+		GameDelete(button);
+	}
 }
 
 void SkillUIManager::ClearPanel(SkillPanel& panel)
 {
-	Debug::Log("[PanelClear] type=%s kind=%d set=%s bar=%p\n",
-		panel.Type.c_str(), static_cast<int>(panel.Kind),
-		panel.Set ? panel.Set->ID.c_str() : "none", panel.Bar);
+
 	this->UnregisterPanelSubscriptions(panel);
 	panel.CastCache.clear();
 	panel.Aggregates.clear();
-	for (SkillButton* button : panel.Buttons)
-	{
-		if (button)
-		{
-			button->Button = nullptr;
-			button->Subject = nullptr;
-			button->Units.clear();
-			button->Disabled = true;
-			button->AvailabilityValid = false;
-			button->Availability = SkillAggregate{};
-		}
-	}
+	this->ReleasePanelButtons(panel);
 	if (panel.Bar)
 	{
 		panel.Bar->Disabled = true;
@@ -2333,16 +2265,21 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set, SkillSta
 bool SkillUIManager::RefreshPanel(SkillPanel& panel, CommandSetData* set,
 	SkillStatus* status, TechnoClass* subject, const std::vector<TechnoClass*>& units)
 {
+
 	if (!set || units.empty())
 	{
+
 		ClearPanel(panel);
 		return false;
 	}
 	subject = units.front();
+
 	if (!BuildPanel(panel, set, status, subject, units))
 	{
+
 		return false;
 	}
+
 	int count = 0;
 	for (SkillButton* button : panel.Buttons)
 	{
@@ -2353,6 +2290,7 @@ bool SkillUIManager::RefreshPanel(SkillPanel& panel, CommandSetData* set,
 	}
 	if (count <= 0)
 	{
+
 		ClearPanel(panel);
 		return false;
 	}
@@ -2380,6 +2318,7 @@ bool SkillUIManager::RefreshPanel(SkillPanel& panel, CommandSetData* set,
 		return false;
 	}
 	LayoutPanel(panel, x, y, count);
+
 	return true;
 }
 
@@ -2387,8 +2326,10 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 	const std::vector<PanelSlotEntry>& entries, TechnoClass* subject,
 	const std::vector<TechnoClass*>& units)
 {
+
 	++SkillPerf::PanelBuilds;
 	ClearPanel(panel);
+
 	if (!set || entries.empty() || units.empty())
 	{
 		return false;
@@ -2397,45 +2338,32 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 	panel.Subject = units.front();
 	panel.Units = units;
 	const std::vector<TechnoClass*>& castUnits = units;
+
 	this->EnsureContributions(castUnits);
 
-	for (int i = 0; i < static_cast<int>(panel.Buttons.size()); ++i)
+
+	for (const PanelSlotEntry& entry : entries)
 	{
-		SkillButton* button = panel.Buttons[i];
+		if (!entry.Data || static_cast<int>(panel.Buttons.size()) >= this->MaxSlots)
+		{
+			continue;
+		}
+		SkillButton* button = GameCreate<SkillButton>(
+			entry.Slot, 0, 0, this->ButtonWidth, this->ButtonHeight);
 		if (!button)
 		{
 			continue;
 		}
-		const PanelSlotEntry* entry = nullptr;
-		for (const PanelSlotEntry& candidate : entries)
-		{
-			if (candidate.Slot == i)
-			{
-				entry = &candidate;
-				break;
-			}
-		}
-		if (!entry)
-		{
-			button->Button = nullptr;
-			button->Subject = nullptr;
-			button->Units.clear();
-			button->CastDisabled = true;
-			button->Disabled = true;
-			button->AvailabilityValid = false;
-			button->Availability = SkillAggregate{};
-			continue;
-		}
-		button->Button = entry->Data;
+		button->Button = entry.Data;
 		button->Subject = nullptr;
 		button->Units.clear();
-		if (entry->Data->Action == CommandAction::CastSkill)
+		if (entry.Data->Action == CommandAction::CastSkill)
 		{
 			for (TechnoClass* unit : castUnits)
 			{
 				TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
 				SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
-				if (unitStatus && unitStatus->HasSkill(entry->Data->SkillId))
+				if (unitStatus && unitStatus->HasSkill(entry.Data->SkillId))
 				{
 					button->Units.push_back(unit);
 				}
@@ -2446,19 +2374,20 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 			button->Units = castUnits;
 		}
 		button->Panel = &panel;
-		button->GlobalPanel = panel.Bar ? panel.Bar->GlobalPanel : false;
-		bool anyCanCast = false;
-		if (entry->Data->Action == CommandAction::CastSkill)
+		button->GlobalPanel = panel.Global;
+		if (entry.Data->Action == CommandAction::CastSkill)
 		{
-			const SkillAggregate aggregate = this->BuildAggregate(button->Units, entry->Data->SkillId);
-			panel.Aggregates[entry->Data->SkillId] = aggregate;
-			anyCanCast = aggregate.CanCast;
-			panel.CastCache[entry->Data->SkillId] = anyCanCast;
+			const SkillAggregate aggregate = this->BuildAggregate(button->Units, entry.Data->SkillId);
+			panel.Aggregates[entry.Data->SkillId] = aggregate;
+			panel.CastCache[entry.Data->SkillId] = aggregate.CanCast;
 		}
 		button->RefreshAvailability();
 		button->Disabled = false;
+		GScreenAddButton(GScreenClass::Instance.get(), button);
+		panel.Buttons.push_back(button);
 	}
 	this->RegisterPanelSubscriptions(panel);
+
 	return true;
 }
 
@@ -2520,24 +2449,108 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 	panel.Bar->SetPosition(x - 4, y - 4);
 	panel.Bar->SetDimension(gridWidth + 8, gridHeight + 8);
 	panel.Bar->Disabled = false;
-	if (&panel == &this->UnitPanel)
+}
+
+void SkillUIManager::AddCandidate(std::vector<PanelCandidate>& candidates,
+	CommandSetData* set, const std::vector<TechnoClass*>& units, bool attached)
+{
+	if (!set || set->Group.empty() || units.empty())
 	{
-		this->BarX = x - 4;
-		this->BarY = y - 4;
-		this->BarW = gridWidth + 8;
-		this->BarH = gridHeight + 8;
+		return;
+	}
+	auto found = std::find_if(candidates.begin(), candidates.end(),
+		[&](const PanelCandidate& candidate) { return candidate.Group == set->Group; });
+	if (found == candidates.end())
+	{
+		candidates.push_back(PanelCandidate{ set->Group, set, units, set->IsGlobal, attached });
+		return;
+	}
+	const bool higher = set->Priority > found->Set->Priority
+		|| (set->Priority == found->Set->Priority && set->Combine && !found->Set->Combine);
+	if (higher)
+	{
+		found->Set = set;
+		found->Units = units;
+		found->Global = set->IsGlobal;
+		found->Attached = attached;
+	}
+	else if (set == found->Set && found->Global == set->IsGlobal)
+	{
+		found->Attached = found->Attached || attached;
+		for (TechnoClass* unit : units)
+		{
+			if (unit && std::find(found->Units.begin(), found->Units.end(), unit) == found->Units.end())
+			{
+				found->Units.push_back(unit);
+			}
+		}
 	}
 }
 
-void SkillUIManager::UpdateGlobalPanel()
+void SkillUIManager::CollectCandidates(const std::vector<TechnoClass*>& units,
+	bool global, std::vector<PanelCandidate>& candidates)
 {
-	if (this->GlobalNeedsRebuild || !this->GlobalSetsRegistered)
+	for (TechnoClass* unit : units)
 	{
-		Debug::Log("[GlobalTrace] build enter frame=%llu needs=%d registered=%d\n",
-			static_cast<unsigned long long>(SkillPerf::Frames),
-			this->GlobalNeedsRebuild ? 1 : 0,
-			this->GlobalSetsRegistered ? 1 : 0);
+		if (!unit)
+		{
+			continue;
+		}
+		TechnoTypeExt::TypeData* typeData =
+			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
+		if (typeData)
+		{
+			for (const std::string& id : typeData->CommandSets)
+			{
+				CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
+				if (set && set->IsGlobal == global)
+				{
+					this->AddCandidate(candidates, set, { unit }, false);
+				}
+			}
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (!status)
+		{
+			continue;
+		}
+		for (const std::string& id : status->GetGrantedCommandSets())
+		{
+			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
+			if (set && set->IsGlobal == global)
+			{
+				this->AddCandidate(candidates, set, { unit }, true);
+			}
+		}
 	}
+}
+
+void SkillUIManager::RegisterGlobalUnit(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return;
+	}
+	auto& units = SkillUIManager::Instance.GlobalUnits;
+	if (std::find(units.begin(), units.end(), unit) == units.end())
+	{
+		units.push_back(unit);
+	}
+}
+
+void SkillUIManager::UnregisterGlobalUnit(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return;
+	}
+	auto& units = SkillUIManager::Instance.GlobalUnits;
+	units.erase(std::remove(units.begin(), units.end(), unit), units.end());
+}
+
+void SkillUIManager::RefreshGlobalCandidates()
+{
 	if (!this->GlobalSetsRegistered)
 	{
 		const auto rules = INI::GetRules();
@@ -2563,45 +2576,10 @@ void SkillUIManager::UpdateGlobalPanel()
 		}
 	}
 
-	if (!this->GlobalNeedsRebuild)
+	this->GlobalCandidates.clear();
+	if (!this->GlobalIndexInitialized)
 	{
-		return;
-	}
-
-	auto setHasSkill = [&](const CommandSetData* set, SkillStatus* status) -> bool
-	{
-		if (!set || !status)
-		{
-			return false;
-		}
-		auto buttonHas = [&](CommandButtonData* button) -> bool
-		{
-			return button && button->Action == CommandAction::CastSkill
-				&& status->HasSkill(button->SkillId);
-		};
-		for (const std::string& id : set->Buttons)
-		{
-			if (buttonHas(CommandSetRegistry::GetButton(id)))
-			{
-				return true;
-			}
-		}
-		for (const auto& [slot, ids] : set->SlotButtons)
-		{
-			for (const std::string& id : ids)
-			{
-				if (buttonHas(CommandSetRegistry::GetButton(id)))
-				{
-					return true;
-				}
-			}
-		}
-		return false;
-	};
-
-	auto collectUnits = [&](CommandSetData* set) -> std::vector<TechnoClass*>
-	{
-		std::vector<TechnoClass*> units{};
+		this->GlobalUnits.clear();
 		auto scanArray = [&](auto* array)
 		{
 			if (!array)
@@ -2611,25 +2589,9 @@ void SkillUIManager::UpdateGlobalPanel()
 			for (int i = 0; i < array->Count; ++i)
 			{
 				TechnoClass* unit = array->GetItem(i);
-				if (!unit || !unit->IsAlive || unit->InLimbo || !unit->Owner
-					|| !unit->Owner->IsControlledByCurrentPlayer())
+				if (unit && unit->IsAlive)
 				{
-					continue;
-				}
-				TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-				if (!ext)
-				{
-					ext = TechnoExt::ExtMap.TryAllocate(unit);
-				}
-				SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-				if (!status && ext)
-				{
-					status = ext->FindOrAttach<SkillStatus>();
-				}
-				if (setHasSkill(set, status)
-					&& std::find(units.begin(), units.end(), unit) == units.end())
-				{
-					units.push_back(unit);
+					this->GlobalUnits.push_back(unit);
 				}
 			}
 		};
@@ -2638,118 +2600,230 @@ void SkillUIManager::UpdateGlobalPanel()
 		scanArray(UnitClass::Array.get());
 		scanArray(BuildingClass::Array.get());
 		scanArray(AircraftClass::Array.get());
-		return units;
-	};
-
-	struct GlobalCandidate
+		this->GlobalIndexInitialized = true;
+	}
+	std::vector<TechnoClass*> units{};
+	for (TechnoClass* unit : this->GlobalUnits)
 	{
-		CommandSetData* Set = nullptr;
-		std::vector<TechnoClass*> Units;
-	};
-	std::vector<GlobalCandidate> candidates{};
-	for (const auto& [id, set] : CommandSetRegistry::GetAllSets())
-	{
-		if (!set.IsGlobal)
+		if (unit && unit->IsAlive && !unit->InLimbo && unit->Owner
+			&& unit->Owner->IsControlledByCurrentPlayer())
 		{
-			continue;
-		}
-		CommandSetData* raw = const_cast<CommandSetData*>(&set);
-		std::vector<TechnoClass*> units = collectUnits(raw);
-		if (units.empty())
-		{
-			continue;
-		}
-		auto found = std::find_if(candidates.begin(), candidates.end(),
-			[&](const GlobalCandidate& entry) { return entry.Set->Group == raw->Group; });
-		if (found == candidates.end())
-		{
-			candidates.push_back(GlobalCandidate{ raw, std::move(units) });
-		}
-		else
-		{
-			for (TechnoClass* unit : units)
-			{
-				if (std::find(found->Units.begin(), found->Units.end(), unit) == found->Units.end())
-				{
-					found->Units.push_back(unit);
-				}
-			}
-			if (raw->Priority > found->Set->Priority)
-			{
-				found->Set = raw;
-			}
+			units.push_back(unit);
 		}
 	}
-	std::sort(candidates.begin(), candidates.end(), [](const GlobalCandidate& a, const GlobalCandidate& b)
-	{
-		return a.Set->Priority > b.Set->Priority;
-	});
+	this->CollectCandidates(units, true, this->GlobalCandidates);
+}
 
-	size_t panelIndex = 0;
-	for (const GlobalCandidate& candidate : candidates)
+static std::vector<SkillPanel*> FocusPanels()
+{
+	std::vector<SkillPanel*> active{};
+	for (SkillPanel& panel : SkillUIManager::Instance.Panels)
+	{
+		if (panel.Global || !panel.Set || !panel.Bar || panel.Bar->Disabled
+			|| panel.Buttons.empty())
+		{
+			continue;
+		}
+		active.push_back(&panel);
+	}
+	std::sort(active.begin(), active.end(),
+		[](const SkillPanel* a, const SkillPanel* b)
+		{
+			if (a->Set->Priority != b->Set->Priority)
+			{
+				return a->Set->Priority > b->Set->Priority;
+			}
+			return a->Group < b->Group;
+		});
+	return active;
+}
+
+void SkillUIManager::EnsureFocus()
+{
+	const std::vector<SkillPanel*> active = FocusPanels();
+	if (active.empty())
+	{
+		this->FocusedGroup.clear();
+		this->FocusedPriority = 0;
+		return;
+	}
+	for (SkillPanel* panel : active)
+	{
+		if (panel->Group == this->FocusedGroup)
+		{
+			this->FocusedPriority = panel->Set->Priority;
+			return;
+		}
+	}
+	SkillPanel* next = nullptr;
+	for (SkillPanel* panel : active)
+	{
+		if (panel->Set->Priority < this->FocusedPriority)
+		{
+			next = panel;
+			break;
+		}
+	}
+	if (!next)
+	{
+		next = active.front();
+	}
+	this->FocusedGroup = next->Group;
+	this->FocusedPriority = next->Set->Priority;
+}
+
+void SkillUIManager::CycleFocus()
+{
+	const std::vector<SkillPanel*> active = FocusPanels();
+	if (active.empty())
+	{
+		this->FocusedGroup.clear();
+		this->FocusedPriority = 0;
+		return;
+	}
+	size_t current = active.size();
+	for (size_t i = 0; i < active.size(); ++i)
+	{
+		if (active[i]->Group == this->FocusedGroup)
+		{
+			current = i;
+			break;
+		}
+	}
+	if (current == active.size())
+	{
+		this->EnsureFocus();
+		return;
+	}
+	const size_t next = (current + 1) % active.size();
+	this->FocusedGroup = active[next]->Group;
+	this->FocusedPriority = active[next]->Set->Priority;
+}
+
+void SkillUIManager::ApplyCandidates(const std::vector<PanelCandidate>& candidates)
+{
+	std::unordered_set<std::string> active{};
+	bool anyLocal = false;
+	for (const PanelCandidate& candidate : candidates)
 	{
 		if (!candidate.Set || candidate.Units.empty())
 		{
 			continue;
 		}
 		SkillPanel* panel = nullptr;
-		for (SkillPanel& existing : this->GlobalPanels)
+		for (SkillPanel& existing : this->Panels)
 		{
-			if (existing.Type == candidate.Set->Group)
+			if (existing.Group == candidate.Group)
 			{
 				panel = &existing;
 				break;
 			}
 		}
-		if (!panel)
+		if (!panel && this->Panels.size() < 32)
 		{
-			this->GlobalPanels.emplace_back();
-			panel = &this->GlobalPanels.back();
-			panel->Type = candidate.Set->Group;
+			this->Panels.emplace_back();
+			panel = &this->Panels.back();
+			panel->Group = candidate.Group;
 			this->EnsureDynamicPanel(*panel);
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(candidate.Units.front());
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status)
+		if (!panel)
 		{
 			continue;
 		}
-		this->RefreshPanel(*panel, candidate.Set, status, candidate.Units.front(), candidate.Units);
-		++panelIndex;
-	}
-	for (size_t i = 0; i < this->GlobalPanels.size(); ++i)
-	{
-		const bool active = std::any_of(candidates.begin(), candidates.end(),
-			[&](const GlobalCandidate& entry) { return entry.Set->Group == this->GlobalPanels[i].Type; });
-		if (!active)
+		if (!panel->Bar)
 		{
-			ClearPanel(this->GlobalPanels[i]);
+			this->EnsureDynamicPanel(*panel);
+		}
+		panel->Global = candidate.Global;
+		panel->Attached = candidate.Attached;
+		if (panel->Bar)
+		{
+			panel->Bar->GlobalPanel = panel->Global;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(candidate.Units.front());
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			this->RefreshPanel(*panel, candidate.Set, status,
+				candidate.Units.front(), candidate.Units);
+			active.insert(candidate.Group);
+			if (!candidate.Global) anyLocal = true;
 		}
 	}
-	Debug::Log("[GlobalTrace] build done frame=%llu candidates=%d panels=%d needs_cleared=1\n",
-		static_cast<unsigned long long>(SkillPerf::Frames),
-		static_cast<int>(candidates.size()),
-		static_cast<int>(this->GlobalPanels.size()));
-	this->GlobalNeedsRebuild = false;
-	++SkillPerf::GlobalRebuilds;
-	for (const SkillPanel& panel : this->GlobalPanels)
+	for (SkillPanel& panel : this->Panels)
 	{
-		SkillPerf::GlobalUnitsScanned += panel.Units.size();
+		if (active.find(panel.Group) == active.end())
+		{
+			this->ClearPanel(panel);
+		}
 	}
+	if (this->FocusCycleRequested)
+	{
+		this->FocusCycleRequested = false;
+		this->CycleFocus();
+	}
+	else
+	{
+		this->EnsureFocus();
+	}
+	for (const SkillPanel& panel : this->Panels)
+	{
+		if (panel.Group == this->FocusedGroup && panel.Subject)
+		{
+			this->Subject = panel.Subject;
+			break;
+		}
+	}
+
+	const RectangleStruct& view = DSurface::ViewBounds.get();
+	SkillPanel* basePanel = nullptr;
+	for (SkillPanel& panel : this->Panels)
+	{
+		if (!panel.Global && panel.Bar && !panel.Bar->Disabled && panel.Set)
+		{
+			basePanel = &panel;
+			break;
+		}
+	}
+	int stackBottom = basePanel ? basePanel->Bar->Y : view.Y + view.Height - 8;
+	for (SkillPanel& panel : this->Panels)
+	{
+		if (panel.Global || !panel.Bar || panel.Bar->Disabled || !panel.Set)
+		{
+			continue;
+		}
+		if (&panel == basePanel)
+		{
+			continue;
+		}
+		const int targetY = std::max(view.Y, stackBottom - panel.Bar->Height - this->Spacing);
+		const int dy = targetY - panel.Bar->Y;
+		if (dy != 0)
+		{
+			panel.Bar->SetPosition(panel.Bar->X, targetY);
+			for (SkillButton* button : panel.Buttons)
+			{
+				if (button)
+				{
+					button->SetPosition(button->X, button->Y + dy);
+				}
+			}
+		}
+		stackBottom = targetY;
+	}
+	this->Visible = anyLocal;
 }
 
 void SkillUIManager::Update()
 {
 	++SkillPerf::Frames;
 	this->FlushReports();
-	if (this->GlobalNeedsRebuild)
+	if (!this->GlobalIndexInitialized || this->GlobalRefreshRequested)
 	{
-		Debug::Log("[GlobalTrace] ui frame=%llu selected=%d needs=1 registered=%d\n",
-			static_cast<unsigned long long>(SkillPerf::Frames),
-			static_cast<int>(this->SelectedUnits.size()),
-			this->GlobalSetsRegistered ? 1 : 0);
+		this->GlobalRefreshRequested = false;
+		this->RefreshGlobalCandidates();
+		this->LocalRefreshRequested = true;
 	}
-	this->UpdateGlobalPanel();
 	if (SkillPerf::Frames % 100 == 0)
 	{
 		Debug::Log("[Perf] frame=%llu selScan=%llu statusCalls=%llu statusTicks=%llu panelBuilds=%llu anyCalls=%llu anyUnits=%llu globalRebuilds=%llu globalUnits=%llu statusUs=%llu uiUs=%llu drawUs=%llu\n",
@@ -2799,8 +2873,9 @@ void SkillUIManager::Update()
 	}
 	const int selectedNow = static_cast<int>(currentUnits.size());
 	TechnoClass* firstNow = currentUnits.empty() ? nullptr : currentUnits.front();
-	if (currentUnits != this->SelectedUnits
-		|| selectedNow != this->LastSelectedCount)
+	bool selectionChanged = currentUnits != this->SelectedUnits
+		|| selectedNow != this->LastSelectedCount;
+	if (selectionChanged)
 	{
 		const int oldSelectedCount = static_cast<int>(this->SelectedUnits.size());
 		this->LastSelectedCount = selectedNow;
@@ -2861,9 +2936,8 @@ void SkillUIManager::Update()
 		}
 		else
 		{
-			this->UnitDirty = true;
+			this->LocalRefreshRequested = true;
 			RequestGlobalRebuild();
-			this->ContributionsDirty = true;
 			this->ActiveOverrides.clear();
 		}
 			if (this->Targeting || this->PlacementMode)
@@ -3037,354 +3111,69 @@ void SkillUIManager::Update()
 		}
 		MouseClass::Instance->UpdateCursor(cursor, false);
 	}
-	if (GetAsyncKeyState(this->GroupSwitchKey) & 0x8000)
+	static bool focusWasDown = false;
+	const bool focusDown = (GetAsyncKeyState(this->FocusKey) & 0x8000) != 0;
+	if (focusDown && !focusWasDown)
 	{
-		this->UnitDirty = true;
+		this->FocusCycleRequested = true;
 	}
+	focusWasDown = focusDown;
 
-	const bool rebuildUnit = this->UnitDirty;
-	this->UnitDirty = false;
-	if (!rebuildUnit)
+	const bool localRefresh = selectionChanged || this->LocalRefreshRequested;
+	this->LocalRefreshRequested = false;
+	if (!localRefresh && !this->FocusCycleRequested)
 	{
 		return;
 	}
-	struct CasterGroup
+	if (this->FocusCycleRequested && !localRefresh)
 	{
-		TechnoTypeClass* Type;
-		std::vector<TechnoClass*> Units;
-	};
-
-	int selectedCount = 0;
-	std::vector<CasterGroup> groups{};
-	for (int i = 0; i < ObjectClass::CurrentObjects->Count; ++i)
-	{
-		TechnoClass* techno = abstract_cast<TechnoClass*>(ObjectClass::CurrentObjects->GetItem(i));
-		if (!techno || !techno->IsAlive || techno->InLimbo)
+		this->CycleFocus();
+		this->FocusCycleRequested = false;
+		for (const SkillPanel& panel : this->Panels)
 		{
-			continue;
-		}
-
-		TechnoTypeClass* type = techno->GetTechnoType();
-		if (!type)
-		{
-			continue;
-		}
-
-		TechnoExt::ExtData* skillExt = TechnoExt::ExtMap.Find(techno);
-		SkillStatus* skillStatus = skillExt ? skillExt->GetScript<SkillStatus>() : nullptr;
-		if (!skillStatus || !skillStatus->HasAnySkill())
-		{
-			continue;
-		}
-
-		++selectedCount;
-		auto it = std::find_if(groups.begin(), groups.end(),
-			[type](const CasterGroup& group) { return group.Type == type; });
-		if (it == groups.end())
-		{
-			groups.push_back(CasterGroup{ type, { techno } });
-		}
-		else
-		{
-			it->Units.push_back(techno);
-		}
-	}
-
-	if (groups.empty())
-	{
-		this->Hide();
-		return;
-	}
-
-	int activeGroup = 0;
-	for (int i = 0; i < static_cast<int>(groups.size()); ++i)
-	{
-		if (groups[i].Type == this->ActiveGroupType)
-		{
-			activeGroup = i;
-			break;
-		}
-	}
-
-	static bool switchWasDown = false;
-	const bool switchDown = (GetAsyncKeyState(this->GroupSwitchKey) & 0x8000) != 0;
-	if (switchDown && !switchWasDown && groups.size() > 1)
-	{
-		activeGroup = (activeGroup + 1) % static_cast<int>(groups.size());
-		this->ActiveGroupType = groups[activeGroup].Type;
-		this->ActiveOverrides.clear();
-		}
-	switchWasDown = switchDown;
-
-	if (this->ActiveGroupType != groups[activeGroup].Type)
-	{
-		this->ActiveOverrides.clear();
-		}
-	this->ActiveGroupType = groups[activeGroup].Type;
-	this->ActiveUnits = groups[activeGroup].Units;
-	TechnoClass* subject = this->ActiveUnits.front();
-
-	if (subject != this->Subject)
-	{
-		this->ActiveOverrides.clear();
-		}
-
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(subject);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-	if (!status)
-	{
-		this->Hide();
-		return;
-	}
-
-	TechnoTypeExt::TypeData* typeData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(subject->GetTechnoType());
-	const std::vector<std::string> grantedSets = status->GetGrantedCommandSets();
-
-	CommandSetData* set = nullptr;
-	if (!set)
-	{
-		std::vector<std::string> candidateIds{};
-		for (TechnoClass* unit : this->ActiveUnits)
-		{
-			if (!unit)
+			if (panel.Group == this->FocusedGroup && panel.Subject)
 			{
-				continue;
-			}
-			TechnoTypeExt::TypeData* unitTypeData =
-				GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
-			if (unitTypeData)
-			{
-				for (const std::string& id : unitTypeData->CommandSets)
-				{
-					if (std::find(candidateIds.begin(), candidateIds.end(), id) == candidateIds.end())
-					{
-						candidateIds.push_back(id);
-					}
-				}
-			}
-			TechnoExt::ExtData* unitExt = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
-			if (unitStatus)
-			{
-				for (const std::string& id : unitStatus->GetGrantedCommandSets())
-				{
-					if (std::find(candidateIds.begin(), candidateIds.end(), id) == candidateIds.end())
-					{
-						candidateIds.push_back(id);
-					}
-				}
-			}
-		}
-		for (const std::string& id : this->ActiveOverrides)
-		{
-			if (std::find(candidateIds.begin(), candidateIds.end(), id) == candidateIds.end())
-			{
-				candidateIds.push_back(id);
-			}
-		}
-		for (const std::string& id : candidateIds)
-		{
-			CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
-			if (!candidate || candidate->IsGlobal || !candidate->Type.empty())
-			{
-				continue;
-			}
-			if (!set || candidate->Priority > set->Priority)
-			{
-				set = candidate;
-			}
-		}
-	}
-
-	if (!set)
-	{
-		static CommandSetData fallback{};
-		fallback.ID = "__DefaultUnitSet";
-		fallback.Layout = CommandLayout::Grid;
-		fallback.ScreenAnchor = "BottomRight";
-		fallback.X = -8;
-		fallback.Y = -8;
-		fallback.ButtonWidth = 60;
-		fallback.ButtonHeight = 48;
-		fallback.Columns = 1;
-		fallback.Rows = 1;
-		fallback.Spacing = 4;
-		set = &fallback;
-	}
-
-	if (!set->IsGlobal
-		&& uppercase(set->VisibleSelection) == "SINGLE"
-		&& selectedCount != 1)
-	{
-		this->Hide();
-		return;
-	}
-
-	std::vector<TechnoClass*> panelUnits = this->ActiveUnits;
-	Debug::Log("[PanelSet] set=%s group=%s priority=%d selected=%d overrides=%d\n",
-		set->ID.c_str(), set->Group.c_str(), set->Priority,
-		static_cast<int>(panelUnits.size()),
-		static_cast<int>(this->ActiveOverrides.size()));
-	this->RefreshPanel(this->UnitPanel, set, status, subject, panelUnits);
-
-	struct TypedPanelCandidate
-	{
-		std::string Group;
-		CommandSetData* Set = nullptr;
-		std::vector<TechnoClass*> Units;
-	};
-	std::vector<TypedPanelCandidate> typedSets{};
-
-	auto addTypedCandidate = [&](CommandSetData* candidate,
-		TechnoClass* unit, const std::vector<TechnoClass*>& unitScope)
-	{
-		if (!candidate || candidate->IsGlobal || candidate->Group.empty())
-		{
-			return;
-		}
-		auto found = std::find_if(typedSets.begin(), typedSets.end(),
-			[&](const TypedPanelCandidate& entry) { return entry.Group == candidate->Group; });
-		if (found == typedSets.end())
-		{
-			typedSets.push_back(TypedPanelCandidate{ candidate->Group, candidate, unitScope });
-			return;
-		}
-		for (TechnoClass* scopeUnit : unitScope)
-		{
-			if (scopeUnit
-				&& std::find(found->Units.begin(), found->Units.end(), scopeUnit) == found->Units.end())
-			{
-				found->Units.push_back(scopeUnit);
-			}
-		}
-		if (candidate->Priority > found->Set->Priority
-			|| (candidate->Priority == found->Set->Priority
-				&& candidate->Combine && !found->Set->Combine))
-		{
-			if (candidate->Priority == found->Set->Priority)
-			{
-				Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
-					candidate->Group.c_str(), candidate->ID.c_str(),
-					found->Set->ID.c_str(), candidate->Priority,
-					candidate->Combine ? 1 : 0, found->Set->Combine ? 1 : 0);
-			}
-			found->Set = candidate;
-		}
-		else if (candidate->Priority == found->Set->Priority)
-		{
-			Debug::Log("[SkillGroup] conflict group=%s keep=%s drop=%s priority=%d combine=%d/%d\n",
-				candidate->Group.c_str(), found->Set->ID.c_str(),
-				candidate->ID.c_str(), candidate->Priority,
-				found->Set->Combine ? 1 : 0, candidate->Combine ? 1 : 0);
-		}
-	};
-
-	for (const CasterGroup& casterGroup : groups)
-	{
-		for (TechnoClass* unit : casterGroup.Units)
-		{
-			if (!unit)
-			{
-				continue;
-			}
-			std::vector<std::string> ids{};
-			TechnoTypeExt::TypeData* unitTypeData =
-				GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
-			if (unitTypeData)
-			{
-				ids.insert(ids.end(), unitTypeData->CommandSets.begin(), unitTypeData->CommandSets.end());
-			}
-			TechnoExt::ExtData* unitExt = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
-			if (unitStatus)
-			{
-				const auto granted = unitStatus->GetGrantedCommandSets();
-				ids.insert(ids.end(), granted.begin(), granted.end());
-			}
-			for (const std::string& id : ids)
-			{
-				CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
-				addTypedCandidate(candidate, unit, { unit });
-			}
-		}
-	}
-
-	for (const std::string& id : this->ActiveOverrides)
-	{
-		CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
-		addTypedCandidate(candidate, nullptr, this->ActiveUnits);
-	}
-
-	for (const TypedPanelCandidate& candidate : typedSets)
-	{
-		SkillPanel* panel = nullptr;
-		for (SkillPanel& existing : this->TypedPanels)
-		{
-			if (existing.Type == candidate.Group)
-			{
-				panel = &existing;
+				this->Subject = panel.Subject;
 				break;
 			}
 		}
-		if (!panel && this->TypedPanels.size() < 16)
-		{
-			this->TypedPanels.emplace_back();
-			panel = &this->TypedPanels.back();
-			panel->Type = candidate.Group;
-			this->EnsureDynamicPanel(*panel);
-		}
-		if (panel)
-		{
-			this->RefreshPanel(*panel, candidate.Set, status, subject, candidate.Units);
-		}
+		return;
 	}
-	for (SkillPanel& panel : this->TypedPanels)
+	if (this->FocusCycleRequested)
 	{
-		const bool active = std::any_of(typedSets.begin(), typedSets.end(),
-			[&](const TypedPanelCandidate& entry) { return entry.Group == panel.Type; });
-		if (!active)
-		{
-			this->ClearPanel(panel);
-		}
+		this->LocalRefreshRequested = true;
 	}
 
-	const RectangleStruct& layoutView = DSurface::ViewBounds.get();
-	int stackBottom = (this->UnitPanel.Bar && !this->UnitPanel.Bar->Disabled)
-		? this->UnitPanel.Bar->Y
-		: layoutView.Y + layoutView.Height - 8;
-	for (SkillPanel& panel : this->TypedPanels)
+	std::vector<TechnoClass*> panelUnits{};
+	for (TechnoClass* unit : this->SelectedUnits)
 	{
-		if (!panel.Bar || panel.Bar->Disabled || !panel.Set)
+		if (!unit)
 		{
 			continue;
 		}
-		const bool overlayUnit = panel.Type == "UNIT"
-			&& this->UnitPanel.Bar && !this->UnitPanel.Bar->Disabled;
-		const int targetX = overlayUnit ? this->UnitPanel.Bar->X : panel.Bar->X;
-		const int targetY = overlayUnit
-			? this->UnitPanel.Bar->Y
-			: std::max(layoutView.Y, stackBottom - panel.Bar->Height - this->Spacing);
-		const int dx = targetX - panel.Bar->X;
-		const int dy = targetY - panel.Bar->Y;
-		if (dx != 0 || dy != 0)
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status && status->HasAnySkill())
 		{
-			panel.Bar->SetPosition(targetX, targetY);
-			for (SkillButton* button : panel.Buttons)
-			{
-				if (button && button->Button)
-				{
-					button->SetPosition(button->X + dx, button->Y + dy);
-				}
-			}
-		}
-		if (!overlayUnit)
-		{
-			stackBottom = targetY;
+			panelUnits.push_back(unit);
 		}
 	}
 
-	this->Subject = subject;
-	this->Visible = true;
+	std::vector<PanelCandidate> candidates = this->GlobalCandidates;
+	this->Subject = panelUnits.empty()
+		? (this->SelectedUnits.empty() ? nullptr : this->SelectedUnits.front())
+		: panelUnits.front();
+
+	this->CollectCandidates(panelUnits, false, candidates);
+	for (const std::string& id : this->ActiveOverrides)
+	{
+		CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
+		if (set && !set->IsGlobal)
+		{
+			this->AddCandidate(candidates, set, panelUnits, false);
+		}
+	}
+	this->ApplyCandidates(candidates);
 }
 
 void SkillUIManager::OnButtonClick(SkillButton* button)
@@ -3411,27 +3200,23 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 
 	const bool overrideUnits = button->GlobalPanel || !button->Units.empty();
 	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
-	const std::vector<TechnoClass*> savedActive = this->ActiveUnits;
 	if (overrideUnits)
 	{
 		this->SelectedUnits = button->Units;
-		this->ActiveUnits = button->Units;
 	}
 	struct UnitRestore
 	{
 		SkillUIManager* Manager;
 		bool Active;
 		std::vector<TechnoClass*> Selected;
-		std::vector<TechnoClass*> Units;
 		~UnitRestore()
 		{
 			if (Active)
 			{
 				Manager->SelectedUnits = Selected;
-				Manager->ActiveUnits = Units;
-			}
+				}
 		}
-	} restore{ this, overrideUnits, savedSelected, savedActive };
+	} restore{ this, overrideUnits, savedSelected };
 
 	switch (button->Button->Action)
 	{
@@ -3463,7 +3248,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 	if (skill && skill->Type == SkillType::Production)
 	{
 		const std::vector<TechnoClass*>& prodUnits =
-			this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+			this->SelectedUnits;
 		std::vector<SkillStatus*> statuses{};
 		for (TechnoClass* unit : prodUnits)
 		{
@@ -3524,20 +3309,21 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				continue;
 			}
 			const uint64_t nextSkill = status->TakeReadyNextSkill(button->Button->SkillId);
-				status->SetPendingReadyProduction(button->Button->SkillId);
+			status->SetPendingReadyProduction(button->Button->SkillId);
+			if (skill->ProductionMode == SkillProductionMode::Building)
+			{
+				this->BeginPlacement(button->Button->SkillId);
+				return;
+			}
 			if (nextSkill)
 			{
 				const SkillTypeData* next = SkillTypeRegistry::Get(nextSkill);
 				if (next)
 				{
 					const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
-					const std::vector<TechnoClass*> savedActive = this->ActiveUnits;
-					const std::vector<TechnoClass*> allCasters = prodUnits;
-					this->SelectedUnits.clear();
-					this->ActiveUnits = allCasters;
+					this->SelectedUnits = prodUnits;
 					this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2, true);
 					this->SelectedUnits = savedSelected;
-					this->ActiveUnits = savedActive;
 					return;
 				}
 			}
@@ -3602,7 +3388,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 	}
 
 	const std::vector<TechnoClass*>& castUnits =
-		this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+		this->SelectedUnits;
 	for (TechnoClass* unit : castUnits)
 	{
 		if (!unit)
@@ -3648,27 +3434,23 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 
 	const bool overrideUnits = button->GlobalPanel || !button->Units.empty();
 	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
-	const std::vector<TechnoClass*> savedActive = this->ActiveUnits;
 	if (overrideUnits)
 	{
 		this->SelectedUnits = button->Units;
-		this->ActiveUnits = button->Units;
 	}
 	struct UnitRestore
 	{
 		SkillUIManager* Manager;
 		bool Active;
 		std::vector<TechnoClass*> Selected;
-		std::vector<TechnoClass*> Units;
 		~UnitRestore()
 		{
 			if (Active)
 			{
 				Manager->SelectedUnits = Selected;
-				Manager->ActiveUnits = Units;
-			}
+				}
 		}
-	} restore{ this, overrideUnits, savedSelected, savedActive };
+	} restore{ this, overrideUnits, savedSelected };
 
 	const SkillTypeData* skill = SkillTypeRegistry::Get(button->Button->SkillId);
 	if (skill && skill->Type == SkillType::Production)
@@ -3689,7 +3471,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 		};
 
 		const std::vector<TechnoClass*>& units =
-			this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+			this->SelectedUnits;
 		if (units.empty())
 		{
 			collect(this->Subject);
@@ -3829,7 +3611,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 	};
 
 	const std::vector<TechnoClass*>& autoUnits =
-		this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+		this->SelectedUnits;
 	if (autoUnits.empty())
 	{
 		collect(this->Subject);
@@ -3867,13 +3649,13 @@ void SkillUIManager::OpenSet(const std::string& id)
 	}
 	Debug::Log("[SkillSet] open id=%s overrides=%d\n",
 		id.c_str(), static_cast<int>(this->ActiveOverrides.size()));
-	this->UnitDirty = true;
+	this->LocalRefreshRequested = true;
 }
 
 void SkillUIManager::Cancel()
 {
 	this->ActiveOverrides.clear();
-	this->UnitDirty = true;
+	this->LocalRefreshRequested = true;
 }
 
 void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster)
@@ -3885,7 +3667,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 	}
 
 	this->TargetingPool.clear();
-	const std::vector<TechnoClass*>& candidates = this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+	const std::vector<TechnoClass*>& candidates = this->SelectedUnits;
 	for (TechnoClass* unit : candidates)
 	{
 		if (!unit)
@@ -3973,7 +3755,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 	}
 	else
 	{
-		candidates = this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+		candidates = this->SelectedUnits;
 	}
 	for (TechnoClass* unit : candidates)
 	{
@@ -4563,7 +4345,7 @@ void SkillUIManager::DrawRangeCircles()
 	{
 		skill = SkillTypeRegistry::Get(this->CurrentButton->Button->SkillId);
 		const std::vector<TechnoClass*>& rangeUnits =
-			this->SelectedUnits.empty() ? this->ActiveUnits : this->SelectedUnits;
+			this->SelectedUnits;
 		for (TechnoClass* unit : rangeUnits)
 		{
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
@@ -5282,13 +5064,13 @@ void SkillUIManager::Back()
 {
 	if (this->ActiveOverrides.empty())
 	{
-		this->UnitDirty = true;
+		this->LocalRefreshRequested = true;
 		return;
 	}
 	Debug::Log("[SkillSet] back overrides=%d\n",
 		static_cast<int>(this->ActiveOverrides.size()));
 	this->ActiveOverrides.pop_back();
-	this->UnitDirty = true;
+	this->LocalRefreshRequested = true;
 }
 
 bool SkillUIManager::IsMouseOver() const
@@ -5305,28 +5087,13 @@ bool SkillUIManager::IsMouseOver() const
 		return false;
 	}
 
-	if (this->Visible && this->UnitPanel.Bar
-		&& point.X >= this->BarX && point.X < this->BarX + this->BarW
-		&& point.Y >= this->BarY && point.Y < this->BarY + this->BarH)
+	for (const SkillPanel& panel : this->Panels)
 	{
-		return true;
-	}
-
-
-	for (const SkillPanel& panel : this->TypedPanels)
-	{
-		if (panel.Bar && !panel.Bar->Disabled
-			&& point.X >= panel.Bar->X
-			&& point.X < panel.Bar->X + panel.Bar->Width
-			&& point.Y >= panel.Bar->Y
-			&& point.Y < panel.Bar->Y + panel.Bar->Height)
+		if (!panel.Global && !this->FocusedGroup.empty()
+			&& panel.Group != this->FocusedGroup)
 		{
-			return true;
+			continue;
 		}
-	}
-
-	for (const SkillPanel& panel : this->GlobalPanels)
-	{
 		if (panel.Bar && !panel.Bar->Disabled
 			&& point.X >= panel.Bar->X
 			&& point.X < panel.Bar->X + panel.Bar->Width

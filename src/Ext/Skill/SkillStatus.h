@@ -254,6 +254,8 @@ public:
 	int LastKnownBalance = -1;
 	int LastKnownAmmo = -2;
 	int AutoCastEnabledCount = 0;
+	HouseClass* LastOwner = nullptr;
+	bool LastLimbo = false;
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	bool RuntimesInitialized = false;
 	bool Idle = false;

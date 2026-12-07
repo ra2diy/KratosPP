@@ -109,18 +109,12 @@ struct SkillContribution
 	int ProductionDuration = 0;
 };
 
-enum class PanelKind
-{
-	Unit,
-	Local,
-	Global
-};
-
 struct SkillPanel
 {
 	uint64_t Id = 0;
-	PanelKind Kind = PanelKind::Unit;
-	std::string Type{};
+	std::string Group{};
+	bool Global = false;
+	bool Attached = false;
 	CommandSetData* Set = nullptr;
 	SkillBar* Bar = nullptr;
 	std::vector<SkillButton*> Buttons{};
@@ -130,98 +124,15 @@ struct SkillPanel
 	std::unordered_map<uint64_t, SkillAggregate> Aggregates{};
 };
 
-class PanelView
+// Panel identity is Group only. Global/Attached are candidate attributes,
+// not part of the identity key; one active panel exists per Group.
+struct PanelCandidate
 {
-public:
-	using BaseIterator = std::list<SkillPanel>::iterator;
-
-	class iterator
-	{
-	public:
-		iterator(BaseIterator it, BaseIterator end, PanelKind kind)
-			: It(it), End(end), Kind(kind)
-		{
-			Skip();
-		}
-		SkillPanel& operator*() const { return *It; }
-		SkillPanel* operator->() const { return &*It; }
-		iterator& operator++() { ++It; Skip(); return *this; }
-		bool operator!=(const iterator& other) const { return It != other.It; }
-	private:
-		void Skip()
-		{
-			while (It != End && It->Kind != Kind)
-			{
-				++It;
-			}
-		}
-		BaseIterator It;
-		BaseIterator End;
-		PanelKind Kind;
-	};
-
-	PanelView(std::list<SkillPanel>& master, PanelKind kind)
-		: Master(master), Kind(kind)
-	{
-	}
-
-	iterator begin() const { return iterator(Master.begin(), Master.end(), Kind); }
-	iterator end() const { return iterator(Master.end(), Master.end(), Kind); }
-	size_t size() const
-	{
-		return static_cast<size_t>(std::count_if(Master.begin(), Master.end(),
-			[&](const SkillPanel& panel) { return panel.Kind == Kind; }));
-	}
-	bool empty() const { return size() == 0; }
-	void reserve(size_t) {}
-	void clear()
-	{
-		Master.erase(std::remove_if(Master.begin(), Master.end(),
-			[&](const SkillPanel& panel) { return panel.Kind == Kind; }), Master.end());
-	}
-	SkillPanel& emplace_back()
-	{
-		Master.emplace_back();
-		Master.back().Kind = Kind;
-		return Master.back();
-	}
-	SkillPanel& back()
-	{
-		for (auto it = Master.rbegin(); it != Master.rend(); ++it)
-		{
-			if (it->Kind == Kind)
-			{
-				return *it;
-			}
-		}
-		return UnitPanelFallback();
-	}
-	SkillPanel& operator[](size_t index)
-	{
-		size_t current = 0;
-		for (SkillPanel& panel : Master)
-		{
-			if (panel.Kind != Kind)
-			{
-				continue;
-			}
-			if (current++ == index)
-			{
-				return panel;
-			}
-		}
-		return UnitPanelFallback();
-	}
-
-private:
-	static SkillPanel& UnitPanelFallback()
-	{
-		static SkillPanel fallback{};
-		return fallback;
-	}
-
-	std::list<SkillPanel>& Master;
-	PanelKind Kind;
+	std::string Group{};
+	CommandSetData* Set = nullptr;
+	std::vector<TechnoClass*> Units{};
+	bool Global = false;
+	bool Attached = false;
 };
 
 struct SkillUiPendingReport
@@ -243,7 +154,17 @@ public:
 	void InitClear();
 	void InitIO();
 	void Update();
-	void UpdateGlobalPanel();
+	void RefreshGlobalCandidates();
+	void AddCandidate(std::vector<PanelCandidate>& candidates,
+		CommandSetData* set, const std::vector<TechnoClass*>& units, bool attached);
+	void CollectCandidates(const std::vector<TechnoClass*>& units, bool global,
+		std::vector<PanelCandidate>& candidates);
+	static void RegisterGlobalUnit(TechnoClass* unit);
+	static void UnregisterGlobalUnit(TechnoClass* unit);
+	void ApplyCandidates(const std::vector<PanelCandidate>& candidates);
+	void EnsureFocus();
+	void CycleFocus();
+	void ReleasePanelButtons(SkillPanel& panel);
 	void RefreshHoverButton();
 	void ProcessHotkeys();
 	void ValidateActiveSkill();
@@ -290,21 +211,23 @@ public:
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);
 
 	std::list<SkillPanel> Panels{};
-	PanelView TypedPanels{ Panels, PanelKind::Local };
-	PanelView GlobalPanels{ Panels, PanelKind::Global };
-	SkillPanel& UnitPanel = Panels.emplace_back();
+	std::vector<PanelCandidate> GlobalCandidates{};
+	std::vector<TechnoClass*> GlobalUnits{};
 	std::vector<std::string> ActiveOverrides{};
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsRegistered = false;
-	bool GlobalNeedsRebuild = true;
-	bool UnitDirty = true;
+	bool GlobalIndexInitialized = false;
+	bool GlobalRefreshRequested = false;
+	bool LocalRefreshRequested = false;
+	bool FocusCycleRequested = false;
+	std::string FocusedGroup{};
+	int FocusedPriority = 0;
+	int FocusKey = 0xC0;
 	TechnoClass* LastSelectedSubject = nullptr;
 	int LastSelectedCount = -1;
 
 	bool Visible = false;
 	TechnoClass* Subject = nullptr;
-	TechnoTypeClass* ActiveGroupType = nullptr;
-	std::vector<TechnoClass*> ActiveUnits{};
 	std::vector<TechnoClass*> SelectedUnits{};
 	bool Targeting = false;
 	bool PlacementMode = false;
@@ -325,12 +248,7 @@ public:
 	int ButtonHeight = 48;
 	int Spacing = 4;
 	int MaxSlots = 32;
-	int GroupSwitchKey = 0xC0; // VK_OEM_3 (~/`)
 
-	int BarX = 0;
-	int BarY = 0;
-	int BarW = 0;
-	int BarH = 0;
 
 private:
 	friend class SkillButton;
@@ -358,5 +276,4 @@ private:
 		std::unordered_map<uint64_t, std::vector<SubscriptionRef>>> Subscriptions{};
 	std::vector<SkillUiPendingReport> PendingReports{};
 	uint64_t NextPanelId = 1;
-	bool ContributionsDirty = true;
 };

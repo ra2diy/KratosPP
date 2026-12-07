@@ -106,7 +106,6 @@ struct CommandSetData
 	bool DarkenLoaded = false;
 
 	std::string VisibleSelection{ "Any" };
-	std::string Type{};
 	std::string Group{};
 	bool Combine = false;
 

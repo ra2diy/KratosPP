@@ -221,9 +221,11 @@ void SkillStatus::Awake()
 		CounterChange::Subscribe(&SkillStatus::OnCounterChanged);
 	}
 	this->EnsureAmmoInitialized();
+	this->LastOwner = this->pTechno ? this->pTechno->Owner : nullptr;
+	this->LastLimbo = this->pTechno ? this->pTechno->InLimbo : false;
+	SkillUIManager::RegisterGlobalUnit(this->pTechno);
 	SkillUIManager::RequestGlobalRebuild();
-	Debug::Log("[GlobalTrace] awake unit=%p type=%s\n", this->pTechno,
-		this->pTechno && this->pTechno->GetTechnoType() ? this->pTechno->GetTechnoType()->ID : "none");
+
 	Debug::Log("[SkillUnit] type=%s unique=%d health=%d ammo=%d\n",
 		this->pTechno && this->pTechno->GetTechnoType()
 			? this->pTechno->GetTechnoType()->ID : "none",
@@ -237,6 +239,17 @@ void SkillStatus::Awake()
 void SkillStatus::OnUpdate()
 {
 	++SkillPerf::StatusUpdateCalls;
+	if (this->pTechno)
+	{
+		HouseClass* owner = this->pTechno->Owner;
+		const bool limbo = this->pTechno->InLimbo;
+		if (owner != this->LastOwner || limbo != this->LastLimbo)
+		{
+			this->LastOwner = owner;
+			this->LastLimbo = limbo;
+			SkillUIManager::RequestGlobalRebuild();
+		}
+	}
 	const auto perfStart = std::chrono::steady_clock::now();
 	auto perfFinish = [&]()
 	{
@@ -720,8 +733,8 @@ void SkillStatus::OnRemove()
 	{
 		SkillUIManager::EnqueueLifecycle(this->pTechno, "remove");
 	}
+	SkillUIManager::UnregisterGlobalUnit(this->pTechno);
 	SkillUIManager::RequestGlobalRebuild();
-	Debug::Log("[GlobalTrace] remove unit=%p\n", this->pTechno);
 	SkillUIManager::Instance.RemoveUnit(this->pTechno);
 	TechnoScript::OnRemove();
 }
@@ -1514,7 +1527,7 @@ bool SkillStatus::TryStartClearingFootprint(uint64_t skillId, const CellStruct& 
 	{
 		return false;
 	}
-		
+
 if (it != this->Productions.end() && it->second.ClearingPlace)
 	{
 		return true;
