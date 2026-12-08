@@ -3117,30 +3117,96 @@ void SkillStatus::ApplyEngineerBuildingEffect(BuildingClass* building, HouseClas
 		return;
 	}
 
-	const bool friendly = building->Owner == newOwner
-		|| building->Owner->IsAlliedWith(newOwner);
-	Debug::Log("[SkillEngineer] enter building=%s owner=%s newOwner=%s friendly=%d capturable=%d needsEngineer=%d\n",
+	const bool neutral = building->Owner->IsNeutral();
+	const bool friendly = !neutral
+		&& (building->Owner == newOwner
+			|| building->Owner->IsAlliedWith(newOwner));
+	Debug::Log("[SkillEngineer] enter building=%s owner=%s newOwner=%s friendly=%d neutral=%d capturable=%d needsEngineer=%d\n",
 		building->Type->ID, building->Owner->get_ID(), newOwner->get_ID(),
-		friendly ? 1 : 0,
+		friendly ? 1 : 0, neutral ? 1 : 0,
 		building->Type->Capturable ? 1 : 0,
 		building->Type->NeedsEngineer ? 1 : 0);
-	if (friendly)
+
+	auto repairBuilding = [&]()
 	{
-		// The original engineer path repairs friendly buildings instead of
-		// changing ownership. Use the same BuildingClass vtable slot.
+		// Original engineer repair path: same BuildingClass vtable slot used
+		// for friendly repair.
 		using RepairFn = void(__thiscall*)(BuildingClass*);
 		void** vtable = *reinterpret_cast<void***>(building);
 		RepairFn repair = reinterpret_cast<RepairFn>(vtable[0x40C / sizeof(void*)]);
-		if (repair)
+		if (!repair)
 		{
-			Debug::Log("[SkillEngineer] repair before type=%s owner=%s health=%d/%d\n",
-				building->Type->ID, building->Owner->get_ID(),
-				building->Health, building->Type->Strength);
-			repair(building);
-			Debug::Log("[SkillEngineer] repair after type=%s owner=%s health=%d/%d\n",
-				building->Type->ID, building->Owner->get_ID(),
-				building->Health, building->Type->Strength);
+			return;
 		}
+		Debug::Log("[SkillEngineer] repair before type=%s owner=%s health=%d/%d\n",
+			building->Type->ID, building->Owner->get_ID(),
+			building->Health, building->Type->Strength);
+		repair(building);
+		building->ToggleDamagedAnims(building->Health < building->Type->Strength);
+		if (building->Health >= building->Type->Strength)
+		{
+			for (AnimClass*& fire : building->DamageFireAnims)
+			{
+				if (fire)
+				{
+					fire->TimeToDie = true;
+				}
+			}
+			building->RequiresDamageFires = false;
+
+			if (AnimClass* activeTwo = building->GetAnim(BuildingAnimSlot::ActiveTwo))
+			{
+				activeTwo->TimeToDie = true;
+			}
+
+			auto stopParticle = [](ParticleSystemClass*& system)
+			{
+				if (system)
+				{
+					system->TimeToDie = true;
+				}
+			};
+			stopParticle(building->DamageParticleSystem);
+			stopParticle(building->FireParticleSystem);
+			stopParticle(building->SparkParticleSystem);
+
+			if (RulesClass::Instance)
+			{
+				const CoordStruct& center = building->Location;
+				for (AnimClass* anim : *AnimClass::Array)
+				{
+					if (!anim || !anim->Type)
+					{
+						continue;
+					}
+					const auto& types = RulesClass::Instance->DamageFireTypes;
+					if (std::find(types.begin(), types.end(), anim->Type) == types.end())
+					{
+						continue;
+					}
+					const CoordStruct& pos = anim->Location;
+					const int dx = pos.X - center.X;
+					const int dy = pos.Y - center.Y;
+					if (anim->OwnerObject != building && dx * dx + dy * dy > 1024 * 1024)
+					{
+						continue;
+					}
+					anim->TimeToDie = true;
+				}
+			}
+		}
+		Debug::Log("[SkillEngineer] repair after type=%s owner=%s health=%d/%d damaged=%d\n",
+			building->Type->ID, building->Owner->get_ID(),
+			building->Health, building->Type->Strength,
+			building->IsDamaged ? 1 : 0);
+	};
+
+	// Friendly and neutral non-capturable buildings are repair targets.
+	// Neutral civilian houses are not Capturable, but original engineers
+	// still repair them to full health.
+	if (friendly || (neutral && !building->Type->Capturable))
+	{
+		repairBuilding();
 		return;
 	}
 
@@ -3151,10 +3217,12 @@ void SkillStatus::ApplyEngineerBuildingEffect(BuildingClass* building, HouseClas
 			building->Type->NeedsEngineer ? 1 : 0);
 		return;
 	}
-	const bool captured = building->SetOwningHouse(newOwner, true);
-	Debug::Log("[SkillEngineer] capture type=%s oldOwner=%s newOwner=%s result=%d capturedFlag=%d\n",
+
+	const bool captured = building->SetOwningHouse(newOwner, false);
+	Debug::Log("[SkillEngineer] capture type=%s oldOwner=%s newOwner=%s result=%d health=%d/%d capturedFlag=%d\n",
 		building->Type->ID, building->Owner->get_ID(), newOwner->get_ID(),
-		captured ? 1 : 0, building->HasBeenCaptured ? 1 : 0);
+		captured ? 1 : 0, building->Health, building->Type->Strength,
+		building->HasBeenCaptured ? 1 : 0);
 }
 
 void SkillStatus::ApplyOwnershipTransfer(TechnoClass* subject, HouseClass* newOwner)

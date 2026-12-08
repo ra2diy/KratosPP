@@ -1,7 +1,12 @@
+param(
+    [ValidateSet('Debug', 'Release')]
+    [string]$Configuration = 'Debug'
+)
+
 $ErrorActionPreference = 'Stop'
 
-$src = 'I:\kratos-skill+UI\output\Release\Kratos.dll'
-$pdb = 'I:\kratos-skill+UI\output\Release\Kratos.pdb'
+$src = "I:\kratos-skill+UI\output\$Configuration\Kratos.dll"
+$pdb = "I:\kratos-skill+UI\output\$Configuration\Kratos.pdb"
 $gameDirs = @('E:\C&C2SC\YurisDeath', 'E:\KratosTest')
 
 Write-Host '[deploy] kill gamemd'
