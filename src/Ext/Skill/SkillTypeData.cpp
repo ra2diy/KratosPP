@@ -149,6 +149,8 @@ namespace
 		{
 			out.OwnerTransfer = SkillOwnerTransfer::ToTarget;
 		}
+		out.KillOccupying = reader->Get(
+			(prefix + "KillOccupying").c_str(), out.KillOccupying);
 		if (!buildingEffect.empty() || !ownerTransfer.empty())
 		{
 			Debug::Log("[SkillParser] stage=%s buildingEffect=%s ownerTransfer=%s\n",

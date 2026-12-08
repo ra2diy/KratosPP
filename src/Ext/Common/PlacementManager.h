@@ -23,6 +23,16 @@ static constexpr CoordStruct INF_SUBCELLS[3] =
 	{  64,  64, 0 }, // Southeast
 };
 
+struct FoundationPreview
+{
+	bool Valid = false;
+	std::vector<CellStruct> Cells{};
+	std::set<CellClass*> BlockedCells{};
+	std::set<BuildingClass*> Buildings{};
+	std::set<FootClass*> Foots{};
+	bool HasOverlay = false;
+};
+
 struct PendingBuildingPlacement
 {
 	BuildingClass* Building = nullptr;
@@ -51,6 +61,12 @@ public:
 	static CellStruct GetHostBuildingAnchor(const BuildingClass* pBuilding);
 
 	static void FinalizeVirtualBuilding(BuildingClass* pBuilding);
+
+	// 预览：不做任何修改，只按 GiftBox ClearFoundation 的同一套收集逻辑
+	// 返回该 Foundation 上会被清理的格子/建筑/单位/Overlay。
+	static bool PreviewFoundation(const BuildingTypeClass* pType,
+		const CoordStruct& location, BuildingClass* pExclude,
+		FoundationPreview& out);
 
 	// 放置建筑，含延迟放置，返回是否成功放置
 	static bool PutBuilding(BuildingClass* pBuilding, const CoordStruct& location, CellClass* pCell,

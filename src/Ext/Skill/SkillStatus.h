@@ -102,15 +102,6 @@ struct SkillChannelingFilter
 	bool KillAll = false;
 };
 
-struct SkillFootprintInfo
-{
-	std::vector<CellStruct> Cells{};
-	std::vector<bool> Hard{};
-	bool AnyHard = false;
-	bool AnySoft = false;
-	bool CanCreate = false;
-};
-
 class SkillStatus : public TechnoScript
 {
 public:
@@ -181,15 +172,10 @@ public:
 	void LogProductionState(const char* tag, uint64_t skillId);
 	bool PlaceProductionAt(uint64_t skillId, const CellStruct& cell);
 	bool RequestPlaceProduction(uint64_t skillId, const CellStruct& cell);
-	bool TryStartClearingFootprint(uint64_t skillId, const CellStruct& cell);
 	uint64_t TakeReadyNextSkill(uint64_t productionSkillId);
 	void SetPendingReadyProduction(uint64_t productionSkillId);
 	void MarkReadyNextConsumed(uint64_t nextSkillId);
 	static bool IsProductionConstruction(const BuildingClass* building);
-	static std::vector<CellStruct> GetFootprintCells(BuildingTypeClass* type,
-		const CellStruct& origin);
-	static SkillFootprintInfo AnalyzeFootprint(BuildingTypeClass* type,
-		const CellStruct& origin, HouseClass* owner);
 	SkillProductionState GetProductionState(uint64_t skillId) const;
 	int GetProductionProgress(uint64_t skillId) const;
 	int GetProductionReadyCount(uint64_t skillId) const;
@@ -222,9 +208,6 @@ public:
 		BuildingClass* PlacedBuilding = nullptr;
 		CellStruct PendingPlaceCell{};
 		bool PendingPlace = false;
-		bool ClearingPlace = false;
-		int ClearTimer = 0;
-		int ClearCheckTimer = 0;
 		uint64_t ReadyNextSkill = 0;
 		int ReadyCount = 0;
 		bool ProducingActive = false;
@@ -275,17 +258,7 @@ public:
 	std::map<uint64_t, ProductionRuntime> Productions{};
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
 	PendingCastData Pending{};
-	bool IssuingClearOrder = false;
-	bool PendingSpawnClear = false;
 	uint64_t PendingReadyProduction = 0;
-	std::vector<FootClass*> SpawnClearUnits{};
-	uint64_t SpawnClearSkill = 0;
-	uint8_t SpawnClearKind = 0;
-	CellStruct SpawnClearCell{};
-	TargetClass SpawnClearTarget{};
-	bool SpawnClearAuto = false;
-	int SpawnClearTimer = 0;
-	int SpawnClearCheck = 0;
 	uint64_t ChainNextSkill = 0;
 	int ChainRemaining = 0;
 	int ChainDelay = 0;
@@ -338,12 +311,12 @@ private:
 		const SkillEffectSettings& settings);
 	void ApplySpawnType(const SkillTypeData* data, const std::string& spawnType,
 		const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady,
-		Mission forceMission = Mission::None);
+		Mission forceMission, bool killOccupying);
 	void InitSpawnTimers(const std::vector<SkillSpawnData>& spawns, std::vector<int>& timers);
 	void TickSpawnTimers(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
-		std::vector<int>& timers, CellStruct cell, bool consumeReady);
+		std::vector<int>& timers, CellStruct cell, bool consumeReady, bool killOccupying);
 	void ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
-		CellStruct cell, bool consumeReady);
+		CellStruct cell, bool consumeReady, bool killOccupying);
 	void ApplyBuildingEffect(const SkillTypeData* data, const SkillStageData& stage,
 		TargetClass target, CellStruct cell);
 	void ApplyEngineerBuildingEffect(BuildingClass* building, HouseClass* newOwner);
@@ -355,7 +328,6 @@ private:
 	void ApplyRemoveEffect(const std::string& effect);
 	void ApplyRemoveEffectsEnd(const SkillStageData& stage);
 	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell);
-	void UpdateSpawnClear();
 	void QueueNext(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target);
 	SkillRuntime MakeRuntime(const SkillTypeData* data, int order) const;
 	SkillRuntime* EnsureRuntime(const SkillTypeData* data);

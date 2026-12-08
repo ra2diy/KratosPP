@@ -5106,83 +5106,273 @@ bool SkillUIManager::IsMouseOver() const
 namespace
 {
 	void DrawFoundationBlockers(BuildingTypeClass* type, CellStruct origin,
-		HouseClass* owner, TacticalClass* tactical, DSurface* surface)
+		HouseClass* owner, TacticalClass* tactical, DSurface* surface, int previewZ)
 	{
+		(void)owner;
 		if (!type || !tactical || !surface)
 		{
 			return;
 		}
-		const SkillFootprintInfo footprint = SkillStatus::AnalyzeFootprint(type, origin, owner);
-		const std::vector<CellStruct>& cells = footprint.Cells;
-		const std::vector<bool>& hard = footprint.Hard;
-		const bool anyHard = footprint.AnyHard;
-		static CellStruct loggedOrigin{ -32768, -32768 };
-		static bool loggedHard = false;
-		if (origin.X != loggedOrigin.X || origin.Y != loggedOrigin.Y || anyHard != loggedHard)
+
+		FoundationPreview preview{};
+		if (!PlacementManager::PreviewFoundation(
+			type, CellClass::Cell2Coord(origin), nullptr, preview))
 		{
-			loggedOrigin = origin;
-			loggedHard = anyHard;
-			Debug::Log("[SkillPreview] footprint type=%s origin=%d,%d cells=%d anyHard=%d\n",
-				type->ID, origin.X, origin.Y,
-				static_cast<int>(cells.size()), anyHard ? 1 : 0);
-			for (size_t i = 0; i < cells.size(); ++i)
+			return;
+		}
+
+		static CellStruct lastLogOrigin{ -32768, -32768 };
+		static std::unordered_set<BuildingClass*> loggedBuildings{};
+		const bool logThisOrigin = origin.X != lastLogOrigin.X || origin.Y != lastLogOrigin.Y;
+		if (logThisOrigin)
+		{
+			lastLogOrigin = origin;
+			for (BuildingClass* building : preview.Buildings)
 			{
-				CellClass* pCell = MapClass::Instance->TryGetCellAt(cells[i]);
-				Debug::Log("[SkillPreview] cell=%d,%d hard=%d land=%d overlay=%d flags=%X\n",
-					cells[i].X, cells[i].Y, hard[i] ? 1 : 0,
-					pCell ? static_cast<int>(pCell->LandType) : -1,
-					pCell ? pCell->OverlayTypeIndex : -1,
-					pCell ? pCell->OccupationFlags : 0);
+				if (!building || !loggedBuildings.insert(building).second
+					|| !building->Type || !building->Type->FoundationData)
+				{
+					continue;
+				}
+				const CellStruct anchor = building->GetMapCoords();
+				const CellStruct again = building->GetMapCoordsAgain();
+				const CoordStruct location = building->Location;
+				const CoordStruct coords = building->GetCoords();
+				const CoordStruct render = building->GetRenderCoords();
+				CellClass* objectCell = building->GetCell();
+				CellClass* objectCellAgain = building->GetCellAgain();
+				CellClass* anchorCell = MapClass::Instance->TryGetCellAt(anchor);
+				const CoordStruct target = building->GetTargetCoords();
+				const CoordStruct objectCellCoords = objectCell
+					? objectCell->GetCellCoords() : CoordStruct{};
+				const CoordStruct objectCellBridge = objectCell
+					? objectCell->GetCoordsWithBridge() : CoordStruct{};
+				const int objectCellFloor = objectCell
+					? objectCell->GetFloorHeight(Point2D::Empty) : -1;
+				const int shapeNumber = building->GetShapeNumber();
+				const int buildingHeight = building->GetHeight();
+				const int buildingZ = building->GetZ();
+				const int typeHeight = building->Type->Height;
+				const int typeOccupyHeight = building->Type->OccupyHeight;
+				const int typeMidPoint = building->Type->MidPoint;
+
+				std::string outsideOffsets{};
+				if (building->Type->FoundationOutside)
+				{
+					for (const CellStruct* p = building->Type->FoundationOutside;
+						p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+					{
+						if (!outsideOffsets.empty())
+						{
+							outsideOffsets += ";";
+						}
+						outsideOffsets += std::to_string(p->X) + "," + std::to_string(p->Y);
+					}
+				}
+
+				std::string offsets{};
+				std::string foundationCells{};
+				for (const CellStruct* p = building->Type->FoundationData;
+					p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+				{
+					if (!offsets.empty())
+					{
+						offsets += ";";
+						foundationCells += ";";
+					}
+					offsets += std::to_string(p->X) + "," + std::to_string(p->Y);
+					foundationCells += std::to_string(anchor.X + p->X) + "," + std::to_string(anchor.Y + p->Y);
+				}
+
+				std::string firstCells{};
+				std::string altCells{};
+				int scannedCells = 0;
+				for (int index = 0; index < MapClass::Instance->MaxNumCells; ++index)
+				{
+					CellClass* pCell = MapClass::Instance->Cells[index];
+					if (!pCell)
+					{
+						continue;
+					}
+					++scannedCells;
+					const CellStruct scan = pCell->MapCoords;
+					bool first = false;
+					for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
+					{
+						if (abstract_cast<BuildingClass*>(object) == building)
+						{
+							first = true;
+							break;
+						}
+					}
+					bool alt = false;
+					for (ObjectClass* object = pCell->AltObject; object; object = object->NextObject)
+					{
+						if (abstract_cast<BuildingClass*>(object) == building)
+						{
+							alt = true;
+							break;
+						}
+					}
+					if (first)
+					{
+						if (!firstCells.empty())
+						{
+							firstCells += ";";
+						}
+						firstCells += std::to_string(scan.X) + "," + std::to_string(scan.Y);
+					}
+					if (alt)
+					{
+						if (!altCells.empty())
+						{
+							altCells += ";";
+						}
+						altCells += std::to_string(scan.X) + "," + std::to_string(scan.Y);
+					}
+				}
+
+				Debug::Log("[Grid] building type=%s ptr=%p owner=%s anchor=%d,%d again=%d,%d location=%d,%d,%d coords=%d,%d,%d render=%d,%d,%d target=%d,%d,%d getHeight=%d getZ=%d typeHeight=%d occupyHeight=%d midPoint=%d fw=%d fh=%d foundation=%d shape=%d ready=%d alive=%d limbo=%d onMap=%d placed=%d bstate=%d qbstate=%d objectCell=%p objectCellXY=%d,%d objectCellCoords=%d,%d,%d objectCellBridge=%d,%d,%d objectCellFloor=%d objectCellAgain=%p objectCellAgainXY=%d,%d anchorCell=%p offsets=%s outside=%s foundation_cells=%s scanned=%d first_cells=%s alt_cells=%s\n",
+					building->Type->ID, static_cast<void*>(building),
+					building->Owner ? building->Owner->get_ID() : "none",
+					anchor.X, anchor.Y, again.X, again.Y,
+					location.X, location.Y, location.Z,
+					coords.X, coords.Y, coords.Z,
+					render.X, render.Y, render.Z,
+					target.X, target.Y, target.Z,
+					buildingHeight, buildingZ,
+					typeHeight, typeOccupyHeight, typeMidPoint,
+					static_cast<int>(building->Type->GetFoundationWidth()),
+					static_cast<int>(building->Type->GetFoundationHeight(false)),
+					static_cast<int>(building->Type->Foundation),
+					shapeNumber, building->IsReadyToCommence ? 1 : 0,
+					building->IsAlive ? 1 : 0, building->InLimbo ? 1 : 0,
+					building->IsOnMap ? 1 : 0, building->ActuallyPlacedOnMap ? 1 : 0,
+					static_cast<int>(building->BState), static_cast<int>(building->QueueBState),
+					static_cast<void*>(objectCell),
+					objectCell ? objectCell->MapCoords.X : -1,
+					objectCell ? objectCell->MapCoords.Y : -1,
+					objectCellCoords.X, objectCellCoords.Y, objectCellCoords.Z,
+					objectCellBridge.X, objectCellBridge.Y, objectCellBridge.Z,
+					objectCellFloor,
+					static_cast<void*>(objectCellAgain),
+					objectCellAgain ? objectCellAgain->MapCoords.X : -1,
+					objectCellAgain ? objectCellAgain->MapCoords.Y : -1,
+					static_cast<void*>(anchorCell),
+					offsets.c_str(), outsideOffsets.c_str(), foundationCells.c_str(),
+					scannedCells, firstCells.c_str(), altCells.c_str());
 			}
 		}
-		ColorStruct red{ 255, 0, 0 };
-		ColorStruct green{ 0, 255, 0 };
-		for (size_t i = 0; i < cells.size(); ++i)
+
+		const ColorStruct red{ 255, 0, 0 };
+		const ColorStruct green{ 0, 255, 0 };
+		const int cornerX[4] = { -128, 128, 128, -128 };
+		const int cornerY[4] = { -128, -128, 128, 128 };
+
+		for (const CellStruct& cell : preview.Cells)
 		{
-			CellClass* pCell = MapClass::Instance->TryGetCellAt(cells[i]);
+			CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
 			if (!pCell)
 			{
 				continue;
 			}
-			ColorStruct* color = hard[i] ? &red : &green;
-			const CoordStruct base = CellClass::Cell2Coord(cells[i]);
-const int cornerX[4] = { -128, 128, 128, -128 };
-const int cornerY[4] = { -128, -128, 128, 128 };
-Point2D pts[4];
-for (int k = 0; k < 4; ++k)
-{
-	CoordStruct corner{ base.X + cornerX[k], base.Y + cornerY[k], base.Z };
-	pts[k] = tactical->CoordsToClient(corner);
-}
-int minY = pts[0].Y;
-int maxY = pts[0].Y;
-for (int k = 1; k < 4; ++k)
-{
-	minY = std::min(minY, pts[k].Y);
-	maxY = std::max(maxY, pts[k].Y);
-}
-std::vector<int> crossings{};
-for (int y = minY; y <= maxY; ++y)
-{
-	crossings.clear();
-	for (int k = 0; k < 4; ++k)
-	{
-		const int n = (k + 1) % 4;
-		if ((pts[k].Y <= y && pts[n].Y > y) || (pts[n].Y <= y && pts[k].Y > y))
-		{
-			const double t = static_cast<double>(y - pts[k].Y) / static_cast<double>(pts[n].Y - pts[k].Y);
-			crossings.push_back(static_cast<int>(pts[k].X + t * (pts[n].X - pts[k].X)));
+			const bool blocked = preview.BlockedCells.find(pCell) != preview.BlockedCells.end();
+			if (blocked && logThisOrigin)
+			{
+				TechnoClass* first = abstract_cast<TechnoClass*>(pCell->FirstObject);
+				TechnoClass* alt = abstract_cast<TechnoClass*>(pCell->AltObject);
+				TechnoClass* content = abstract_cast<TechnoClass*>(pCell->GetContent());
+				const CoordStruct cellCoords = pCell->GetCellCoords();
+				const CoordStruct bridgeCoords = pCell->GetCoordsWithBridge();
+				const int floorHeight = pCell->GetFloorHeight(Point2D::Empty);
+				Debug::Log("[Grid] red cell=%d,%d bridge=%d level=%d height=%d cellZ=%d floor=%d bridgeZ=%d land=%d overlay=%d flags=%X altFlags=%X first=%p firstType=%s alt=%p altType=%s content=%p contentType=%s\n",
+					cell.X, cell.Y, pCell->ContainsBridge() ? 1 : 0,
+					static_cast<int>(pCell->Level), static_cast<int>(pCell->Height),
+					cellCoords.Z, floorHeight, bridgeCoords.Z,
+					static_cast<int>(pCell->LandType), pCell->OverlayTypeIndex,
+					pCell->OccupationFlags, pCell->AltOccupationFlags,
+					static_cast<void*>(pCell->FirstObject),
+					first && first->GetTechnoType() ? first->GetTechnoType()->ID : "none",
+					static_cast<void*>(pCell->AltObject),
+					alt && alt->GetTechnoType() ? alt->GetTechnoType()->ID : "none",
+					static_cast<void*>(pCell->GetContent()),
+					content && content->GetTechnoType() ? content->GetTechnoType()->ID : "none");
+			}
+			ColorStruct color = blocked ? red : green;
+			const CoordStruct base = CellClass::Cell2Coord(cell);
+
+			Point2D pts[4];
+			for (int k = 0; k < 4; ++k)
+			{
+				const CoordStruct corner{
+					base.X + cornerX[k],
+					base.Y + cornerY[k],
+					previewZ };
+				pts[k] = tactical->CoordsToClient(corner);
+			}
+
+			int minY = pts[0].Y;
+			int maxY = pts[0].Y;
+			for (int k = 1; k < 4; ++k)
+			{
+				minY = std::min(minY, pts[k].Y);
+				maxY = std::max(maxY, pts[k].Y);
+			}
+
+			std::vector<int> crossings{};
+			for (int y = minY; y <= maxY; ++y)
+			{
+				crossings.clear();
+				for (int k = 0; k < 4; ++k)
+				{
+					const int n = (k + 1) % 4;
+					if ((pts[k].Y <= y && pts[n].Y > y)
+						|| (pts[n].Y <= y && pts[k].Y > y))
+					{
+						const double t = static_cast<double>(y - pts[k].Y)
+							/ static_cast<double>(pts[n].Y - pts[k].Y);
+						crossings.push_back(static_cast<int>(
+							pts[k].X + t * (pts[n].X - pts[k].X)));
+					}
+				}
+				std::sort(crossings.begin(), crossings.end());
+				for (size_t c = 0; c + 1 < crossings.size(); c += 2)
+				{
+					RectangleStruct row{
+						crossings[c], y,
+						std::max(1, crossings[c + 1] - crossings[c]), 1 };
+					surface->FillRectTrans(&row, &color, 128);
+				}
+			}
 		}
 	}
-	std::sort(crossings.begin(), crossings.end());
-	for (size_t c = 0; c + 1 < crossings.size(); c += 2)
+}
+
+struct ResolvedClick
+{
+	CellStruct Cell{};
+	CoordStruct Location{};
+	bool FromEngine = false;
+};
+
+static ResolvedClick ResolveClickFromMouse(TacticalClass* tactical, const Point2D& mouse)
+{
+	ResolvedClick result{};
+	const RectangleStruct& view = DSurface::ViewBounds.get();
+	Point2D src{ mouse.X - view.X, mouse.Y - view.Y };
+	ObjectClass* target = nullptr;
+	BYTE a5 = 0;
+	BYTE a6 = 0;
+	if (DisplayClass::Instance->ProcessClickCoords(
+		&src, &result.Cell, &result.Location, &target, &a5, &a6))
 	{
-		RectangleStruct row{ crossings[c], y, std::max(1, crossings[c + 1] - crossings[c]), 1 };
-		surface->FillRectTrans(&row, color, 80);
+		result.FromEngine = true;
+		return result;
 	}
-}
-}
-}
+
+	result.Location = tactical->ClientToCoords(mouse);
+	result.Cell = CellClass::Coord2Cell(result.Location);
+	return result;
 }
 
 void SkillUIManager::DrawPlacementPreview()
@@ -5191,9 +5381,9 @@ void SkillUIManager::DrawPlacementPreview()
 	if (previewSkillNow != previewLogSkill)
 	{
 		previewLogSkill = previewSkillNow;
-		Debug::Log("[SkillPreview] enter placement=%d targeting=%d skill=%llu\n",
-			this->PlacementMode ? 1 : 0, this->Targeting ? 1 : 0,
-			static_cast<unsigned long long>(previewSkillNow));
+		// Debug::Log("[SkillPreview] enter placement=%d targeting=%d skill=%llu\n",
+		//	this->PlacementMode ? 1 : 0, this->Targeting ? 1 : 0,
+		//	static_cast<unsigned long long>(previewSkillNow));
 	}
 	if (!this->PlacementMode && !this->Targeting)
 	{
@@ -5235,17 +5425,12 @@ void SkillUIManager::DrawPlacementPreview()
 	TechnoTypeClass* previewType = TechnoTypeClass::Find(buildingType.c_str());
 	BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
 	bool customDrawn = false;
-	if (previewStage)		Debug::Log("[SkillPreview] configured file=%s\n",
-			previewStage->SpawnUnitPreviewSHP.c_str());
 	if (previewStage)
 	{
-		Debug::Log("[SkillPreview] load file=%s\n",
-			previewStage->SpawnUnitPreviewSHP.c_str());		SHPStruct* previewImage = FileSystem::LoadSHPFile(
+		SHPStruct* previewImage = FileSystem::LoadSHPFile(
 			previewStage->SpawnUnitPreviewSHP.c_str());
 		if (!previewImage)
 		{
-			Debug::Log("[SkillPreview] SpawnUnitPreviewSHP [%s] not found\n",
-				previewStage->SpawnUnitPreviewSHP.c_str());
 			return;
 		}
 		WWMouseClass* mouse = WWMouseClass::Instance;
@@ -5260,9 +5445,15 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			return;
 		}
-		const CoordStruct world = tactical->ClientToCoords(mousePoint);
-		const CellStruct cell = CellClass::Coord2Cell(world);
-		CellClass* pCell = MapClass::Instance->GetCellAt(cell);
+		const ResolvedClick click = ResolveClickFromMouse(tactical, mousePoint);
+		CellStruct cell = DisplayClass::Display_ZoneCell.get()
+			+ DisplayClass::Display_ZoneOffset.get();
+		CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+		if (!pCell)
+		{
+			cell = click.Cell;
+			pCell = MapClass::Instance->TryGetCellAt(cell);
+		}
 		if (!pCell)
 		{
 			return;
@@ -5271,7 +5462,8 @@ void SkillUIManager::DrawPlacementPreview()
 		if (type)
 		{
 			// Same anchor as actual placement; custom preview owns its footprint.
-			DrawFoundationBlockers(type, origin, owner, tactical, DSurface::Temp);
+			DrawFoundationBlockers(type, origin, owner, tactical,
+				DSurface::Temp, pCell->GetCellCoords().Z);
 		}
 		const int frames = std::max(1, static_cast<int>(previewImage->Frames));
 		const int low = std::clamp(previewStage->PreviewLow, 0, frames - 1);
@@ -5310,7 +5502,7 @@ void SkillUIManager::DrawPlacementPreview()
 		RectangleStruct rect = DSurface::Temp->GetRect();
 		rect.Height -= 32;
 		Point2D point = tactical->CoordsToClient(
-			CellClass::Cell2Coord(origin));
+			CellClass::Cell2Coord(origin, pCell->GetCellCoords().Z));
 		point.Y -= 15;
 		DSurface::Temp->DrawSHP(palette, previewImage, frame, &point, &rect, flags,
 			0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
@@ -5340,9 +5532,15 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			return;
 		}
-		const CoordStruct world = tactical->ClientToCoords(mousePoint);
-		const CellStruct cell = CellClass::Coord2Cell(world);
-		CellClass* pCell = MapClass::Instance->GetCellAt(cell);
+		const ResolvedClick click = ResolveClickFromMouse(tactical, mousePoint);
+		CellStruct cell = DisplayClass::Display_ZoneCell.get()
+			+ DisplayClass::Display_ZoneOffset.get();
+		CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+		if (!pCell)
+		{
+			cell = click.Cell;
+			pCell = MapClass::Instance->TryGetCellAt(cell);
+		}
 		if (!pCell)
 		{
 			return;
@@ -5353,7 +5551,7 @@ void SkillUIManager::DrawPlacementPreview()
 		RectangleStruct rect = DSurface::Temp->GetRect();
 		rect.Height -= 32;
 		Point2D point = tactical->CoordsToClient(
-			CellClass::Cell2Coord(cell));
+			CellClass::Cell2Coord(cell, pCell->GetCellCoords().Z));
 		point.Y -= 15;
 		const int colorIndex = owner->ColorSchemeIndex;
 		ConvertClass* palette = nullptr;
@@ -5387,20 +5585,27 @@ void SkillUIManager::DrawPlacementPreview()
 		return;
 	}
 
-	const CoordStruct world = tactical->ClientToCoords(mousePoint);
-	const CellStruct cell = CellClass::Coord2Cell(world);
-	CellClass* pCell = MapClass::Instance->GetCellAt(cell);
+	const ResolvedClick click = ResolveClickFromMouse(tactical, mousePoint);
+	CellStruct cell = DisplayClass::Display_ZoneCell.get()
+		+ DisplayClass::Display_ZoneOffset.get();
+	CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+	if (!pCell)
+	{
+		cell = click.Cell;
+		pCell = MapClass::Instance->TryGetCellAt(cell);
+	}
 	if (!pCell)
 	{
 		return;
 	}
 
-		const CellStruct origin = PlacementManager::GetBuildingAnchor(type, cell);
-		DrawFoundationBlockers(type, origin, owner, tactical, DSurface::Temp);
 		if (customDrawn)
 		{
 			return;
 		}
+		const CellStruct origin = PlacementManager::GetBuildingAnchor(type, cell);
+		DrawFoundationBlockers(type, origin, owner, tactical,
+			DSurface::Temp, pCell->GetCellCoords().Z);
 
 SHPStruct* image = type->LoadBuildup();
 	int frame = 0;
@@ -5422,7 +5627,7 @@ SHPStruct* image = type->LoadBuildup();
 	RectangleStruct rect = DSurface::Temp->GetRect();
 	rect.Height -= 32;
 	Point2D point = tactical->CoordsToClient(
-		CellClass::Cell2Coord(origin));
+		CellClass::Cell2Coord(origin, pCell->GetCellCoords().Z));
 	point.Y -= 15;
 
 	const int colorIndex = owner->ColorSchemeIndex;

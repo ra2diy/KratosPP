@@ -197,6 +197,7 @@ struct SkillStageData
 	std::vector<std::string> GrantTechs{};
 	SkillBuildingEffect BuildingEffect = SkillBuildingEffect::None;
 	SkillOwnerTransfer OwnerTransfer = SkillOwnerTransfer::None;
+	bool KillOccupying = false;
 	SkillEffectSettings Settings{};
 };
 struct SkillTypeData

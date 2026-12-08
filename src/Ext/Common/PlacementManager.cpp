@@ -1,4 +1,4 @@
-﻿#include "PlacementManager.h"
+#include "PlacementManager.h"
 
 #include <FootClass.h>
 #include <BuildingClass.h>
@@ -170,6 +170,56 @@ bool PlacementManager::CollectFootsOnFoundation(BuildingClass* pBuilding, const 
 	return found;
 }
 
+bool PlacementManager::PreviewFoundation(const BuildingTypeClass* pType,
+	const CoordStruct& location, BuildingClass* pExclude, FoundationPreview& out)
+{
+	out = {};
+	if (!pType || !pType->FoundationData)
+	{
+		return false;
+	}
+
+	std::set<CellClass*> cells{};
+	for (const CellStruct* p = pType->FoundationData;
+		p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+	{
+		const CellStruct cell
+		{
+			static_cast<short>(location.X / 256 + p->X),
+			static_cast<short>(location.Y / 256 + p->Y)
+		};
+
+		CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+		if (!pCell || !cells.insert(pCell).second)
+		{
+			continue;
+		}
+
+		out.Cells.push_back(pCell->MapCoords);
+		bool blocked = pCell->OverlayTypeIndex != -1;
+		if (blocked)
+		{
+			out.HasOverlay = true;
+		}
+
+		if (CollectBuildingsOnFoundation(pCell, out.Buildings, pExclude))
+		{
+			blocked = true;
+		}
+		if (CollectFootsOnFoundation(pCell, out.Foots))
+		{
+			blocked = true;
+		}
+		if (blocked)
+		{
+			out.BlockedCells.insert(pCell);
+		}
+	}
+
+	out.Valid = !out.Cells.empty();
+	return out.Valid;
+}
+
 // 清理地基：杀掉占格建筑，再清 Overlay。
 // 返回 false 表示还有无法清除的建筑，调用方不要强行 Unlimbo。
 bool PlacementManager::ClearFoundation(BuildingClass* pBuilding, const CoordStruct& location, BuildingClass* pExclude, bool boomBuilding)
@@ -209,6 +259,15 @@ bool PlacementManager::ClearFoundation(BuildingClass* pBuilding, const CoordStru
 	{
 		Debug::Log("[PlacementTrace] clear-before cell=%d,%d flags=%X\n",
 			pCell->MapCoords.X, pCell->MapCoords.Y, pCell->OccupationFlags);
+	}
+
+	// Non-destructive mode: a building on the foundation is a hard blocker.
+	// Units are still expelled below; buildings are never damaged/removed.
+	if (!boomBuilding && !buildings.empty())
+	{
+		Debug::Log("[PlacementTrace] clear-refused type=%s buildings=%d\n",
+			pBuilding->Type->ID, static_cast<int>(buildings.size()));
+		return false;
 	}
 
 	// 快速处理，如果是1x1直接用Scatter处理
