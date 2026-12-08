@@ -42,6 +42,13 @@ enum class SkillBuildingEffect
 	SpyInfiltrate = 2
 };
 
+enum class SkillOwnerTransfer
+{
+	None = 0,
+	ToCaster = 1,
+	ToTarget = 2
+};
+
 enum class SkillNextTarget
 {
 	Keep,
@@ -189,6 +196,7 @@ struct SkillStageData
 	int AnimRate = 1;
 	std::vector<std::string> GrantTechs{};
 	SkillBuildingEffect BuildingEffect = SkillBuildingEffect::None;
+	SkillOwnerTransfer OwnerTransfer = SkillOwnerTransfer::None;
 	SkillEffectSettings Settings{};
 };
 struct SkillTypeData
@@ -276,6 +284,13 @@ struct SkillTypeData
 		return this->Windup.BuildingEffect != SkillBuildingEffect::None
 			|| this->Channel.BuildingEffect != SkillBuildingEffect::None
 			|| this->Cast.BuildingEffect != SkillBuildingEffect::None;
+	}
+
+	bool HasOwnerTransfer() const
+	{
+		return this->Windup.OwnerTransfer != SkillOwnerTransfer::None
+			|| this->Channel.OwnerTransfer != SkillOwnerTransfer::None
+			|| this->Cast.OwnerTransfer != SkillOwnerTransfer::None;
 	}
 
 	const SkillStageData& GetAimStage() const

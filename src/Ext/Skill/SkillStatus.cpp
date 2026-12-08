@@ -3373,6 +3373,16 @@ void SkillStatus::ApplyBuildingEffect(const SkillTypeData* data, const SkillStag
 		return;
 	}
 
+	TechnoClass* incoming = abstract_cast<TechnoClass*>(target.As_Object());
+	Debug::Log("[SkillBuildingEffect] enter skill=%s effect=%d caster=%s owner=%s targetObj=%p targetType=%s targetOwner=%s cell=%d,%d\n",
+		data->ID.c_str(), static_cast<int>(stage.BuildingEffect),
+		this->pTechno->GetTechnoType() ? this->pTechno->GetTechnoType()->ID : "none",
+		this->pTechno->Owner->get_ID(),
+		static_cast<void*>(target.As_Object()),
+		incoming && incoming->GetTechnoType() ? incoming->GetTechnoType()->ID : "none",
+		incoming && incoming->Owner ? incoming->Owner->get_ID() : "none",
+		cell.X, cell.Y);
+
 	BuildingClass* building = abstract_cast<BuildingClass*>(target.As_Object());
 	if (!building)
 	{
@@ -3383,50 +3393,25 @@ void SkillStatus::ApplyBuildingEffect(const SkillTypeData* data, const SkillStag
 	}
 	if (!building || !building->Type || !building->Owner)
 	{
+		Debug::Log("[SkillBuildingEffect] no building target obj=%p cell=%d,%d\n",
+			static_cast<void*>(target.As_Object()), cell.X, cell.Y);
 		return;
 	}
 
 	HouseClass* casterOwner = this->pTechno->Owner;
-	const bool friendly = building->Owner == casterOwner
-		|| building->Owner->IsAlliedWith(casterOwner);
-
+	Debug::Log("[SkillBuildingEffect] building=%s owner=%s capturable=%d needsEngineer=%d spyable=%d casterOwner=%s\n",
+		building->Type->ID, building->Owner->get_ID(),
+		building->Type->Capturable ? 1 : 0,
+		building->Type->NeedsEngineer ? 1 : 0,
+		building->Type->Spyable ? 1 : 0,
+		casterOwner->get_ID());
 	switch (stage.BuildingEffect)
 	{
 	case SkillBuildingEffect::EngineerCapture:
-	{
-		if (friendly)
-		{
-			// The original engineer path repairs friendly buildings instead of
-			// changing ownership. Use the same BuildingClass vtable slot.
-			using RepairFn = void(__thiscall*)(BuildingClass*);
-			void** vtable = *reinterpret_cast<void***>(building);
-			RepairFn repair = reinterpret_cast<RepairFn>(vtable[0x40C / sizeof(void*)]);
-			if (repair)
-			{
-				repair(building);
-				Debug::Log("[SkillBuildingEffect] engineer repair type=%s owner=%s\n",
-					building->Type->ID, building->Owner->get_ID());
-			}
-			return;
-		}
-
-		if (!building->Type->Capturable || !building->Type->NeedsEngineer)
-		{
-			Debug::Log("[SkillBuildingEffect] engineer capture rejected type=%s owner=%s\n",
-				building->Type->ID, building->Owner->get_ID());
-			return;
-		}
-		const bool captured = building->SetOwningHouse(casterOwner, true);
-		Debug::Log("[SkillBuildingEffect] engineer capture type=%s newOwner=%s result=%d\n",
-			building->Type->ID, casterOwner->get_ID(), captured ? 1 : 0);
+		this->ApplyEngineerBuildingEffect(building, casterOwner);
 		break;
-	}
 
 	case SkillBuildingEffect::SpyInfiltrate:
-		if (building->Owner == casterOwner)
-		{
-			return;
-		}
 		if (!building->Type->Spyable)
 		{
 			Debug::Log("[SkillBuildingEffect] spy infiltrate rejected type=%s owner=%s\n",
@@ -3445,6 +3430,150 @@ void SkillStatus::ApplyBuildingEffect(const SkillTypeData* data, const SkillStag
 
 	default:
 		break;
+	}
+}
+
+void SkillStatus::ApplyEngineerBuildingEffect(BuildingClass* building, HouseClass* newOwner)
+{
+	if (!building || !building->Type || !building->Owner || !newOwner)
+	{
+		Debug::Log("[SkillEngineer] invalid building=%p type=%p owner=%p newOwner=%p\n",
+			static_cast<void*>(building), building ? static_cast<void*>(building->Type) : nullptr,
+			building ? static_cast<void*>(building->Owner) : nullptr,
+			static_cast<void*>(newOwner));
+		return;
+	}
+
+	const bool friendly = building->Owner == newOwner
+		|| building->Owner->IsAlliedWith(newOwner);
+	Debug::Log("[SkillEngineer] enter building=%s owner=%s newOwner=%s friendly=%d capturable=%d needsEngineer=%d\n",
+		building->Type->ID, building->Owner->get_ID(), newOwner->get_ID(),
+		friendly ? 1 : 0,
+		building->Type->Capturable ? 1 : 0,
+		building->Type->NeedsEngineer ? 1 : 0);
+	if (friendly)
+	{
+		// The original engineer path repairs friendly buildings instead of
+		// changing ownership. Use the same BuildingClass vtable slot.
+		using RepairFn = void(__thiscall*)(BuildingClass*);
+		void** vtable = *reinterpret_cast<void***>(building);
+		RepairFn repair = reinterpret_cast<RepairFn>(vtable[0x40C / sizeof(void*)]);
+		if (repair)
+		{
+			Debug::Log("[SkillEngineer] repair before type=%s owner=%s health=%d/%d\n",
+				building->Type->ID, building->Owner->get_ID(),
+				building->Health, building->Type->Strength);
+			repair(building);
+			Debug::Log("[SkillEngineer] repair after type=%s owner=%s health=%d/%d\n",
+				building->Type->ID, building->Owner->get_ID(),
+				building->Health, building->Type->Strength);
+		}
+		return;
+	}
+
+	if (!building->Type->Capturable)
+	{
+		Debug::Log("[SkillEngineer] capture rejected type=%s owner=%s reason=notCapturable needsEngineer=%d\n",
+			building->Type->ID, building->Owner->get_ID(),
+			building->Type->NeedsEngineer ? 1 : 0);
+		return;
+	}
+	const bool captured = building->SetOwningHouse(newOwner, true);
+	Debug::Log("[SkillEngineer] capture type=%s oldOwner=%s newOwner=%s result=%d capturedFlag=%d\n",
+		building->Type->ID, building->Owner->get_ID(), newOwner->get_ID(),
+		captured ? 1 : 0, building->HasBeenCaptured ? 1 : 0);
+}
+
+void SkillStatus::ApplyOwnershipTransfer(TechnoClass* subject, HouseClass* newOwner)
+{
+	if (!subject || !subject->Owner || !newOwner || subject->Owner == newOwner)
+	{
+		Debug::Log("[SkillOwnerTransfer] transfer skipped subject=%p owner=%p newOwner=%p sameOwner=%d\n",
+			static_cast<void*>(subject),
+			subject ? static_cast<void*>(subject->Owner) : nullptr,
+			static_cast<void*>(newOwner),
+			subject && newOwner && subject->Owner == newOwner ? 1 : 0);
+		return;
+	}
+
+	Debug::Log("[SkillOwnerTransfer] transfer subject=%s subjectOwner=%s newOwner=%s isBuilding=%d\n",
+		subject->GetTechnoType() ? subject->GetTechnoType()->ID : "none",
+		subject->Owner->get_ID(), newOwner->get_ID(),
+		abstract_cast<BuildingClass*>(subject) ? 1 : 0);
+
+	// Buildings keep the engineer semantics: repair friendly, capture enemy.
+	if (BuildingClass* building = abstract_cast<BuildingClass*>(subject))
+	{
+		Debug::Log("[SkillOwnerTransfer] building route -> ApplyEngineerBuildingEffect type=%s\n",
+			building->Type ? building->Type->ID : "none");
+		this->ApplyEngineerBuildingEffect(building, newOwner);
+		return;
+	}
+
+	// Unit/infantry/aircraft: engine ownership transfer, then clear old orders
+	// so the new owner does not inherit a stale attack/move command.
+	HouseClass* oldOwner = subject->Owner;
+	const bool result = subject->SetOwningHouse(newOwner, true);
+	subject->SetTarget(nullptr);
+	subject->SetDestination(nullptr, false);
+	Debug::Log("[SkillOwnerTransfer] unit transfer subject=%s oldOwner=%s newOwner=%s result=%d\n",
+		subject->GetTechnoType() ? subject->GetTechnoType()->ID : "none",
+		oldOwner ? oldOwner->get_ID() : "none",
+		newOwner->get_ID(), result ? 1 : 0);
+}
+
+void SkillStatus::ApplyOwnerTransfer(const SkillTypeData* data, const SkillStageData& stage,
+	TargetClass target, CellStruct cell)
+{
+	if (!data || stage.OwnerTransfer == SkillOwnerTransfer::None
+		|| !this->pTechno || !this->pTechno->Owner)
+	{
+		return;
+	}
+
+	TechnoClass* incoming = abstract_cast<TechnoClass*>(target.As_Object());
+	Debug::Log("[SkillOwnerTransfer] enter skill=%s direction=%d caster=%s casterOwner=%s targetObj=%p targetType=%s targetOwner=%s cell=%d,%d\n",
+		data->ID.c_str(), static_cast<int>(stage.OwnerTransfer),
+		this->pTechno->GetTechnoType() ? this->pTechno->GetTechnoType()->ID : "none",
+		this->pTechno->Owner->get_ID(),
+		static_cast<void*>(target.As_Object()),
+		incoming && incoming->GetTechnoType() ? incoming->GetTechnoType()->ID : "none",
+		incoming && incoming->Owner ? incoming->Owner->get_ID() : "none",
+		cell.X, cell.Y);
+
+	AbstractClass* targetObject = target.As_Object();
+	if (!targetObject)
+	{
+		if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
+		{
+			targetObject = pCell->GetContent();
+		}
+	}
+	TechnoClass* targetTechno = abstract_cast<TechnoClass*>(targetObject);
+	if (!targetTechno || !targetTechno->Owner || targetTechno == this->pTechno)
+	{
+		Debug::Log("[SkillOwnerTransfer] no target techno obj=%p cellContent=%p sameCaster=%d owner=%p\n",
+			static_cast<void*>(targetObject), static_cast<void*>(targetObject),
+			targetTechno == this->pTechno ? 1 : 0,
+			targetTechno ? static_cast<void*>(targetTechno->Owner) : nullptr);
+		return;
+	}
+
+	Debug::Log("[SkillOwnerTransfer] resolved target=%s targetOwner=%s casterOwner=%s direction=%d\n",
+		targetTechno->GetTechnoType() ? targetTechno->GetTechnoType()->ID : "none",
+		targetTechno->Owner->get_ID(),
+		this->pTechno->Owner->get_ID(),
+		static_cast<int>(stage.OwnerTransfer));
+
+	if (stage.OwnerTransfer == SkillOwnerTransfer::ToCaster)
+	{
+		// Caster captures the target.
+		this->ApplyOwnershipTransfer(targetTechno, this->pTechno->Owner);
+	}
+	else if (stage.OwnerTransfer == SkillOwnerTransfer::ToTarget)
+	{
+		// Target's House captures the caster.
+		this->ApplyOwnershipTransfer(this->pTechno, targetTechno->Owner);
 	}
 }
 
@@ -3609,6 +3738,12 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			data->ID.c_str());
 		return;
 	}
+	if (data->HasOwnerTransfer() && targetKind != 2)
+	{
+		Debug::Log("[Skill] [%s] cast ignored: OwnerTransfer requires an object target\n",
+			data->ID.c_str());
+		return;
+	}
 	this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
 		0, 1, "execute-cast");
 
@@ -3757,6 +3892,12 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			|| !abstract_cast<BuildingClass*>(target.As_Object())))
 	{
 		Debug::Log("[Skill] [%s] request ignored: BuildingEffect requires a building target\n",
+			data->ID.c_str());
+		return;
+	}
+	if (data->HasOwnerTransfer() && targetKind != 2)
+	{
+		Debug::Log("[Skill] [%s] request ignored: OwnerTransfer requires an object target\n",
 			data->ID.c_str());
 		return;
 	}
@@ -4526,6 +4667,7 @@ void SkillStatus::FinishStage(const SkillTypeData* data, const SkillStageData& s
 	this->ApplyRemoveEffectsEnd(stage);
 	this->ApplyGrantTechs(stage);
 	this->ApplyBuildingEffect(data, stage, target, cell);
+	this->ApplyOwnerTransfer(data, stage, target, cell);
 	if (!hooksBeforeEffects)
 	{
 		this->ApplyStageHooks(data, stage.Hooks, false, target, cell, stage.Settings);

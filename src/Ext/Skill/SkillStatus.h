@@ -346,6 +346,10 @@ private:
 		CellStruct cell, bool consumeReady);
 	void ApplyBuildingEffect(const SkillTypeData* data, const SkillStageData& stage,
 		TargetClass target, CellStruct cell);
+	void ApplyEngineerBuildingEffect(BuildingClass* building, HouseClass* newOwner);
+	void ApplyOwnershipTransfer(TechnoClass* subject, HouseClass* newOwner);
+	void ApplyOwnerTransfer(const SkillTypeData* data, const SkillStageData& stage,
+		TargetClass target, CellStruct cell);
 	void ApplyTeleport(const SkillTypeData* data, const SkillStageData& stage, CellStruct cell);
 	void ApplyGrantTechs(const SkillStageData& stage);
 	void ApplyRemoveEffect(const std::string& effect);

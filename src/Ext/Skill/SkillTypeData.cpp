@@ -127,8 +127,8 @@ namespace
 		}
 
 		out.GrantTechs = reader->GetList<std::string>(prefix + "GrantTech", {});
-		const std::string buildingEffect = uppercase(ReadString(
-			reader, (prefix + "BuildingEffect").c_str(), ""));
+		const std::string buildingEffect = uppercase(reader->Get<std::string>(
+			(prefix + "BuildingEffect").c_str(), ""));
 		if (buildingEffect == "ENGINEERCAPTURE" || buildingEffect == "ENGINEER"
 			|| buildingEffect == "CAPTURE")
 		{
@@ -138,6 +138,21 @@ namespace
 			|| buildingEffect == "INFILTRATE")
 		{
 			out.BuildingEffect = SkillBuildingEffect::SpyInfiltrate;
+		}
+		const std::string ownerTransfer = uppercase(reader->Get<std::string>(
+			(prefix + "OwnerTransfer").c_str(), ""));
+		if (ownerTransfer == "TOCASTER")
+		{
+			out.OwnerTransfer = SkillOwnerTransfer::ToCaster;
+		}
+		else if (ownerTransfer == "TOTARGET")
+		{
+			out.OwnerTransfer = SkillOwnerTransfer::ToTarget;
+		}
+		if (!buildingEffect.empty() || !ownerTransfer.empty())
+		{
+			Debug::Log("[SkillParser] stage=%s buildingEffect=%s ownerTransfer=%s\n",
+				stage.c_str(), buildingEffect.c_str(), ownerTransfer.c_str());
 		}
 		int teleportDistance = -1;
 		out.TeleportEnabled = reader->TryGet(prefix + "TeleportDistance", teleportDistance);

@@ -4382,7 +4382,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 		return;
 	}
 
-	if (data->HasBuildingEffect())
+	if (data->HasBuildingEffect() || data->HasOwnerTransfer())
 	{
 		targetKind = 2;
 	}
