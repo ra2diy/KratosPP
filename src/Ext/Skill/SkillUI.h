@@ -201,6 +201,7 @@ public:
 		const std::vector<TechnoClass*>& units);
 	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural = false);
 	static void NotifySelectionChanged();
+	static void RequestLocalRebuild();
 	static bool HasSubscription(TechnoClass* unit);
 	void RemoveUnit(TechnoClass* unit);
 	static bool ShouldReport(TechnoClass* unit, uint64_t skillId);

@@ -894,8 +894,18 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 
 void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural)
 {
-	if (!unit || !skillId)
+	if (!unit)
 	{
+		return;
+	}
+	if (!skillId)
+	{
+		if (structural)
+		{
+			SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(unit);
+			SkillUIManager::RequestLocalRebuild();
+			SkillUIManager::Instance.GlobalTargetedRefresh = true;
+		}
 		return;
 	}
 	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
@@ -3079,6 +3089,8 @@ void SkillUIManager::RefreshLocalCandidatesForUnit(TechnoClass* unit)
 	{
 		return;
 	}
+	this->FocusedGroup.clear();
+	this->FocusedPriority = 0;
 	for (auto it = this->LocalCandidates.begin(); it != this->LocalCandidates.end();)
 	{
 		it->Units.erase(std::remove(it->Units.begin(), it->Units.end(), unit), it->Units.end());
@@ -3473,6 +3485,13 @@ void SkillUIManager::NotifySelectionChanged()
 	SkillUIManager::Instance.SelectionDirty = true;
 }
 
+void SkillUIManager::RequestLocalRebuild()
+{
+	SkillUIManager::Instance.FocusedGroup.clear();
+	SkillUIManager::Instance.FocusedPriority = 0;
+	SkillUIManager::Instance.LocalRefreshRequested = true;
+}
+
 void SkillUIManager::Update()
 {
 	++SkillPerf::Frames;
@@ -3612,6 +3631,8 @@ void SkillUIManager::Update()
 		}
 		else
 		{
+			this->FocusedGroup.clear();
+			this->FocusedPriority = 0;
 			this->LocalRefreshRequested = true;
 			this->ActiveOverrides.clear();
 		}
@@ -5106,7 +5127,8 @@ bool SkillUIManager::IsMouseOver() const
 namespace
 {
 	void DrawFoundationBlockers(BuildingTypeClass* type, CellStruct origin,
-		HouseClass* owner, TacticalClass* tactical, DSurface* surface, int previewZ)
+		HouseClass* owner, TacticalClass* tactical, DSurface* surface, int previewZ,
+		FoundationTerrainMode terrainMode)
 	{
 		(void)owner;
 		if (!type || !tactical || !surface)
@@ -5116,7 +5138,7 @@ namespace
 
 		FoundationPreview preview{};
 		if (!PlacementManager::PreviewFoundation(
-			type, CellClass::Cell2Coord(origin), nullptr, preview))
+			type, CellClass::Cell2Coord(origin), nullptr, preview, terrainMode))
 		{
 			return;
 		}
@@ -5463,7 +5485,8 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			// Same anchor as actual placement; custom preview owns its footprint.
 			DrawFoundationBlockers(type, origin, owner, tactical,
-				DSurface::Temp, pCell->GetCellCoords().Z);
+				DSurface::Temp, pCell->GetCellCoords().Z,
+				previewStage->SpawnOnTerrains);
 		}
 		const int frames = std::max(1, static_cast<int>(previewImage->Frames));
 		const int low = std::clamp(previewStage->PreviewLow, 0, frames - 1);
@@ -5605,7 +5628,8 @@ void SkillUIManager::DrawPlacementPreview()
 		}
 		const CellStruct origin = PlacementManager::GetBuildingAnchor(type, cell);
 		DrawFoundationBlockers(type, origin, owner, tactical,
-			DSurface::Temp, pCell->GetCellCoords().Z);
+			DSurface::Temp, pCell->GetCellCoords().Z,
+			data ? data->Cast.SpawnOnTerrains : FoundationTerrainMode::Default);
 
 SHPStruct* image = type->LoadBuildup();
 	int frame = 0;

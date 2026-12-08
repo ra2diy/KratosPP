@@ -7,6 +7,7 @@
 
 #include <WeaponTypeClass.h>
 #include <Ext/ObjectType/FilterData.h>
+#include <Ext/Common/PlacementManager.h>
 
 
 enum class SkillType : int
@@ -198,6 +199,7 @@ struct SkillStageData
 	SkillBuildingEffect BuildingEffect = SkillBuildingEffect::None;
 	SkillOwnerTransfer OwnerTransfer = SkillOwnerTransfer::None;
 	bool KillOccupying = false;
+	FoundationTerrainMode SpawnOnTerrains = FoundationTerrainMode::Default;
 	SkillEffectSettings Settings{};
 };
 struct SkillTypeData

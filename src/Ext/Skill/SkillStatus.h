@@ -311,12 +311,14 @@ private:
 		const SkillEffectSettings& settings);
 	void ApplySpawnType(const SkillTypeData* data, const std::string& spawnType,
 		const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady,
-		Mission forceMission, bool killOccupying);
+		Mission forceMission, bool killOccupying, FoundationTerrainMode terrainMode);
 	void InitSpawnTimers(const std::vector<SkillSpawnData>& spawns, std::vector<int>& timers);
 	void TickSpawnTimers(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
-		std::vector<int>& timers, CellStruct cell, bool consumeReady, bool killOccupying);
+		std::vector<int>& timers, CellStruct cell, bool consumeReady, bool killOccupying,
+		FoundationTerrainMode terrainMode);
 	void ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
-		CellStruct cell, bool consumeReady, bool killOccupying);
+		CellStruct cell, bool consumeReady, bool killOccupying,
+		FoundationTerrainMode terrainMode);
 	void ApplyBuildingEffect(const SkillTypeData* data, const SkillStageData& stage,
 		TargetClass target, CellStruct cell);
 	void ApplyEngineerBuildingEffect(BuildingClass* building, HouseClass* newOwner);

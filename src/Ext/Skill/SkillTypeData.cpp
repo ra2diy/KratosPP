@@ -151,6 +151,20 @@ namespace
 		}
 		out.KillOccupying = reader->Get(
 			(prefix + "KillOccupying").c_str(), out.KillOccupying);
+		const std::string spawnOnTerrains = uppercase(reader->Get<std::string>(
+			(prefix + "SpawnOnTerrains").c_str(), "DEFAULT"));
+		if (spawnOnTerrains == "NAVY")
+		{
+			out.SpawnOnTerrains = FoundationTerrainMode::Navy;
+		}
+		else if (spawnOnTerrains == "EVERYWHERE")
+		{
+			out.SpawnOnTerrains = FoundationTerrainMode::Everywhere;
+		}
+		else
+		{
+			out.SpawnOnTerrains = FoundationTerrainMode::Default;
+		}
 		if (!buildingEffect.empty() || !ownerTransfer.empty())
 		{
 			Debug::Log("[SkillParser] stage=%s buildingEffect=%s ownerTransfer=%s\n",

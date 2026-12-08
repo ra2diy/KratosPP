@@ -171,7 +171,8 @@ bool PlacementManager::CollectFootsOnFoundation(BuildingClass* pBuilding, const 
 }
 
 bool PlacementManager::PreviewFoundation(const BuildingTypeClass* pType,
-	const CoordStruct& location, BuildingClass* pExclude, FoundationPreview& out)
+	const CoordStruct& location, BuildingClass* pExclude, FoundationPreview& out,
+	FoundationTerrainMode mode)
 {
 	out = {};
 	if (!pType || !pType->FoundationData)
@@ -196,21 +197,44 @@ bool PlacementManager::PreviewFoundation(const BuildingTypeClass* pType,
 		}
 
 		out.Cells.push_back(pCell->MapCoords);
-		bool blocked = pCell->OverlayTypeIndex != -1;
-		if (blocked)
+		bool terrainOrOverlay = false;
+		switch (mode)
+		{
+		case FoundationTerrainMode::Default:
+			terrainOrOverlay = pCell->OverlayTypeIndex != -1
+				|| pCell->GetTerrain(false) != nullptr
+				|| pCell->LandType == LandType::Rock
+				|| pCell->LandType == LandType::Wall
+				|| pCell->LandType == LandType::Water;
+			break;
+		case FoundationTerrainMode::Navy:
+			terrainOrOverlay = pCell->LandType != LandType::Water
+				|| pCell->OverlayTypeIndex != -1
+				|| pCell->GetTerrain(false) != nullptr;
+			break;
+		case FoundationTerrainMode::Everywhere:
+			terrainOrOverlay = false;
+			break;
+		}
+		if (pCell->OverlayTypeIndex != -1)
 		{
 			out.HasOverlay = true;
 		}
+		if (terrainOrOverlay)
+		{
+			out.TerrainOrOverlayCells.insert(pCell);
+		}
 
-		if (CollectBuildingsOnFoundation(pCell, out.Buildings, pExclude))
+		const bool hasBuilding = CollectBuildingsOnFoundation(
+			pCell, out.Buildings, pExclude);
+		if (hasBuilding)
 		{
-			blocked = true;
+			out.BuildingCells.insert(pCell);
 		}
-		if (CollectFootsOnFoundation(pCell, out.Foots))
-		{
-			blocked = true;
-		}
-		if (blocked)
+		// Movable units are expelled by ClearFoundation; they are not hard blockers.
+		CollectFootsOnFoundation(pCell, out.Foots);
+
+		if (terrainOrOverlay || hasBuilding)
 		{
 			out.BlockedCells.insert(pCell);
 		}

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <functional>
 #include <set>
@@ -23,11 +23,20 @@ static constexpr CoordStruct INF_SUBCELLS[3] =
 	{  64,  64, 0 }, // Southeast
 };
 
+enum class FoundationTerrainMode
+{
+	Default,
+	Navy,
+	Everywhere
+};
+
 struct FoundationPreview
 {
 	bool Valid = false;
 	std::vector<CellStruct> Cells{};
 	std::set<CellClass*> BlockedCells{};
+	std::set<CellClass*> TerrainOrOverlayCells{};
+	std::set<CellClass*> BuildingCells{};
 	std::set<BuildingClass*> Buildings{};
 	std::set<FootClass*> Foots{};
 	bool HasOverlay = false;
@@ -66,7 +75,8 @@ public:
 	// 返回该 Foundation 上会被清理的格子/建筑/单位/Overlay。
 	static bool PreviewFoundation(const BuildingTypeClass* pType,
 		const CoordStruct& location, BuildingClass* pExclude,
-		FoundationPreview& out);
+		FoundationPreview& out,
+		FoundationTerrainMode mode = FoundationTerrainMode::Default);
 
 	// 放置建筑，含延迟放置，返回是否成功放置
 	static bool PutBuilding(BuildingClass* pBuilding, const CoordStruct& location, CellClass* pCell,

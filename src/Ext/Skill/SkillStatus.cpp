@@ -1611,18 +1611,25 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		pCell->MapCoords.X, pCell->MapCoords.Y,
 		this->pTechno->Owner->get_ID());
 	const bool killOccupying = data->Cast.KillOccupying;
-	if (!killOccupying)
+	FoundationPreview preview{};
+	if (!PlacementManager::PreviewFoundation(
+		type, pCell->GetCoordsWithBridge(), nullptr, preview,
+		data->Cast.SpawnOnTerrains))
 	{
-		FoundationPreview preview{};
-		if (!PlacementManager::PreviewFoundation(
-			type, pCell->GetCoordsWithBridge(), nullptr, preview)
-			|| !preview.Buildings.empty())
-		{
-			this->PlayEVA("EVA_CannotDeployHere");
-			Debug::Log("[SkillPlacement] building occupies %s at %d,%d; refuse without clearing\n",
-				type->ID, pCell->MapCoords.X, pCell->MapCoords.Y);
-			return false;
-		}
+		this->PlayEVA("EVA_CannotDeployHere");
+		Debug::Log("[SkillPlacement] no foundation for %s at %d,%d\n",
+			type->ID, pCell->MapCoords.X, pCell->MapCoords.Y);
+		return false;
+	}
+	if (!preview.TerrainOrOverlayCells.empty()
+		|| (!killOccupying && !preview.BuildingCells.empty()))
+	{
+		this->PlayEVA("EVA_CannotDeployHere");
+		Debug::Log("[SkillPlacement] foundation blocked type=%s at %d,%d terrainOverlay=%d buildings=%d\n",
+			type->ID, pCell->MapCoords.X, pCell->MapCoords.Y,
+			static_cast<int>(preview.TerrainOrOverlayCells.size()),
+			static_cast<int>(preview.BuildingCells.size()));
+		return false;
 	}
 
 	// Actual placement is GiftBox PutBuilding; units are moved by ClearFoundation.
@@ -2862,7 +2869,7 @@ bool SkillStatus::CanSpawnAt(const SkillTypeData* data, const CellStruct& cell)
 }
 void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& spawnType,
 	const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady,
-	Mission forceMission, bool killOccupying)
+	Mission forceMission, bool killOccupying, FoundationTerrainMode terrainMode)
 {
 	Debug::Log("[SkillSpawn] try type=%s cell=%d,%d consume=%d\\n", spawnType.c_str(), cell.X, cell.Y, consumeReady ? 1 : 0);
 	if (!data || spawnType.empty() || !this->pTechno || !this->pTechno->Owner)
@@ -2895,17 +2902,24 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 		return;
 	}
 
-	if (!killOccupying && type->WhatAmI() == AbstractType::BuildingType)
+	if (type->WhatAmI() == AbstractType::BuildingType)
 	{
 		FoundationPreview preview{};
 		if (!PlacementManager::PreviewFoundation(
 			static_cast<BuildingTypeClass*>(type),
-			pCell->GetCoordsWithBridge(), nullptr, preview)
-			|| !preview.Buildings.empty())
+			pCell->GetCoordsWithBridge(), nullptr, preview, terrainMode))
 		{
 			this->PlayEVA("EVA_CannotDeployHere");
-			Debug::Log("[SkillSpawn] building occupies %s at %d,%d; refuse without clearing\n",
-				type->ID, pCell->MapCoords.X, pCell->MapCoords.Y);
+			return;
+		}
+		if (!preview.TerrainOrOverlayCells.empty()
+			|| (!killOccupying && !preview.BuildingCells.empty()))
+		{
+			this->PlayEVA("EVA_CannotDeployHere");
+			Debug::Log("[SkillSpawn] foundation blocked type=%s at %d,%d terrainOverlay=%d buildings=%d\n",
+				type->ID, pCell->MapCoords.X, pCell->MapCoords.Y,
+				static_cast<int>(preview.TerrainOrOverlayCells.size()),
+				static_cast<int>(preview.BuildingCells.size()));
 			return;
 		}
 	}
@@ -2953,7 +2967,8 @@ void SkillStatus::InitSpawnTimers(const std::vector<SkillSpawnData>& spawns, std
 }
 
 void SkillStatus::TickSpawnTimers(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
-	std::vector<int>& timers, CellStruct cell, bool consumeReady, bool killOccupying)
+	std::vector<int>& timers, CellStruct cell, bool consumeReady, bool killOccupying,
+	FoundationTerrainMode terrainMode)
 {
 	for (size_t i = 0; i < spawns.size() && i < timers.size(); ++i)
 	{
@@ -2965,7 +2980,7 @@ void SkillStatus::TickSpawnTimers(const SkillTypeData* data, const std::vector<S
 		if (--timers[i] <= 0)
 		{
 			this->ApplySpawnType(data, spawns[i].Type, spawns[i].AttachEffects,
-				cell, consumeReady, spawns[i].ForceMission, killOccupying);
+				cell, consumeReady, spawns[i].ForceMission, killOccupying, terrainMode);
 			timers[i] = interval;
 		}
 	}
@@ -3010,14 +3025,15 @@ void SkillStatus::ApplyGrantTechs(const SkillStageData& stage)
 	}
 }
 void SkillStatus::ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
-	CellStruct cell, bool consumeReady, bool killOccupying)
+	CellStruct cell, bool consumeReady, bool killOccupying,
+	FoundationTerrainMode terrainMode)
 {
 	for (const SkillSpawnData& spawn : spawns)
 	{
 		if (spawn.Interval <= 0)
 		{
 			this->ApplySpawnType(data, spawn.Type, spawn.AttachEffects,
-				cell, consumeReady, spawn.ForceMission, killOccupying);
+				cell, consumeReady, spawn.ForceMission, killOccupying, terrainMode);
 		}
 	}
 }
@@ -3308,7 +3324,7 @@ void SkillStatus::TickStageRuntime(const SkillTypeData* data, const SkillStageDa
 		}
 	}
 	this->TickSpawnTimers(data, stage.Spawns, runtime.SpawnTimers,
-		cell, consumeReady, stage.KillOccupying);
+		cell, consumeReady, stage.KillOccupying, stage.SpawnOnTerrains);
 }
 
 void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector<std::string>& effects,
@@ -4287,7 +4303,8 @@ void SkillStatus::FinishStage(const SkillTypeData* data, const SkillStageData& s
 	{
 		this->ApplyStageHooks(data, stage.Hooks, false, target, cell, stage.Settings);
 	}
-	this->ApplySpawnEnd(data, stage.Spawns, cell, spawnConsume, stage.KillOccupying);
+	this->ApplySpawnEnd(data, stage.Spawns, cell, spawnConsume,
+		stage.KillOccupying, stage.SpawnOnTerrains);
 	this->ApplyRemoveEffectsEnd(stage);
 	this->ApplyGrantTechs(stage);
 	this->ApplyBuildingEffect(data, stage, target, cell);
