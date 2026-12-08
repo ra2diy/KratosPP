@@ -5,9 +5,11 @@
 #include "Savegame.h"
 
 #include <vector>
+#include <deque>
 #include <map>
 #include <bitset>
 #include <memory>
+#include <utility>
 
 #include <ArrayClasses.h>
 #include <FileSystem.h>
@@ -364,6 +366,45 @@ namespace Savegame
 					return false;
 			}
 
+			return true;
+		}
+	};
+
+	template <typename T>
+	struct Savegame::ExStreamObject<std::deque<T>>
+	{
+		bool ReadFromStream(ExStreamReader& Stm, std::deque<T>& Value, bool RegisterForChange) const
+		{
+			Value.clear();
+
+			size_t Count = 0;
+			if (!Stm.Load(Count))
+			{
+				return false;
+			}
+
+			for (size_t ix = 0; ix < Count; ++ix)
+			{
+				T item{};
+				if (!Savegame::ReadExStream(Stm, item, RegisterForChange))
+				{
+					return false;
+				}
+				Value.push_back(std::move(item));
+			}
+			return true;
+		}
+
+		bool WriteToStream(ExStreamWriter& Stm, const std::deque<T>& Value) const
+		{
+			Stm.Save(Value.size());
+			for (const T& item : Value)
+			{
+				if (!Savegame::WriteExStream(Stm, item))
+				{
+					return false;
+				}
+			}
 			return true;
 		}
 	};

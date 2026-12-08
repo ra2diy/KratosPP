@@ -10,6 +10,7 @@
 #include <unordered_set>
 
 #include <GadgetClass.h>
+#include <TargetClass.h>
 #include <TechnoClass.h>
 
 #include <Common/EventSystems/EventSystem.h>
@@ -26,6 +27,26 @@ struct SkillClockState
 	int Remain = -1;
 	int Duration = 0;
 	bool Production = false;
+};
+
+struct SkillCastAttempt
+{
+	bool Active = false;
+	uint64_t SkillId = 0;
+	std::vector<TechnoClass*> Casters{};
+	TargetClass Target{};
+	CellStruct Cell{};
+	uint8_t Kind = 0;
+	int EnqueuedAt = 0;
+};
+
+struct SkillPlacementAttempt
+{
+	bool Active = false;
+	uint64_t SkillId = 0;
+	std::vector<TechnoClass*> Casters{};
+	std::vector<int> ReadyBefore{};
+	int EnqueuedAt = 0;
 };
 
 struct SkillAggregate
@@ -166,6 +187,7 @@ public:
 	static SkillUIManager Instance;
 
 	void InitClear();
+	void DetachReferences();
 	void InitIO();
 	void Update();
 	void RefreshGlobalCandidates();
@@ -189,7 +211,6 @@ public:
 	void CancelPendingForUnits();
 	void RefreshHoverButton();
 	void ProcessHotkeys();
-	void ValidateActiveSkill();
 	void ClearPanel(SkillPanel& panel);
 	bool BuildPanel(SkillPanel& panel, const std::vector<CommandSetData*>& sets,
 		TechnoClass* subject, const std::vector<TechnoClass*>& units);
@@ -199,15 +220,14 @@ public:
 		const std::vector<TechnoClass*>& units);
 	bool RefreshPanel(SkillPanel& panel, const std::vector<CommandSetData*>& sets,
 		const std::vector<TechnoClass*>& units);
-	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural = false);
+	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural = false,
+		uint8_t kind = 0);
 	static void NotifySelectionChanged();
 	static void RequestLocalRebuild();
-	static bool HasSubscription(TechnoClass* unit);
 	void RemoveUnit(TechnoClass* unit);
 	static bool ShouldReport(TechnoClass* unit, uint64_t skillId);
 	static void EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
 		int oldValue, int newValue, bool structural, const char* source);
-	static void EnqueueLifecycle(TechnoClass* unit, const char* source);
 	void FlushReports();
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void InvalidateGlobalPanel();
@@ -225,6 +245,13 @@ public:
 	void CancelTargeting();
 	void CancelTargetingAndPending();
 	void EndTargeting();
+	void BeginCastAttempt(uint64_t skillId, uint8_t kind, CellStruct cell,
+		TargetClass target, const std::vector<TechnoClass*>& casters);
+	bool UpdateCastAttempt();
+	void FailCastAttempt(const char* reason);
+	void BeginPlacementAttempt(uint64_t skillId, const std::vector<TechnoClass*>& casters,
+		const std::vector<int>& readyBefore);
+	bool UpdatePlacementAttempt();
 	void DrawRangeCircles();
 	void DrawPlacementPreview();
 	void ProcessTargetingInput();
@@ -233,6 +260,7 @@ public:
 	bool IsMouseOver() const;
 
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);
+	static void OnObjectUnInit(EventSystem* sender, Event e, void* args);
 
 	std::list<SkillPanel> Panels{};
 	std::vector<SkillPanel*> ActivePanels{};
@@ -266,6 +294,8 @@ public:
 	uint8_t TargetingKind = 0;
 	int RepeatRemaining = 0;
 	std::vector<TechnoClass*> TargetingPool{};
+	SkillCastAttempt CastAttempt{};
+	SkillPlacementAttempt PlacementAttempt{};
 	bool TargetingSingle = false;
 	bool TargetingWaitRelease = true;
 	bool SuppressNextClick = false;

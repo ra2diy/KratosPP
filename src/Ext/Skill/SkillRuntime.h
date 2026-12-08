@@ -13,14 +13,10 @@ struct SkillRuntime
 	SkillTypeData* Data = nullptr; // cached, not serialized
 	int Order = 0;          // order in the unit's Skills= list, for UI only
 	int Cooldown = 0;       // remaining cooldown frames
-	int CooldownExpire = 0; // absolute frame when cooldown ends
 	int ChargeCount = 0;    // current charges
 	int RechargeTimer = 0;  // frames until next charge
-	int ChargeExpire = 0;   // absolute frame when next charge arrives
 	bool AutoCastEnabled = false;
 	int AutoCastTimer = 0;
-	bool CooldownScheduled = false;
-	bool ChargeScheduled = false;
 	int LastAvailability = -1; // cached UI availability, not serialized
 	int LastCostAffordable = -1; // cached cost affordability, not serialized
 

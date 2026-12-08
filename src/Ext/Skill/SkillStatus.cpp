@@ -2,15 +2,11 @@
 #include <chrono>
 namespace SkillPerf
 {
-	uint64_t Frames = 0;
+	uint64_t UIRenderTicks = 0;
 	uint64_t SelectionScanUnits = 0;
 	uint64_t StatusUpdateCalls = 0;
 	uint64_t StatusUpdateTicks = 0;
 	uint64_t PanelBuilds = 0;
-	uint64_t AnyCanCastCalls = 0;
-	uint64_t AnyCanCastUnits = 0;
-	uint64_t GlobalRebuilds = 0;
-	uint64_t GlobalUnitsScanned = 0;
 	uint64_t StatusUpdateUs = 0;
 	uint64_t UIUpdateUs = 0;
 	uint64_t DrawUs = 0;
@@ -24,6 +20,7 @@ namespace SkillPerf
 #include <algorithm>
 #include <cstring>
 #include <cmath>
+#include <iterator>
 #include <unordered_set>
 #include <unordered_map>
 #include <climits>
@@ -32,27 +29,6 @@ namespace SkillUiReport
 	uint64_t Emitted = 0;
 	uint64_t Unique = 0;
 
-	struct Key
-	{
-		TechnoClass* Unit;
-		uint64_t SkillId;
-		bool operator==(const Key& other) const
-		{
-			return Unit == other.Unit && SkillId == other.SkillId;
-		}
-	};
-
-	struct KeyHash
-	{
-		size_t operator()(const Key& key) const
-		{
-			return std::hash<uintptr_t>{}(reinterpret_cast<uintptr_t>(key.Unit))
-				^ (std::hash<uint64_t>{}(key.SkillId) << 1);
-		}
-	};
-
-	std::unordered_map<Key, SkillUiChangeReport, KeyHash> Pending;
-	std::unordered_set<TechnoClass*> RemovedUnits;
 	std::unordered_set<TechnoClass*> MoneyWatchers;
 
 	void Emit(TechnoClass* unit, uint64_t skillId, SkillUiChangeKind kind,
@@ -64,34 +40,22 @@ namespace SkillUiReport
 			return;
 		}
 		++Emitted;
-		SkillUiChangeReport report{};
-		report.Unit = unit;
-		report.SkillId = skillId;
-		report.Kind = kind;
-		report.OldValue = oldValue;
-		report.NewValue = newValue;
-		report.OldExpire = oldExpire;
-		report.NewExpire = newExpire;
-		report.Structural = structural;
-		report.Source = source ? source : "";
-		if (kind == SkillUiChangeKind::UnitLifecycle)
-		{
-			if (!RemovedUnits.insert(unit).second)
-			{
-				return;
-			}
-		}
-		Pending[Key{ unit, skillId }] = report;
+		++Unique;
+		(void)skillId;
+		(void)kind;
+		(void)oldValue;
+		(void)newValue;
+		(void)oldExpire;
+		(void)newExpire;
+		(void)structural;
+		(void)source;
 	}
 
 	void LogStats()
 	{
-		Unique += Pending.size();
-		Debug::Log("[SkillReport] emitted=%llu unique=%llu pending=%d\n",
+		Debug::Log("[SkillReport] emitted=%llu unique=%llu\n",
 			static_cast<unsigned long long>(Emitted),
-			static_cast<unsigned long long>(Unique),
-			static_cast<int>(Pending.size()));
-		Pending.clear();
+			static_cast<unsigned long long>(Unique));
 		Emitted = 0;
 		Unique = 0;
 	}
@@ -123,7 +87,6 @@ namespace SkillUiReport
 
 namespace
 {
-	std::unordered_set<BuildingClass*> ProductionBuildings{};
 	bool IsFacingAligned(const DirStruct& current, const DirStruct& desired, int tolerance = 0x100)
 	{
 		int diff = static_cast<short>(current.Raw - desired.Raw);
@@ -281,76 +244,61 @@ void SkillStatus::Awake()
 		this->pTechno ? this->pTechno->Health : -1,
 		this->pTechno ? this->pTechno->Ammo : -1);
 	RebuildRuntimes();
-	Debug::Log("[P0] awake status=%p techno=%p frame=%d runtimesInit=%d runtimes=%d\n",
-		static_cast<void*>(this), static_cast<void*>(this->pTechno),
-		static_cast<int>(Unsorted::CurrentFrame.get()),
-		this->RuntimesInitialized ? 1 : 0,
-		static_cast<int>(this->Runtimes.size()));
 }
 
-void SkillStatus::ProcessRuntimeExpiries()
+void SkillStatus::ProcessRuntimeRemaining()
 {
-	const int now = static_cast<int>(SkillPerf::Frames);
-	while (!this->ExpiryHeap.empty() && this->ExpiryHeap.top().At <= now)
+	for (auto& [skillId, runtime] : this->Runtimes)
 	{
-		const ExpiryEntry entry = this->ExpiryHeap.top();
-		this->ExpiryHeap.pop();
-		auto it = this->Runtimes.find(entry.SkillId);
-		if (it == this->Runtimes.end())
-		{
-			continue;
-		}
-		SkillRuntime& runtime = it->second;
-		SkillTypeData* data = runtime.Data
-			? runtime.Data : SkillTypeRegistry::Get(entry.SkillId);
+		SkillTypeData* data = runtime.Data ? runtime.Data : SkillTypeRegistry::Get(skillId);
 		if (!data)
 		{
 			continue;
 		}
-		if (entry.Kind == 0)
+
+		if (runtime.Cooldown > 0)
 		{
-			if (runtime.Cooldown <= 0 || runtime.CooldownExpire != entry.At)
+			--runtime.Cooldown;
+			if (runtime.Cooldown == 0)
 			{
-				continue;
+				this->ReportUiChange(skillId, SkillUiChangeKind::CooldownExpire,
+					1, 0, "remaining");
 			}
-			const int oldValue = runtime.Cooldown;
-			runtime.Cooldown = 0;
-			runtime.CooldownScheduled = false;
-			runtime.CooldownExpire = 0;
-			runtime.CooldownScheduled = false;
-			this->ReportUiChange(entry.SkillId, SkillUiChangeKind::CooldownExpire,
-				oldValue, 0, "expiry");
-			continue;
 		}
-		if (runtime.RechargeTimer <= 0 || runtime.ChargeExpire != entry.At
-			|| data->MaxCharges <= 0 || runtime.ChargeCount >= data->MaxCharges)
+
+		if (data->MaxCharges > 0)
 		{
-			continue;
+			if (runtime.ChargeCount >= data->MaxCharges)
+			{
+				runtime.RechargeTimer = 0;
+			}
+			else if (data->ChargeTime > 0)
+			{
+				if (runtime.RechargeTimer > 0)
+				{
+					--runtime.RechargeTimer;
+				}
+				if (runtime.RechargeTimer <= 0)
+				{
+					const int oldValue = runtime.ChargeCount;
+					++runtime.ChargeCount;
+					runtime.RechargeTimer = runtime.ChargeCount < data->MaxCharges
+						? data->ChargeTime : 0;
+					this->ReportUiChange(skillId, SkillUiChangeKind::ChargeGain,
+						oldValue, runtime.ChargeCount, "remaining");
+				}
+			}
+			else
+			{
+				runtime.RechargeTimer = 0;
+			}
 		}
-		const int oldValue = runtime.ChargeCount;
-		++runtime.ChargeCount;
-		runtime.ChargeScheduled = false;
-		if (runtime.ChargeCount < data->MaxCharges && data->ChargeTime > 0)
-		{
-			runtime.RechargeTimer = data->ChargeTime;
-			runtime.ChargeScheduled = false;
-			runtime.ChargeExpire = now + runtime.RechargeTimer;
-		}
-		else
-		{
-			runtime.RechargeTimer = 0;
-			runtime.ChargeScheduled = false;
-			runtime.ChargeExpire = 0;
-		}
-		this->ReportUiChange(entry.SkillId, SkillUiChangeKind::ChargeGain,
-			oldValue, runtime.ChargeCount, "expiry");
 	}
 }
 
 bool SkillStatus::HasPendingWork() const
 {
-	if (!this->ExpiryHeap.empty()
-		|| this->ActionActive || this->ActionOneShot
+	if (this->ActionActive || this->ActionOneShot
 		|| this->Pending.Active
 		|| this->ChainNextSkill != 0 || this->AutoCastEnabledCount > 0)
 	{
@@ -360,8 +308,8 @@ bool SkillStatus::HasPendingWork() const
 	{
 		const SkillTypeData* data = runtime.Data
 			? runtime.Data : SkillTypeRegistry::Get(skillId);
-		if (runtime.Cooldown > 0 || runtime.CooldownExpire > 0
-			|| runtime.RechargeTimer > 0 || runtime.ChargeExpire > 0
+		if (runtime.Cooldown > 0
+			|| runtime.RechargeTimer > 0
 			|| (data && data->MaxCharges > 0
 				&& runtime.ChargeCount < data->MaxCharges))
 		{
@@ -391,28 +339,6 @@ void SkillStatus::OnUpdate()
 {
 	++SkillPerf::StatusUpdateCalls;
 
-	// [P0] Detect consecutive duplicate calls for the same status in one logic
-	// frame. No container and no member read are needed here.
-	static const SkillStatus* p0LastStatus = nullptr;
-	static int p0LastFrame = -1;
-	static int p0Repeat = 0;
-	const int p0Frame = static_cast<int>(Unsorted::CurrentFrame.get());
-	if (p0LastFrame == p0Frame && p0LastStatus == this)
-	{
-		++p0Repeat;
-		if (p0Repeat == 2)
-		{
-			Debug::Log("[P0] duplicate-onupdate status=%p frame=%d\n",
-				static_cast<const void*>(this), p0Frame);
-		}
-	}
-	else
-	{
-		p0LastFrame = p0Frame;
-		p0LastStatus = this;
-		p0Repeat = 1;
-	}
-
 	if (this->pTechno)
 	{
 		HouseClass* owner = this->pTechno->Owner;
@@ -437,7 +363,7 @@ void SkillStatus::OnUpdate()
 		perfFinish();
 		return;
 	}
-	this->ProcessRuntimeExpiries();
+	this->ProcessRuntimeRemaining();
 	if (this->ActionActive)
 	{
 		++this->ActionElapsed;
@@ -471,19 +397,6 @@ void SkillStatus::OnUpdate()
 		}
 
 		++SkillPerf::StatusUpdateTicks;
-		if (runtime.CooldownExpire > 0 && !runtime.CooldownScheduled)
-		{
-			this->ExpiryHeap.push(ExpiryEntry{ runtime.CooldownExpire, skillId, 0 });
-			runtime.CooldownScheduled = true;
-		}
-		if (runtime.ChargeExpire > 0 && !runtime.ChargeScheduled
-			&& data->MaxCharges > 0 && data->ChargeTime > 0
-			&& runtime.ChargeCount < data->MaxCharges)
-		{
-			this->ExpiryHeap.push(ExpiryEntry{ runtime.ChargeExpire, skillId, 1 });
-			runtime.ChargeScheduled = true;
-		}
-
 		if (runtime.AutoCastEnabled && runtime.AutoCastTimer > 0)
 		{
 			--runtime.AutoCastTimer;
@@ -508,16 +421,12 @@ SkillRuntime SkillStatus::MakeRuntime(const SkillTypeData* data, int order) cons
 	runtime.SkillId = data->Id;
 	runtime.Order = order;
 	runtime.Cooldown = std::max(0, data->InitialCooldown);
-	runtime.CooldownScheduled = false;
-	runtime.CooldownExpire = runtime.Cooldown > 0
-		? static_cast<int>(SkillPerf::Frames) + runtime.Cooldown : 0;
 	runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
 	if (data->MaxCharges > 0)
 	{
 		runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
-		runtime.RechargeTimer = data->ChargeTime;
-		runtime.ChargeScheduled = false;
-		runtime.ChargeExpire = static_cast<int>(SkillPerf::Frames) + runtime.RechargeTimer;
+		runtime.RechargeTimer = runtime.ChargeCount < data->MaxCharges
+			? data->ChargeTime : 0;
 	}
 	return runtime;
 }
@@ -865,10 +774,6 @@ void SkillStatus::ProcessAutoCast()
 void SkillStatus::OnRemove()
 {
 	SkillUiReport::MoneyWatchers.erase(this->pTechno);
-	if (!this->Runtimes.empty())
-	{
-		SkillUIManager::EnqueueLifecycle(this->pTechno, "remove");
-	}
 	SkillUIManager::UnregisterGlobalUnit(this->pTechno);
 	SkillUIManager::Instance.RemoveUnit(this->pTechno);
 	SkillUIManager::NotifySelectionChanged();
@@ -877,30 +782,53 @@ void SkillStatus::OnRemove()
 
 void SkillStatus::Clean()
 {
-	// [P0] Clean also runs while the component pool is being constructed.
-	// Do not read any member here; only pointer and dispatch count are valid.
-	static uint64_t p0CleanCount = 0;
-	++p0CleanCount;
-	Debug::Log("[P0] clean #%llu status=%p frame=%d\n",
-		static_cast<unsigned long long>(p0CleanCount),
-		static_cast<void*>(this),
-		static_cast<int>(Unsorted::CurrentFrame.get()));
 	TechnoScript::Clean();
 	this->CancelPendingCast(false);
+
 	this->Runtimes.clear();
-	this->ExpiryHeap = {};
-	// Unregister only on real removal; Clean() also runs during pool construction.
+	this->RuntimesInitialized = false;
+	this->GrantedCommandSets.clear();
+	this->Productions.clear();
+	this->ProductionQueues.clear();
+	this->Pending = {};
+	this->PendingReadyProduction = 0;
+
+	this->ChainNextSkill = 0;
+	this->ChainRemaining = 0;
+	this->ChainDelay = 0;
+	this->ChainDepth = 0;
+	this->ChainActive = false;
+	this->ChainKind = 0;
+	this->ChainCell = {};
+	this->ChainTarget = TargetClass();
+	this->ChainNextTargetMode = SkillNextTarget::Keep;
+
+	this->ActionElapsed = 0;
+	this->ActionStartFrame = 0;
+	this->ActionFramesPerFacing = 0;
+	this->ActionFacings = 0;
+	this->ActionCountFrames = 0;
+	this->ActionFacingMultiplier = 0;
+	this->ActionFrameRate = 1;
+	this->ActionActive = false;
+	this->ActionSHP = false;
+	this->ActionLoop = false;
+	this->ActionOneShot = false;
+	this->ActionOneShotTimer = 0;
+	this->ActionLoopTimer = 0;
+	this->ActionLoopInterval = 0;
+
+	this->LastKnownBalance = -1;
+	this->LastKnownAmmo = -2;
 	this->AutoCastEnabledCount = 0;
+	this->LastOwner = nullptr;
+	this->LastLimbo = false;
 }
 
 void SkillStatus::RebuildRuntimes()
 {
 	if (this->RuntimesInitialized)
 	{
-		Debug::Log("[P0] rebuild-skipped status=%p techno=%p frame=%d runtimes=%d\n",
-			static_cast<void*>(this), static_cast<void*>(this->pTechno),
-			static_cast<int>(Unsorted::CurrentFrame.get()),
-			static_cast<int>(this->Runtimes.size()));
 		return;
 	}
 	this->RuntimesInitialized = true;
@@ -941,13 +869,45 @@ void SkillStatus::RebuildRuntimes()
 	this->UpdateCostWatchers();
 }
 
-bool SkillStatus::IsProducing(uint64_t skillId) const
+void SkillStatus::RebindAfterLoad()
 {
-	auto it = this->Productions.find(skillId);
-	return it != this->Productions.end()
-		&& (it->second.State == SkillProductionState::Producing
-			|| it->second.State == SkillProductionState::OnHoldManual
-			|| it->second.State == SkillProductionState::OnHoldNoFunds);
+	auto findTechno = [](int uniqueId) -> TechnoClass*
+	{
+		if (uniqueId < 0)
+		{
+			return nullptr;
+		}
+		for (TechnoClass* techno : *TechnoClass::Array)
+		{
+			if (techno && techno->IsAlive
+				&& static_cast<int>(techno->UniqueID) == uniqueId)
+			{
+				return techno;
+			}
+		}
+		return nullptr;
+	};
+
+	this->RuntimesInitialized = !this->Runtimes.empty();
+	this->AutoCastEnabledCount = 0;
+	for (auto& [skillId, runtime] : this->Runtimes)
+	{
+		runtime.Data = SkillTypeRegistry::Get(skillId);
+		if (runtime.AutoCastEnabled)
+		{
+			++this->AutoCastEnabledCount;
+		}
+	}
+	for (auto& [skillId, prod] : this->Productions)
+	{
+		prod.PlacedBuilding = abstract_cast<BuildingClass*>(
+			findTechno(prod.PlacedBuildingUniqueId));
+		if (!prod.PlacedBuilding)
+		{
+			prod.PlacedBuildingUniqueId = -1;
+		}
+	}
+	this->UpdateCostWatchers();
 }
 
 SkillProductionState SkillStatus::GetProductionState(uint64_t skillId) const
@@ -1139,6 +1099,17 @@ int SkillStatus::GetProductionProgress(uint64_t skillId) const
 	return it == this->Productions.end() ? 0 : it->second.Progress;
 }
 
+int SkillStatus::GetProductionDuration(uint64_t skillId) const
+{
+	auto it = this->Productions.find(skillId);
+	if (it != this->Productions.end() && it->second.TotalSteps > 0)
+	{
+		return it->second.TotalSteps;
+	}
+	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	return data ? std::max(0, data->ProductionDuration) : 0;
+}
+
 void SkillStatus::PlayEVA(const char* name)
 {
 	if (this->pTechno && this->pTechno->Owner
@@ -1200,19 +1171,19 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	if (data->ProductionDurationGlobal)
 	{
 		BuildingTypeClass* outputType = nullptr;
-		if (!data->ProductionBuildingType.empty())
+		const std::string directType = ResolveProductionBuildingType(data);
+		if (!directType.empty())
 		{
-			outputType = BuildingTypeClass::Find(
-				data->ProductionBuildingType.c_str());
+			outputType = BuildingTypeClass::Find(directType.c_str());
 		}
 		if (!outputType && !data->NextSkill.empty())
 		{
 			SkillTypeData* next = SkillTypeRegistry::Get(
 				SkillTypeRegistry::GetId(data->NextSkill));
-			if (next && !next->SpawnType.empty())
+			const std::string nextType = ResolveProductionBuildingType(next);
+			if (!nextType.empty())
 			{
-				outputType = BuildingTypeClass::Find(
-					next->SpawnType.c_str());
+				outputType = BuildingTypeClass::Find(nextType.c_str());
 			}
 		}
 		totalSteps = GetGlobalBuildingBuildTime(outputType, this->pTechno->Owner);
@@ -1229,8 +1200,6 @@ void SkillStatus::StartProduction(uint64_t skillId)
 		}
 	}
 	prod.TotalSteps = std::max(1, totalSteps);
-	// Keep the UI clock in sync with the resolved global duration.
-	data->ProductionDuration = prod.TotalSteps;
 	prod.TotalCost = std::max(0, data->CostMoney);
 	prod.Progress = 0;
 	prod.Paid = 0;
@@ -1261,8 +1230,8 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionStart,
 		0, 1, "start-production", true);
 	this->PlayEVA("EVA_Building");
-	Debug::Log("[SkillProduction] [%s] start duration=%d totalSteps=%d global=%d mult=%.2f cost=%d\n",
-		data->ID.c_str(), data->ProductionDuration, prod.TotalSteps,
+	Debug::Log("[SkillProduction] [%s] start totalSteps=%d global=%d mult=%.2f cost=%d\n",
+		data->ID.c_str(), prod.TotalSteps,
 		data->ProductionDurationGlobal ? 1 : 0,
 		data->ProductionBuildTimeMultiplier, data->CostMoney);
 }
@@ -1512,11 +1481,6 @@ bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cel
 		data->ID.c_str(), cell.X, cell.Y, data->Range);
 	return false;
 }
-bool SkillStatus::IsProductionConstruction(const BuildingClass* building)
-{
-	return building && ProductionBuildings.find(const_cast<BuildingClass*>(building)) != ProductionBuildings.end();
-}
-
 uint64_t SkillStatus::TakeReadyNextSkill(uint64_t productionSkillId)
 {
 	auto it = this->Productions.find(productionSkillId);
@@ -1565,15 +1529,9 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 			--prod.ReadyCount;
 			this->ReportUiChange(productionId, SkillUiChangeKind::ProductionPlace,
 				prod.ReadyCount + 1, prod.ReadyCount, "consume-ready");
-			SkillTypeData* productionData = SkillTypeRegistry::Get(productionId);
-			if (productionData && productionData->MaxCharges > 0)
+			if (SkillTypeData* productionData = SkillTypeRegistry::Get(productionId))
 			{
-				SkillRuntime* runtime = this->GetRuntime(productionId);
-				if (runtime && runtime->ChargeCount > 0)
-				{
-					--runtime->ChargeCount;
-					Debug::Log("[SkillCharge] production=%llu charge=%d\\n", static_cast<unsigned long long>(productionId), runtime->ChargeCount);
-				}
+				this->ConsumeCharge(productionData, "consume-ready");
 			}
 			if (prod.ReadyCount <= 0 && !prod.ProducingActive)
 			{
@@ -1601,12 +1559,13 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	}
 
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	if (!data || data->ProductionBuildingType.empty())
+	const std::string buildingType = ResolveProductionBuildingType(data);
+	if (buildingType.empty())
 	{
 		return false;
 	}
 
-	BuildingTypeClass* type = BuildingTypeClass::Find(data->ProductionBuildingType.c_str());
+	BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
 	if (!type)
 	{
 		return false;
@@ -1719,7 +1678,6 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 			timer->State1 ? 1 : 0, timer->State2 ? 1 : 0);
 	}
 	it->second.PlacedBuilding = building;
-	ProductionBuildings.insert(building);
 	if (!data->ProductionAttachEffects.empty())
 	{
 		if (AttachEffect* ae = GetAEManager<TechnoExt>(building))
@@ -1734,11 +1692,7 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	}
 	if (data->MaxCharges > 0)
 	{
-		SkillRuntime* runtime = this->GetRuntime(skillId);
-		if (runtime && runtime->ChargeCount > 0)
-		{
-			--runtime->ChargeCount;
-		}
+		this->ConsumeCharge(data, "place-production");
 	}
 	if (it->second.ReadyCount > 0)
 	{
@@ -1812,7 +1766,6 @@ void SkillStatus::UpdateProductions()
 				{
 					prod.PlacedBuilding->EnableStuff();
 				}
-				ProductionBuildings.erase(prod.PlacedBuilding);
 				prod.PlacedBuilding = nullptr;
 			}
 		}
@@ -2018,6 +1971,44 @@ void SkillStatus::OnCounterChanged(TechnoClass* unit, const std::string& mark,
 	}
 }
 
+void SkillStatus::ClearReportCaches()
+{
+	SkillUiReport::MoneyWatchers.clear();
+}
+
+void SkillStatus::OnObjectRemoved(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return;
+	}
+	SkillUiReport::MoneyWatchers.erase(unit);
+	for (TechnoClass* owner : SkillUIManager::Instance.GlobalUnits)
+	{
+		TechnoExt::ExtData* ext = owner ? TechnoExt::ExtMap.Find(owner) : nullptr;
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			status->ForgetPlacedBuilding(unit);
+		}
+	}
+}
+
+void SkillStatus::ForgetPlacedBuilding(TechnoClass* building)
+{
+	if (!building)
+	{
+		return;
+	}
+	for (auto& [skillId, prod] : this->Productions)
+	{
+		if (static_cast<TechnoClass*>(prod.PlacedBuilding) == building)
+		{
+			prod.PlacedBuilding = nullptr;
+		}
+	}
+}
+
 void SkillStatus::OnHealthChanged(TechnoClass* unit, int oldValue, int newValue)
 {
 	if (!unit || oldValue == newValue)
@@ -2203,9 +2194,6 @@ void SkillStatus::SetSkillCooldown(uint64_t skillId, int cooldown)
 		const int oldValue = runtime->Cooldown;
 		const int newValue = std::max(0, cooldown);
 		runtime->Cooldown = newValue;
-		runtime->CooldownScheduled = false;
-		runtime->CooldownExpire = newValue > 0
-			? static_cast<int>(SkillPerf::Frames) + newValue : 0;
 		if (oldValue != newValue)
 		{
 			const SkillUiChangeKind kind = newValue <= 0
@@ -2232,15 +2220,11 @@ void SkillStatus::SetSkillCharges(uint64_t skillId, int charges)
 			if (runtime->RechargeTimer <= 0)
 			{
 				runtime->RechargeTimer = data->ChargeTime;
-				runtime->ChargeScheduled = false;
 			}
-			runtime->ChargeExpire = runtime->RechargeTimer > 0
-				? static_cast<int>(SkillPerf::Frames) + runtime->RechargeTimer : 0;
-			runtime->ChargeScheduled = false;
 		}
 		else
 		{
-			runtime->ChargeExpire = 0;
+			runtime->RechargeTimer = 0;
 		}
 		if (oldValue != newValue)
 		{
@@ -2410,6 +2394,26 @@ bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney, int avail
 	return true;
 }
 
+bool SkillStatus::ConsumeCharge(const SkillTypeData* data, const char* source)
+{
+	if (!data || data->MaxCharges <= 0)
+	{
+		return false;
+	}
+	SkillRuntime* runtime = this->GetRuntime(data->Id);
+	if (!runtime || runtime->ChargeCount <= 0)
+	{
+		return false;
+	}
+	const int oldValue = runtime->ChargeCount;
+	--runtime->ChargeCount;
+	runtime->RechargeTimer = runtime->ChargeCount < data->MaxCharges
+		? data->ChargeTime : 0;
+	this->ReportUiChange(data->Id, SkillUiChangeKind::ChargeSpend,
+		oldValue, runtime->ChargeCount, source ? source : "consume-charge");
+	return true;
+}
+
 bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 {
 	if (!data || !this->pTechno)
@@ -2534,27 +2538,10 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 		{
 			return false;
 		}
-		const int oldCharges = runtime->ChargeCount;
-		--runtime->ChargeCount;
-		if (runtime->ChargeCount < data->MaxCharges && runtime->RechargeTimer <= 0)
-		{
-			runtime->RechargeTimer = data->ChargeTime;
-			runtime->ChargeScheduled = false;
-		}
-		if (runtime->ChargeCount < data->MaxCharges)
-		{
-			runtime->ChargeExpire = runtime->RechargeTimer > 0
-				? static_cast<int>(SkillPerf::Frames) + runtime->RechargeTimer : 0;
-			runtime->ChargeScheduled = false;
-		}
-		this->ReportUiChange(data->Id, SkillUiChangeKind::ChargeSpend,
-			oldCharges, runtime->ChargeCount, "pay-charge");
+		this->ConsumeCharge(data, "pay-charge");
 	}
 
 	runtime->Cooldown = std::max(0, data->Cooldown);
-	runtime->CooldownScheduled = false;
-	runtime->CooldownExpire = runtime->Cooldown > 0
-		? static_cast<int>(SkillPerf::Frames) + runtime->Cooldown : 0;
 	if (runtime->Cooldown > 0)
 	{
 		this->ReportUiChange(data->Id, SkillUiChangeKind::CooldownStart,
@@ -2707,6 +2694,11 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 
 SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 {
+	return this->EvaluateAvailabilityRaw(data);
+}
+
+SkillAvailability SkillStatus::PublishAvailability(const SkillTypeData* data)
+{
 	const SkillAvailability result = this->EvaluateAvailabilityRaw(data);
 	if (data)
 	{
@@ -2731,6 +2723,19 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 	return result;
 }
 
+void SkillStatus::PublishAllAvailability()
+{
+	for (const auto& [skillId, runtime] : this->Runtimes)
+	{
+		const SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (data)
+		{
+			this->PublishAvailability(data);
+		}
+	}
+}
+
 bool SkillStatus::CanCast(uint64_t skillId)
 {
 	if (!this->pTechno || !this->pTechno->IsAlive || this->pTechno->InLimbo)
@@ -2748,7 +2753,7 @@ bool SkillStatus::CanCast(uint64_t skillId)
 	{
 		return true;
 	}
-	if (this->EvaluateAvailability(data) != SkillAvailability::Available)
+	if (this->EvaluateAvailabilityRaw(data) != SkillAvailability::Available)
 	{
 		return false;
 	}
@@ -2765,11 +2770,7 @@ bool SkillStatus::CanCast(uint64_t skillId)
 	}
 
 	const SkillRuntime& runtime = it->second;
-	const int now = static_cast<int>(SkillPerf::Frames);
-	const bool cooldownActive = runtime.CooldownExpire > 0
-		? runtime.CooldownExpire > now
-		: runtime.Cooldown > 0;
-	if (cooldownActive)
+	if (runtime.Cooldown > 0)
 	{
 		return false;
 	}
@@ -2904,8 +2905,33 @@ bool SkillStatus::CanSpawnAt(const SkillTypeData* data, const CellStruct& cell)
 		return false;
 	}
 
-	return MapClass::Instance->TryGetCellAt(cell) != nullptr;
+	CellStruct placementCell = cell;
+	CellClass* pCell = nullptr;
+	if (type->WhatAmI() == AbstractType::BuildingType)
+	{
+		BuildingTypeClass* buildingType = static_cast<BuildingTypeClass*>(type);
+		placementCell = PlacementManager::GetBuildingAnchor(buildingType, cell);
+		pCell = MapClass::Instance->TryGetCellAt(placementCell);
+		if (!pCell)
+		{
+			return false;
+		}
+		FoundationPreview preview{};
+		if (!PlacementManager::PreviewFoundation(buildingType,
+			pCell->GetCoordsWithBridge(), nullptr, preview,
+			data->Cast.SpawnOnTerrains))
+		{
+			return false;
+		}
+		if (!preview.TerrainOrOverlayCells.empty()
+			|| (!data->Cast.KillOccupying && !preview.BuildingCells.empty()))
+		{
+			return false;
+		}
+		return true;
+	}
 
+	return MapClass::Instance->TryGetCellAt(cell) != nullptr;
 }
 void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& spawnType,
 	const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady,
@@ -3526,9 +3552,6 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			data->ID.c_str());
 		return;
 	}
-	this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
-		0, 1, "execute-cast");
-
 	const bool kindOk =
 		((data->Type == SkillType::Self || data->Type == SkillType::Production) && targetKind == 0)
 		|| (data->Type == SkillType::Target
@@ -3550,11 +3573,21 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	if (!this->IsAimingReady(data, targetKind, cell, target))
 	{
+		if (!this->CanCast(skillId))
+		{
+			return;
+		}
 		Debug::Log("[SkillAim] pending skill=%s canCast=%d pending=%d kind=%d\n",
 			data->ID.c_str(), this->CanCast(skillId) ? 1 : 0,
 			this->HasPendingCast() ? 1 : 0, static_cast<int>(targetKind));
 		if (!this->Pending.Aiming)
 		{
+			if (this->Pending.Active)
+			{
+				this->CancelPendingCast();
+			}
+			this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
+				0, 1, "execute-aim");
 			this->Pending = {};
 			this->Pending.Active = true;
 			this->Pending.Aiming = true;
@@ -3577,6 +3610,16 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		Debug::Log("[SkillAim] cancast false skill=%s pending=%d\n",
 			data->ID.c_str(), this->HasPendingCast() ? 1 : 0);
 		return;
+	}
+
+	if (this->Pending.Active && this->Pending.SkillId != skillId)
+	{
+		this->CancelPendingCast();
+	}
+	if (!this->Pending.Active)
+	{
+		this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
+			0, 1, "execute-cast");
 	}
 
 	if (data->Windup.Duration > 0)
@@ -3696,6 +3739,12 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			Debug::Log("[Skill] [%s] out of range and caster cannot move\n", data->ID.c_str());
 			return;
 		}
+		if (this->Pending.Active)
+		{
+			this->CancelPendingCast();
+		}
+		this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
+			0, 1, "request-approach");
 		this->Pending = {};
 		this->Pending.Active = true;
 		this->Pending.SkillId = skillId;
@@ -3855,18 +3904,6 @@ bool SkillStatus::IsAutoCastEnabled(uint64_t skillId)
 	return runtime && runtime->AutoCastEnabled;
 }
 
-void SkillStatus::ToggleAutoCast(uint64_t skillId)
-{
-	SkillRuntime* runtime = this->GetRuntime(skillId);
-	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	if (!runtime || !data || !data->AutoCast)
-	{
-		return;
-	}
-
-	runtime->AutoCastEnabled = !runtime->AutoCastEnabled;
-	runtime->AutoCastTimer = 0;
-}
 bool SkillStatus::HasPendingCast() const
 {
 	return this->Pending.Active;

@@ -13,15 +13,12 @@
 
 namespace SkillPerf
 {
-	extern uint64_t Frames;
+	extern uint64_t UIRenderTicks;
 	extern uint64_t SelectionScanUnits;
 	extern uint64_t StatusUpdateCalls;
 	extern uint64_t StatusUpdateTicks;
 	extern uint64_t PanelBuilds;
-	extern uint64_t AnyCanCastCalls;
-	extern uint64_t AnyCanCastUnits;
-	extern uint64_t GlobalRebuilds;
-	extern uint64_t GlobalUnitsScanned;
+
 	extern uint64_t StatusUpdateUs;
 	extern uint64_t UIUpdateUs;
 	extern uint64_t DrawUs;
@@ -51,7 +48,6 @@ enum class SkillUiChangeKind : uint8_t
 	RequirementChange,
 	CostChange,
 	CostGrant,
-	UnitLifecycle,
 };
 
 struct SkillUiChangeReport
@@ -91,6 +87,28 @@ struct SkillStageRuntime
 	std::vector<int> AttachTimers{};
 	std::vector<int> RemoveTimers{};
 	std::vector<int> SpawnTimers{};
+
+	template <typename T>
+	bool Serialize(T& stream)
+	{
+		return stream
+			.Process(this->Timer)
+			.Process(this->WeaponTimers)
+			.Process(this->AttachTimers)
+			.Process(this->RemoveTimers)
+			.Process(this->SpawnTimers)
+			.Success();
+	}
+
+	bool Load(ExStreamReader& stream, bool registerForChange)
+	{
+		return this->Serialize(stream);
+	}
+
+	bool Save(ExStreamWriter& stream) const
+	{
+		return const_cast<SkillStageRuntime*>(this)->Serialize(stream);
+	}
 };
 
 struct SkillChannelingFilter
@@ -121,8 +139,12 @@ public:
 	static void OnAmmoChanged(TechnoClass* unit, int oldValue, int newValue);
 	static void OnMoneyChanged(HouseClass* house, int oldValue, int newValue);
 	static void OnCounterChanged(TechnoClass* unit, const std::string& mark, double oldValue, double newValue);
+	static void OnObjectRemoved(TechnoClass* unit);
+	static void ClearReportCaches();
 	SkillAvailability EvaluateAvailability(const SkillTypeData* data);
 	SkillAvailability EvaluateAvailabilityRaw(const SkillTypeData* data);
+	SkillAvailability PublishAvailability(const SkillTypeData* data);
+	void PublishAllAvailability();
 	SkillRuntime* GetRuntime(uint64_t skillId);
 	bool GrantSkill(const std::string& skill);
 	bool GrantCommandSet(const std::string& commandSet);
@@ -156,12 +178,10 @@ public:
 	bool KillChanneling(const SkillChannelingFilter& filter);
 	bool IsAutoCastEnabled(uint64_t skillId);
 	bool IsValidTarget(uint64_t skillId, AbstractClass* target);
-	void ToggleAutoCast(uint64_t skillId);
 	void SetAutoCastEnabled(uint64_t skillId, bool enabled);
 	void CancelPendingCast(bool report = true);
 	void OnNewOrder();
 	void LockChannel();
-	bool IsProducing(uint64_t skillId) const;
 	void StartProduction(uint64_t skillId);
 	void AddProductionOrder(uint64_t skillId, bool announce = true);
 	void SuspendProduction(uint64_t skillId, bool manual);
@@ -175,9 +195,10 @@ public:
 	uint64_t TakeReadyNextSkill(uint64_t productionSkillId);
 	void SetPendingReadyProduction(uint64_t productionSkillId);
 	void MarkReadyNextConsumed(uint64_t nextSkillId);
-	static bool IsProductionConstruction(const BuildingClass* building);
+	void ForgetPlacedBuilding(TechnoClass* building);
 	SkillProductionState GetProductionState(uint64_t skillId) const;
 	int GetProductionProgress(uint64_t skillId) const;
+	int GetProductionDuration(uint64_t skillId) const;
 	int GetProductionReadyCount(uint64_t skillId) const;
 	int GetProductionOrderCount(uint64_t skillId) const;
 	bool IsProductionActive(uint64_t skillId) const;
@@ -206,11 +227,49 @@ public:
 		int Balance = 0;
 		bool NonMoneyPaid = false;
 		BuildingClass* PlacedBuilding = nullptr;
+		int PlacedBuildingUniqueId = -1;
 		CellStruct PendingPlaceCell{};
 		bool PendingPlace = false;
 		uint64_t ReadyNextSkill = 0;
 		int ReadyCount = 0;
 		bool ProducingActive = false;
+
+		template <typename T>
+		bool Serialize(T& stream)
+		{
+			int placedId = this->PlacedBuilding
+				? static_cast<int>(this->PlacedBuilding->UniqueID)
+				: this->PlacedBuildingUniqueId;
+			const bool ok = stream
+				.Process(this->State)
+				.Process(this->Mode)
+				.Process(this->Payment)
+				.Process(this->Progress)
+				.Process(this->TotalSteps)
+				.Process(this->TotalCost)
+				.Process(this->Paid)
+				.Process(this->Balance)
+				.Process(this->NonMoneyPaid)
+				.Process(placedId)
+				.Process(this->PendingPlaceCell)
+				.Process(this->PendingPlace)
+				.Process(this->ReadyNextSkill)
+				.Process(this->ReadyCount)
+				.Process(this->ProducingActive)
+				.Success();
+			this->PlacedBuildingUniqueId = placedId;
+			return ok;
+		}
+
+		bool Load(ExStreamReader& stream, bool registerForChange)
+		{
+			return this->Serialize(stream);
+		}
+
+		bool Save(ExStreamWriter& stream) const
+		{
+			return const_cast<ProductionRuntime*>(this)->Serialize(stream);
+		}
 	};
 
 	struct PendingCastData
@@ -230,6 +289,38 @@ public:
 		SkillStageRuntime Windup{};
 		SkillStageRuntime Cast{};
 		SkillStageRuntime Channel{};
+
+		template <typename T>
+		bool Serialize(T& stream)
+		{
+			return stream
+				.Process(this->Active)
+				.Process(this->IssuingCommand)
+				.Process(this->SkillId)
+				.Process(this->Kind)
+				.Process(this->Cell)
+				.Process(this->Target)
+				.Process(this->MoveCell)
+				.Process(this->Aiming)
+				.Process(this->AutoCast)
+				.Process(this->Retreating)
+				.Process(this->EngineApproach)
+				.Process(this->RangeApproach)
+				.Process(this->Windup)
+				.Process(this->Cast)
+				.Process(this->Channel)
+				.Success();
+		}
+
+		bool Load(ExStreamReader& stream, bool registerForChange)
+		{
+			return this->Serialize(stream);
+		}
+
+		bool Save(ExStreamWriter& stream) const
+		{
+			return const_cast<PendingCastData*>(this)->Serialize(stream);
+		}
 	};
 
 	int ActionElapsed = 0;
@@ -275,21 +366,33 @@ public:
 	{
 		return stream
 			.Process(this->Runtimes)
+			.Process(this->GrantedCommandSets)
+			.Process(this->Productions)
+			.Process(this->ProductionQueues)
+			.Process(this->Pending)
+			.Process(this->PendingReadyProduction)
+			.Process(this->ChainNextSkill)
+			.Process(this->ChainRemaining)
+			.Process(this->ChainDelay)
+			.Process(this->ChainDepth)
+			.Process(this->ChainActive)
+			.Process(this->ChainKind)
+			.Process(this->ChainCell)
+			.Process(this->ChainTarget)
+			.Process(this->ChainNextTargetMode)
 			.Success();
 	}
 
 	virtual bool Load(ExStreamReader& stream, bool registerForChange) override
 	{
-		Debug::Log("[P0] load status=%p frame=%d\n", static_cast<void*>(this),
-			static_cast<int>(Unsorted::CurrentFrame.get()));
 		Component::Load(stream, registerForChange);
-		return this->Serialize(stream);
+		const bool ok = this->Serialize(stream);
+		this->RebindAfterLoad();
+		return ok;
 	}
 
 	virtual bool Save(ExStreamWriter& stream) const override
 	{
-		Debug::Log("[P0] save status=%p frame=%d\n", static_cast<const void*>(this),
-			static_cast<int>(Unsorted::CurrentFrame.get()));
 		Component::Save(stream);
 		return const_cast<SkillStatus*>(this)->Serialize(stream);
 	}
@@ -301,9 +404,11 @@ public:
 
 private:
 	void RebuildRuntimes();
+	void RebindAfterLoad();
 	bool CheckPreconditions(const SkillTypeData* data);
 	bool CanPay(const SkillTypeData* data, bool includeMoney = true, int availableMoney = -1);
 	bool Pay(const SkillTypeData* data, bool includeMoney = true);
+	bool ConsumeCharge(const SkillTypeData* data, const char* source);
 	void EnsureAmmoInitialized();
 	void RefreshCostAffordability(bool checkMoney, bool checkCounter,
 		bool checkHealth, bool checkAmmo, const std::string& mark,
@@ -345,22 +450,8 @@ private:
 	void TickStageRuntime(const SkillTypeData* data, const SkillStageData& stage,
 		SkillStageRuntime& runtime, TargetClass target, CellStruct cell, bool consumeReady);
 	void PlayEVA(const char* name);
-	struct ExpiryEntry
-	{
-		int At = 0;
-		uint64_t SkillId = 0;
-		uint8_t Kind = 0;
-	};
-	struct ExpiryGreater
-	{
-		bool operator()(const ExpiryEntry& a, const ExpiryEntry& b) const
-		{
-			return a.At > b.At;
-		}
-	};
 	bool HasPendingWork() const;
-	void ProcessRuntimeExpiries();
-	std::priority_queue<ExpiryEntry, std::vector<ExpiryEntry>, ExpiryGreater> ExpiryHeap{};
+	void ProcessRuntimeRemaining();
 	void ProcessPendingCast();
 	void UpdateProductions();
 	void ProcessAutoCast();

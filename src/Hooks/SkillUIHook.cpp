@@ -16,6 +16,7 @@ namespace
 		(void)sender;
 		(void)e;
 		(void)args;
+		SkillUIManager::Instance.DetachReferences();
 		SkillTypeRegistry::Clear();
 		CommandSetRegistry::Clear();
 	}
@@ -27,6 +28,7 @@ public:
 	SkillUIHook()
 	{
 		EventSystems::Render.AddHandler(Events::GScreenRenderEvent, SkillUIManager::OnGScreenRender);
+		EventSystems::General.AddHandler(Events::ObjectUnInitEvent, SkillUIManager::OnObjectUnInit);
 		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, ClearSkillTypes);
 	}
 };

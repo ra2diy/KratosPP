@@ -16,10 +16,10 @@ namespace SkillCastEvent
 			return;
 		}
 		std::vector<TechnoClass*> one{ caster };
-		RaiseBatch(one, skillId, kind, cell, target);
+		EnqueueBatch(one, skillId, kind, cell, target);
 	}
 
-	bool RaiseBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
+	bool EnqueueBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
 		TargetKind kind, CellStruct cell, AbstractClass* target)
 	{
 		if (skillId == 0 || casters.empty())
@@ -159,10 +159,10 @@ namespace SkillCommandEvent
 			return false;
 		}
 		std::vector<TechnoClass*> one{ caster };
-		return RaiseBatch(one, skillId, command, cell, enabled);
+		return EnqueueBatch(one, skillId, command, cell, enabled);
 	}
 
-	bool RaiseBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
+	bool EnqueueBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
 		Command command, CellStruct cell, bool enabled)
 	{
 		if (skillId == 0 && command != Command::CancelPending)

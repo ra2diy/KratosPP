@@ -59,7 +59,7 @@ namespace SkillCommandEvent
 
 	bool Raise(TechnoClass* caster, uint64_t skillId, Command command,
 		CellStruct cell = CellStruct{}, bool enabled = true);
-	bool RaiseBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
+	bool EnqueueBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
 		Command command, CellStruct cell = CellStruct{}, bool enabled = true);
 	void Respond(SyncEventManager::Event* pEvent);
 }
@@ -102,7 +102,7 @@ namespace SkillCastEvent
 		"SkillCastEvent payload must fit the large tunnel");
 
 	void Raise(TechnoClass* caster, uint64_t skillId, TargetKind kind, CellStruct cell, AbstractClass* target);
-	bool RaiseBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
+	bool EnqueueBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
 		TargetKind kind, CellStruct cell, AbstractClass* target);
 	void Respond(SyncEventManager::Event* pEvent);
 }

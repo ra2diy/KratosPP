@@ -315,6 +315,16 @@ struct SkillTypeData
 	}
 };
 
+inline std::string ResolveProductionBuildingType(const SkillTypeData* data)
+{
+	if (!data)
+	{
+		return {};
+	}
+	return !data->ProductionBuildingType.empty()
+		? data->ProductionBuildingType : data->SpawnType;
+}
+
 /// <summary>
 /// 自动注册表：任何地方第一次引用段名时，读 [段名] 并登记。
 /// 没有 [SkillTypes]，不依赖引用顺序；Id = uppercase(trim(段名)) 的 64-bit FNV-1a。

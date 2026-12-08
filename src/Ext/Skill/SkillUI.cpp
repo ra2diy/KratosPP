@@ -28,6 +28,8 @@
 #include <FileSystem.h>
 #include <FileFormats/SHP.h>
 
+static CellStruct ResolveClickCellFromMouse();
+
 #include <Common/INI/INI.h>
 #include <Ext/Helper/CastEx.h>
 #include <Ext/Helper/Scripts.h>
@@ -432,11 +434,17 @@ static void RetargetPendingCaster(SkillStatus* status, const SkillTypeData* data
 	SkillCastEvent::Raise(status->pTechno, data->Id,
 		static_cast<SkillCastEvent::TargetKind>(kind), cell, target.As_Object());
 }
-static bool IsEligibleCaster(SkillStatus* status, uint64_t skillId)
+static bool IsEligibleCaster(SkillStatus* status, uint64_t skillId, bool placement = false)
 {
 	if (!status || !status->HasSkill(skillId))
 	{
 		return false;
+	}
+	if (placement)
+	{
+		return status->GetProductionReadyCount(skillId) > 0
+			&& status->CanExecuteReadyNext(skillId)
+			&& !status->HasPendingCast();
 	}
 	const bool canCast = status->CanCast(skillId);
 	const bool readyNext = status->GetReadyNextCount(skillId) > 0
@@ -604,6 +612,11 @@ namespace
 			{
 				return false;
 			}
+			const SkillTypeData* skill = SkillTypeRegistry::Get(button->SkillId);
+			if (!skill || ownerStatus->EvaluateAvailabilityRaw(skill) == SkillAvailability::Hide)
+			{
+				return false;
+			}
 		}
 		else if (button->Action == CommandAction::OpenSet)
 		{
@@ -654,7 +667,7 @@ namespace
 				{
 					continue;
 				}
-				const SkillAvailability availability = status->EvaluateAvailability(skill);
+				const SkillAvailability availability = status->EvaluateAvailabilityRaw(skill);
 				if (availability == SkillAvailability::Hide)
 				{
 					continue;
@@ -766,27 +779,6 @@ void SkillUIManager::UnregisterPanelSubscriptions(SkillPanel& panel)
 	}
 }
 
-bool SkillUIManager::HasSubscription(TechnoClass* unit)
-{
-	if (!unit)
-	{
-		return false;
-	}
-	auto it = SkillUIManager::Instance.Subscriptions.find(unit);
-	if (it == SkillUIManager::Instance.Subscriptions.end())
-	{
-		return false;
-	}
-	for (const auto& [skillId, refs] : it->second)
-	{
-		if (!refs.empty())
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
 bool SkillUIManager::ShouldReport(TechnoClass* unit, uint64_t skillId)
 {
 	if (!unit || !skillId)
@@ -828,20 +820,6 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 		SkillUiPendingReport{ unit, skillId, kind, oldValue, newValue, structural, source });
 }
 
-void SkillUIManager::EnqueueLifecycle(TechnoClass* unit, const char* source)
-{
-	if (!unit || !HasSubscription(unit))
-	{
-		return;
-	}
-	Debug::Log("[SkillLifecycle] unit=%p type=%s source=%s\n",
-		unit,
-		unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
-		source ? source : "");
-	EnqueueReport(unit, 0, static_cast<uint8_t>(SkillUiChangeKind::UnitLifecycle),
-		1, 0, true, source);
-}
-
 void SkillUIManager::FlushReports()
 {
 	if (this->PendingReports.empty())
@@ -860,7 +838,7 @@ void SkillUIManager::FlushReports()
 			static_cast<SkillUiChangeKind>(report.Kind),
 			report.OldValue, report.NewValue, 0, 0,
 			report.Structural, report.Source);
-		OnSkillChanged(report.Unit, report.SkillId, report.Structural);
+		OnSkillChanged(report.Unit, report.SkillId, report.Structural, report.Kind);
 	}
 }
 
@@ -873,11 +851,9 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	contribution.Visible = status->IsVisible(skillId);
 	contribution.CanCast = contribution.Visible && status->CanCast(skillId);
 	contribution.Charges = runtime->ChargeCount;
-	const int now = static_cast<int>(SkillPerf::Frames);
-	contribution.Cooldown = runtime->CooldownExpire > 0
-		? std::max(0, runtime->CooldownExpire - now) : 0;
-	contribution.ChargeTimer = runtime->ChargeExpire > 0
-		? std::max(0, runtime->ChargeExpire - now) : 0;
+	contribution.Cooldown = std::max(0, runtime->Cooldown);
+	contribution.ChargeTimer = data->MaxCharges > 0
+		? std::max(0, runtime->RechargeTimer) : 0;
 	contribution.Production = data->Type == SkillType::Production;
 	if (contribution.Production)
 	{
@@ -887,15 +863,29 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 		contribution.NoFunds = status->IsProductionNoFunds(skillId) ? 1 : 0;
 		contribution.Ready = status->GetProductionReadyCount(skillId);
 		contribution.Progress = status->GetProductionProgress(skillId);
-		contribution.ProductionDuration = data->ProductionDuration;
+		contribution.ProductionDuration = status->GetProductionDuration(skillId);
 	}
 	return contribution;
 }
 
-void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural)
+void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural,
+	uint8_t kind)
 {
 	if (!unit)
 	{
+		return;
+	}
+	if (kind == static_cast<uint8_t>(SkillUiChangeKind::PendingStart)
+		&& SkillUIManager::Instance.CastAttempt.Active
+		&& skillId == SkillUIManager::Instance.CastAttempt.SkillId
+		&& std::find(SkillUIManager::Instance.CastAttempt.Casters.begin(),
+			SkillUIManager::Instance.CastAttempt.Casters.end(), unit)
+			!= SkillUIManager::Instance.CastAttempt.Casters.end())
+	{
+		Debug::Log("[SkillTarget] attempt success via PendingStart skill=%llu unit=%p\n",
+			static_cast<unsigned long long>(skillId), static_cast<void*>(unit));
+		SkillUIManager::Instance.CastAttempt.Active = false;
+		SkillUIManager::Instance.EndTargeting();
 		return;
 	}
 	if (!skillId)
@@ -1195,7 +1185,7 @@ SkillClockState SkillButton::ComputeClock(
 			{
 				continue;
 			}
-			const int unitDuration = std::max(1, skill->ProductionDuration);
+			const int unitDuration = std::max(1, unitStatus->GetProductionDuration(this->Button->SkillId));
 			const int progress = std::clamp(
 				unitStatus->GetProductionProgress(this->Button->SkillId),
 				0, unitDuration);
@@ -1222,7 +1212,6 @@ SkillClockState SkillButton::ComputeClock(
 
 	int maxCharge = -1;
 	int maxCooldown = -1;
-	const int now = static_cast<int>(SkillPerf::Frames);
 	for (TechnoClass* unit : this->Units)
 	{
 		TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
@@ -1235,16 +1224,11 @@ SkillClockState SkillButton::ComputeClock(
 		if (skill->MaxCharges > 0 && skill->ChargeTime > 0
 			&& unitRuntime->ChargeCount < skill->MaxCharges)
 		{
-			maxCharge = std::max(maxCharge, std::max(0,
-				unitRuntime->ChargeExpire - now));
+			maxCharge = std::max(maxCharge, std::max(0, unitRuntime->RechargeTimer));
 		}
-		const bool cooldownActive = unitRuntime->CooldownExpire > 0
-			? unitRuntime->CooldownExpire > now
-			: unitRuntime->Cooldown > 0;
-		if (cooldownActive)
+		if (unitRuntime->Cooldown > 0)
 		{
-			maxCooldown = std::max(maxCooldown, std::max(0,
-				unitRuntime->CooldownExpire - now));
+			maxCooldown = std::max(maxCooldown, std::max(0, unitRuntime->Cooldown));
 		}
 	}
 	if (maxCharge > 0 && maxCooldown > 0)
@@ -1394,7 +1378,7 @@ bool SkillButton::Draw(bool forced)
 			return false;
 		}
 
-		if (status->EvaluateAvailability(skill) == SkillAvailability::Hide)
+		if (status->EvaluateAvailabilityRaw(skill) == SkillAvailability::Hide)
 		{
 			return false;
 		}
@@ -1767,7 +1751,7 @@ bool SkillBar::Draw(bool forced)
 		return false;
 	}
 
-	if (SkillPerf::Frames % 60 == 0)
+	if (SkillPerf::UIRenderTicks % 60 == 0)
 	{
 		int buttons = 0;
 		int units = 0;
@@ -1857,8 +1841,149 @@ void SkillBar::OnMouseLeave()
 	this->IsHovering = false;
 }
 
+void SkillUIManager::BeginCastAttempt(uint64_t skillId, uint8_t kind, CellStruct cell,
+	TargetClass target, const std::vector<TechnoClass*>& casters)
+{
+	this->CastAttempt = {};
+	this->CastAttempt.Active = !casters.empty();
+	this->CastAttempt.SkillId = skillId;
+	this->CastAttempt.Kind = kind;
+	this->CastAttempt.Cell = cell;
+	this->CastAttempt.Target = target;
+	this->CastAttempt.Casters = casters;
+	this->CastAttempt.EnqueuedAt = static_cast<int>(Unsorted::CurrentFrame.get());
+	this->TargetingWaitRelease = true;
+	this->SuppressNextClick = true;
+	Debug::Log("[SkillTarget] attempt begin skill=%llu casters=%d frame=%d\n",
+		static_cast<unsigned long long>(skillId),
+		static_cast<int>(casters.size()), this->CastAttempt.EnqueuedAt);
+}
+
+bool SkillUIManager::UpdateCastAttempt()
+{
+	if (!this->CastAttempt.Active)
+	{
+		return false;
+	}
+	bool anyPending = false;
+	bool anyEligible = false;
+	for (TechnoClass* caster : this->CastAttempt.Casters)
+	{
+		TechnoExt::ExtData* ext = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (!status || !caster->IsAlive || caster->InLimbo)
+		{
+			continue;
+		}
+		if (status->HasPendingCast())
+		{
+			anyPending = true;
+			break;
+		}
+		if (IsEligibleCaster(status, this->CastAttempt.SkillId))
+		{
+			anyEligible = true;
+		}
+	}
+	if (anyPending)
+	{
+		Debug::Log("[SkillTarget] attempt success skill=%llu casters=%d\n",
+			static_cast<unsigned long long>(this->CastAttempt.SkillId),
+			static_cast<int>(this->CastAttempt.Casters.size()));
+		this->CastAttempt.Active = false;
+		this->EndTargeting();
+		return true;
+	}
+	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
+	const int elapsed = frame - this->CastAttempt.EnqueuedAt;
+	if (!anyEligible || elapsed > 180)
+	{
+		this->FailCastAttempt(!anyEligible ? "no-eligible-caster" : "timeout");
+		return true;
+	}
+	return false;
+}
+
+void SkillUIManager::FailCastAttempt(const char* reason)
+{
+	Debug::Log("[SkillTarget] attempt failed skill=%llu reason=%s\n",
+		static_cast<unsigned long long>(this->CastAttempt.SkillId),
+		reason ? reason : "unknown");
+	const SkillTypeData* data = SkillTypeRegistry::Get(this->CastAttempt.SkillId);
+	PlaySkillFailSound(data);
+	this->CastAttempt.Active = false;
+	this->EndTargeting();
+}
+
+void SkillUIManager::BeginPlacementAttempt(uint64_t skillId,
+	const std::vector<TechnoClass*>& casters, const std::vector<int>& readyBefore)
+{
+	this->PlacementAttempt = {};
+	this->PlacementAttempt.Active = !casters.empty();
+	this->PlacementAttempt.SkillId = skillId;
+	this->PlacementAttempt.Casters = casters;
+	this->PlacementAttempt.ReadyBefore = readyBefore;
+	this->PlacementAttempt.EnqueuedAt = static_cast<int>(Unsorted::CurrentFrame.get());
+	this->TargetingWaitRelease = true;
+	this->SuppressNextClick = true;
+	Debug::Log("[SkillPlacement] attempt begin skill=%llu casters=%d frame=%d\n",
+		static_cast<unsigned long long>(skillId), static_cast<int>(casters.size()),
+		this->PlacementAttempt.EnqueuedAt);
+}
+
+bool SkillUIManager::UpdatePlacementAttempt()
+{
+	if (!this->PlacementAttempt.Active)
+	{
+		return false;
+	}
+	bool anyPending = false;
+	bool anyEligible = false;
+	for (size_t i = 0; i < this->PlacementAttempt.Casters.size(); ++i)
+	{
+		TechnoClass* caster = this->PlacementAttempt.Casters[i];
+		TechnoExt::ExtData* ext = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (!status || !caster->IsAlive || caster->InLimbo)
+		{
+			continue;
+		}
+		const int ready = status->GetProductionReadyCount(this->PlacementAttempt.SkillId);
+		const int before = i < this->PlacementAttempt.ReadyBefore.size()
+			? this->PlacementAttempt.ReadyBefore[i] : ready;
+		if (ready < before)
+		{
+			anyPending = true;
+			break;
+		}
+		if (status->CanCast(this->PlacementAttempt.SkillId)
+			|| status->GetProductionReadyCount(this->PlacementAttempt.SkillId) > 0)
+		{
+			anyEligible = true;
+		}
+	}
+	if (anyPending)
+	{
+		this->PlacementAttempt.Active = false;
+		this->EndPlacement(false);
+		return true;
+	}
+	const int elapsed = static_cast<int>(Unsorted::CurrentFrame.get())
+		- this->PlacementAttempt.EnqueuedAt;
+	if (!anyEligible || elapsed > 180)
+	{
+		PlaySkillFailSound(SkillTypeRegistry::Get(this->PlacementAttempt.SkillId));
+		this->PlacementAttempt.Active = false;
+		this->EndPlacement(false);
+		return true;
+	}
+	return false;
+}
+
 void SkillUIManager::ResetTargetingState()
 {
+	this->CastAttempt = {};
+	this->PlacementAttempt = {};
 	this->Targeting = false;
 	this->PlacementMode = false;
 	this->PlacementSkill = 0;
@@ -1897,6 +2022,14 @@ void SkillUIManager::RefreshTargetingCounters()
 			this->RepeatRemaining += status->GetReadyNextCount(this->TargetingSkill);
 		}
 	}
+}
+
+void SkillUIManager::DetachReferences()
+{
+	// Registries are about to be cleared. Tear down every panel/button/reference
+	// first so no UI object can read a dead CommandSetData/SkillTypeData.
+	SkillStatus::ClearReportCaches();
+	this->InitClear();
 }
 
 void SkillUIManager::InitClear()
@@ -2025,6 +2158,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		return;
 	}
 	Debug::Log("[SkillRemove] begin unit=%p\n", unit);
+	SkillStatus::OnObjectRemoved(unit);
 	this->SelectionDirty = true;
 	auto removeUnit = [&](std::vector<TechnoClass*>& units)
 	{
@@ -2064,9 +2198,14 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	}
 	Debug::Log("[SkillRemove] panels done unit=%p\n", unit);
 	this->Subscriptions.erase(unit);
-	this->GlobalUnitCandidates.erase(unit);
+	this->PendingReports.erase(
+		std::remove_if(this->PendingReports.begin(), this->PendingReports.end(),
+			[&](const SkillUiPendingReport& report) { return report.Unit == unit; }),
+		this->PendingReports.end());
+	// Make the unit untracked first, then remove its old groups.
 	removeUnit(this->GlobalUnits);
-	this->GlobalRefreshRequested = true;
+	this->RefreshGlobalCandidatesForUnit(unit);
+	this->GlobalUnitCandidates.erase(unit);
 	this->LocalRefreshRequested = true;
 	removeUnit(this->SelectedUnits);
 	const bool hadTargetState = this->Targeting || this->PlacementMode;
@@ -2160,11 +2299,6 @@ void SkillUIManager::ProcessHotkeys()
 	}
 }
 
-void SkillUIManager::ValidateActiveSkill()
-{
-	// Targeting is ended by explicit cancel/target completion, not by a
-	// temporary lack of an immediately-castable caster.
-}
 void SkillUIManager::RefreshHoverButton()
 {
 	WWMouseClass* mouse = WWMouseClass::Instance;
@@ -3033,10 +3167,6 @@ void SkillUIManager::RefreshGlobalCandidates()
 			}
 		};
 		scanArray(TechnoClass::Array.get());
-		scanArray(InfantryClass::Array.get());
-		scanArray(UnitClass::Array.get());
-		scanArray(BuildingClass::Array.get());
-		scanArray(AircraftClass::Array.get());
 		this->GlobalIndexInitialized = true;
 	}
 	for (TechnoClass* unit : this->GlobalUnits)
@@ -3372,10 +3502,30 @@ void SkillUIManager::ApplyCandidates(const std::vector<PanelCandidate>& candidat
 				break;
 			}
 		}
-		if (!panel && dirty && this->Panels.size() < 32)
+		if (!panel && dirty)
 		{
-			this->Panels.emplace_back();
-			panel = &this->Panels.back();
+			for (SkillPanel& existing : this->Panels)
+			{
+				if (!existing.Set && existing.Buttons.empty())
+				{
+					panel = &existing;
+					break;
+				}
+			}
+		}
+		if (!panel && dirty)
+		{
+			const int usedPanels = static_cast<int>(std::count_if(
+				this->Panels.begin(), this->Panels.end(),
+				[](const SkillPanel& panel) { return panel.Set != nullptr; }));
+			if (usedPanels < 32)
+			{
+				this->Panels.emplace_back();
+				panel = &this->Panels.back();
+			}
+		}
+		if (panel && panel->Group != candidate.Group)
+		{
 			panel->Group = candidate.Group;
 			this->EnsureDynamicPanel(*panel);
 		}
@@ -3492,16 +3642,26 @@ void SkillUIManager::RequestLocalRebuild()
 
 void SkillUIManager::Update()
 {
-	++SkillPerf::Frames;
-	if (SkillPerf::Frames % 100 == 0)
+	++SkillPerf::UIRenderTicks;
+	for (const auto& [unit, skills] : this->Subscriptions)
 	{
-		const int logicFrame = static_cast<int>(Unsorted::CurrentFrame.get());
-		Debug::Log("[P0] frames ui=%llu logic=%d delta=%lld\n",
-			static_cast<unsigned long long>(SkillPerf::Frames),
-			logicFrame,
-			static_cast<long long>(SkillPerf::Frames) - logicFrame);
+		(void)skills;
+		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			status->PublishAllAvailability();
+		}
 	}
 	this->FlushReports();
+	if (this->CastAttempt.Active && this->UpdateCastAttempt())
+	{
+		return;
+	}
+	if (this->PlacementAttempt.Active && this->UpdatePlacementAttempt())
+	{
+		return;
+	}
 	const bool fullGlobalRefresh = !this->GlobalIndexInitialized
 		|| this->GlobalRefreshRequested;
 	const bool targetedGlobalRefresh = this->GlobalTargetedRefresh;
@@ -3512,18 +3672,14 @@ void SkillUIManager::Update()
 		this->RefreshGlobalCandidates();
 	}
 	bool globalRefresh = fullGlobalRefresh || targetedGlobalRefresh;
-	if (SkillPerf::Frames % 100 == 0)
+	if (SkillPerf::UIRenderTicks % 100 == 0)
 	{
-		Debug::Log("[Perf] frame=%llu selScan=%llu statusCalls=%llu statusTicks=%llu panelBuilds=%llu anyCalls=%llu anyUnits=%llu globalRebuilds=%llu globalUnits=%llu statusUs=%llu uiUs=%llu drawUs=%llu\n",
-			static_cast<unsigned long long>(SkillPerf::Frames),
+		Debug::Log("[Perf] frame=%llu selScan=%llu statusCalls=%llu statusTicks=%llu panelBuilds=%llu statusUs=%llu uiUs=%llu drawUs=%llu\n",
+			static_cast<unsigned long long>(SkillPerf::UIRenderTicks),
 			static_cast<unsigned long long>(SkillPerf::SelectionScanUnits),
 			static_cast<unsigned long long>(SkillPerf::StatusUpdateCalls),
 			static_cast<unsigned long long>(SkillPerf::StatusUpdateTicks),
 			static_cast<unsigned long long>(SkillPerf::PanelBuilds),
-			static_cast<unsigned long long>(SkillPerf::AnyCanCastCalls),
-			static_cast<unsigned long long>(SkillPerf::AnyCanCastUnits),
-			static_cast<unsigned long long>(SkillPerf::GlobalRebuilds),
-			static_cast<unsigned long long>(SkillPerf::GlobalUnitsScanned),
 			static_cast<unsigned long long>(SkillPerf::StatusUpdateUs),
 			static_cast<unsigned long long>(SkillPerf::UIUpdateUs),
 			static_cast<unsigned long long>(SkillPerf::DrawUs));
@@ -3531,10 +3687,6 @@ void SkillUIManager::Update()
 		SkillPerf::StatusUpdateCalls = 0;
 		SkillPerf::StatusUpdateTicks = 0;
 		SkillPerf::PanelBuilds = 0;
-		SkillPerf::AnyCanCastCalls = 0;
-		SkillPerf::AnyCanCastUnits = 0;
-		SkillPerf::GlobalRebuilds = 0;
-		SkillPerf::GlobalUnitsScanned = 0;
 		SkillPerf::StatusUpdateUs = 0;
 		SkillPerf::UIUpdateUs = 0;
 		SkillPerf::DrawUs = 0;
@@ -3673,7 +3825,6 @@ void SkillUIManager::Update()
 		// cooldown expiry adds the unit, cast start removes it.
 	}
 	this->RefreshHoverButton();
-	this->ValidateActiveSkill();
 	ProcessTargetingInput();
 	if (this->PlacementMode)
 	{
@@ -3720,8 +3871,7 @@ void SkillUIManager::Update()
 
 		if (haveCell && skill)
 		{
-			const std::string buildingType = !skill->ProductionBuildingType.empty()
-				? skill->ProductionBuildingType : skill->SpawnType;
+			const std::string buildingType = ResolveProductionBuildingType(skill);
 			BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
 			HouseClass* owner = HouseClass::CurrentPlayer;
 			const bool canPlace = type && owner && type->CanCreateHere(cell, owner);
@@ -4028,7 +4178,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		}
 		if (!resumedCasters.empty())
 		{
-			SkillCommandEvent::RaiseBatch(resumedCasters, button->Button->SkillId,
+			SkillCommandEvent::EnqueueBatch(resumedCasters, button->Button->SkillId,
 				SkillCommandEvent::Command::ProductionResume);
 			return;
 		}
@@ -4075,7 +4225,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			}
 			if (WWMouseClass* mouse = WWMouseClass::Instance)
 			{
-				if (CellClass* cell = MapClass::Instance->GetTargetCell(mouse->XY1))
+				if (CellClass* cell = MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
 				{
 					anchor = cell->MapCoords;
 					}
@@ -4113,7 +4263,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 					addCasters.push_back(status->pTechno);
 				}
 			}
-			SkillCommandEvent::RaiseBatch(addCasters, button->Button->SkillId,
+			SkillCommandEvent::EnqueueBatch(addCasters, button->Button->SkillId,
 				SkillCommandEvent::Command::ProductionAdd);
 		}
 		return;
@@ -4142,15 +4292,14 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		}
 
 		SkillStatus* status = ext->GetScript<SkillStatus>();
-		if (!status || !status->HasSkill(button->Button->SkillId)
-			|| !status->CanCast(button->Button->SkillId))
+		if (!IsEligibleCaster(status, button->Button->SkillId))
 		{
 			continue;
 		}
 
 		selfCasters.push_back(unit);
 	}
-	SkillCastEvent::RaiseBatch(selfCasters, button->Button->SkillId,
+	SkillCastEvent::EnqueueBatch(selfCasters, button->Button->SkillId,
 		SkillCastEvent::TargetKind::Self, CellStruct{}, nullptr);
 }
 
@@ -4275,7 +4424,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 					suspendCasters.push_back(status->pTechno);
 				}
 			}
-			SkillCommandEvent::RaiseBatch(suspendCasters, button->Button->SkillId,
+			SkillCommandEvent::EnqueueBatch(suspendCasters, button->Button->SkillId,
 				SkillCommandEvent::Command::ProductionSuspend);
 			Debug::Log("[SkillHold] suspend all producing\n");
 			return;
@@ -4378,7 +4527,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 	}
 
 	const bool desired = !anyEnabled;
-	SkillCommandEvent::RaiseBatch(autoCasters, button->Button->SkillId,
+	SkillCommandEvent::EnqueueBatch(autoCasters, button->Button->SkillId,
 		SkillCommandEvent::Command::AutoCastToggle, CellStruct{}, desired);
 }
 void SkillUIManager::OpenSet(const std::string& id)
@@ -4521,8 +4670,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 		}
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (unitStatus && unitStatus->HasSkill(skillId)
-			&& unitStatus->GetProductionReadyCount(skillId) > 0)
+		if (IsEligibleCaster(unitStatus, skillId, true))
 		{
 			this->TargetingPool.push_back(unit);
 		}
@@ -4531,8 +4679,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 	{
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(this->Subject);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status && status->HasSkill(skillId)
-			&& status->GetProductionReadyCount(skillId) > 0)
+		if (IsEligibleCaster(status, skillId, true))
 		{
 			this->TargetingPool.push_back(this->Subject);
 		}
@@ -4554,7 +4701,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 		}
 		if (WWMouseClass* mouse = WWMouseClass::Instance)
 		{
-			if (CellClass* cell = MapClass::Instance->GetTargetCell(mouse->XY1))
+			if (CellClass* cell = MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
 			{
 				anchor = cell->MapCoords;
 			}
@@ -4634,6 +4781,10 @@ void SkillUIManager::ProcessTargetingInput()
 	{
 		return;
 	}
+	if (this->CastAttempt.Active || this->PlacementAttempt.Active)
+	{
+		return;
+	}
 
 	static bool leftWasDown = false;
 	static bool rightWasDown = false;
@@ -4671,8 +4822,6 @@ void SkillUIManager::ProcessTargetingInput()
 
 		if (lmbDown && !leftWasDown)
 		{
-			const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-			TechnoClass* used = nullptr;
 			CellStruct cell{};
 			bool haveCell = false;
 			if (this->TargetClickCellValid)
@@ -4683,7 +4832,7 @@ void SkillUIManager::ProcessTargetingInput()
 			}
 			else if (WWMouseClass* mouse = WWMouseClass::Instance)
 			{
-				if (CellClass* targetCell = MapClass::Instance->GetTargetCell(mouse->XY1))
+				if (CellClass* targetCell = MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
 				{
 					cell = targetCell->MapCoords;
 					haveCell = true;
@@ -4699,51 +4848,32 @@ void SkillUIManager::ProcessTargetingInput()
 					SkillTypeRegistry::Get(this->PlacementSkill);
 				std::vector<TechnoClass*> casters = this->TargetingPool;
 				FilterCasterUnits(placementSkill, casters, cell);
-				bool anyPlaced = false;
-				bool anyImmobile = false;
+				std::vector<int> readyBefore{};
 				for (TechnoClass* unit : casters)
 				{
-					if (!unit)
-					{
-						continue;
-					}
-					TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+					TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
 					SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-					if (status)
-					{
-						if (!used)
-						{
-							used = unit;
-						}
-						if (!abstract_cast<FootClass*>(unit))
-						{
-							anyImmobile = true;
-						}
-					}
+					readyBefore.push_back(status
+						? status->GetProductionReadyCount(this->PlacementSkill) : 0);
 				}
-				anyPlaced = SkillCommandEvent::RaiseBatch(casters,
-					this->PlacementSkill, SkillCommandEvent::Command::PlaceProduction, cell);
-				if (!anyPlaced && anyImmobile)
+				// EnqueueBatch only tells us the event entered the tunnel. The
+				// placement result is observed from the production state below.
+				if (casters.empty())
 				{
-					this->TargetingWaitRelease = true;
-					this->SuppressNextClick = true;
-					leftWasDown = lmbDown;
+					PlaySkillFailSound(placementSkill);
+					this->EndPlacement();
 					return;
 				}
+				SkillCommandEvent::EnqueueBatch(casters,
+					this->PlacementSkill, SkillCommandEvent::Command::PlaceProduction, cell);
+				this->BeginPlacementAttempt(this->PlacementSkill, casters, readyBefore);
+				this->TargetingWaitRelease = true;
+				this->SuppressNextClick = true;
+				leftWasDown = lmbDown;
+				return;
 			}
 			this->SuppressNextClick = true;
-			if (shiftHeld && used)
-			{
-				this->BeginPlacement(this->PlacementSkill, used);
-				if (this->TargetingPool.empty())
-				{
-					this->EndPlacement();
-				}
-			}
-			else
-			{
-				this->EndPlacement();
-			}
+			this->EndPlacement();
 		}
 		leftWasDown = lmbDown;
 		return;
@@ -4840,7 +4970,7 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 		else if (WWMouseClass* mouse = WWMouseClass::Instance)
 		{
-			if (CellClass* targetCell = MapClass::Instance->GetTargetCell(mouse->XY1))
+			if (CellClass* targetCell = MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
 			{
 				cell = targetCell->MapCoords;
 				haveCell = true;
@@ -5047,7 +5177,7 @@ void SkillUIManager::ProcessTargetingInput()
 			}
 			commonCasters.push_back(unit);
 		}
-		raised = SkillCastEvent::RaiseBatch(commonCasters, this->TargetingSkill,
+		raised = SkillCastEvent::EnqueueBatch(commonCasters, this->TargetingSkill,
 			static_cast<SkillCastEvent::TargetKind>(kind), cell, commonTarget) || raised;
 		Debug::Log("[SkillTarget] after raise raised=%d skill=%llu pool=%d targeting=%d\n",
 			raised ? 1 : 0,
@@ -5068,8 +5198,13 @@ void SkillUIManager::ProcessTargetingInput()
 			return;
 		}
 		this->SuppressNextClick = true;
+		if (raised && !commonCasters.empty())
+		{
+			this->BeginCastAttempt(this->TargetingSkill, kind, cell,
+				TargetClass(commonTarget), commonCasters);
+		}
 		const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-		bool keepTargeting = shiftHeld || (data && data->Repeat);
+		bool keepTargeting = shiftHeld || (data && data->Repeat) || this->CastAttempt.Active;
 		if (!keepTargeting)
 		{
 			this->EndTargeting();
@@ -5407,6 +5542,29 @@ static ResolvedClick ResolveClickFromMouse(TacticalClass* tactical, const Point2
 	return result;
 }
 
+static CellStruct ResolveClickCellFromMouse()
+{
+	WWMouseClass* mouse = WWMouseClass::Instance;
+	TacticalClass* tactical = TacticalClass::Instance;
+	if (!mouse || !tactical)
+	{
+		return CellStruct{};
+	}
+	Point2D mousePoint{};
+	if (!mouse->GetCoords(&mousePoint))
+	{
+		return CellStruct{};
+	}
+	const ResolvedClick click = ResolveClickFromMouse(tactical, mousePoint);
+	CellStruct cell = DisplayClass::Display_ZoneCell.get()
+		+ DisplayClass::Display_ZoneOffset.get();
+	if (MapClass::Instance->TryGetCellAt(cell))
+	{
+		return cell;
+	}
+	return click.Cell;
+}
+
 void SkillUIManager::DrawPlacementPreview()
 {	static uint64_t previewLogSkill = 0;
 	const uint64_t previewSkillNow = this->PlacementMode ? this->PlacementSkill : this->TargetingSkill;
@@ -5425,9 +5583,7 @@ void SkillUIManager::DrawPlacementPreview()
 	const uint64_t skillId = this->PlacementMode
 		? this->PlacementSkill : this->TargetingSkill;
 	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	std::string buildingType = !data ? std::string() :
-		(!data->ProductionBuildingType.empty()
-			? data->ProductionBuildingType : data->SpawnType);
+	std::string buildingType = ResolveProductionBuildingType(data);
 	if (!data || buildingType.empty())
 	{
 		return;
@@ -6010,10 +6166,22 @@ void SkillUIManager::CancelPendingForUnits()
 		cancel(unit);
 	}
 	cancel(this->Subject);
-	SkillCommandEvent::RaiseBatch(cancelUnits, 0,
+	SkillCommandEvent::EnqueueBatch(cancelUnits, 0,
 		SkillCommandEvent::Command::CancelPending);
 }
 
+
+void SkillUIManager::OnObjectUnInit(EventSystem* sender, Event e, void* args)
+{
+	(void)sender;
+	(void)e;
+	ObjectClass* object = static_cast<ObjectClass*>(args);
+	TechnoClass* techno = abstract_cast<TechnoClass*>(object);
+	if (techno)
+	{
+		SkillUIManager::Instance.RemoveUnit(techno);
+	}
+}
 
 void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 {
