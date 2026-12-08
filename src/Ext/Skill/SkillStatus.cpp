@@ -281,6 +281,11 @@ void SkillStatus::Awake()
 		this->pTechno ? this->pTechno->Health : -1,
 		this->pTechno ? this->pTechno->Ammo : -1);
 	RebuildRuntimes();
+	Debug::Log("[P0] awake status=%p techno=%p frame=%d runtimesInit=%d runtimes=%d\n",
+		static_cast<void*>(this), static_cast<void*>(this->pTechno),
+		static_cast<int>(Unsorted::CurrentFrame.get()),
+		this->RuntimesInitialized ? 1 : 0,
+		static_cast<int>(this->Runtimes.size()));
 }
 
 void SkillStatus::ProcessRuntimeExpiries()
@@ -385,6 +390,29 @@ bool SkillStatus::HasPendingWork() const
 void SkillStatus::OnUpdate()
 {
 	++SkillPerf::StatusUpdateCalls;
+
+	// [P0] Detect consecutive duplicate calls for the same status in one logic
+	// frame. No container and no member read are needed here.
+	static const SkillStatus* p0LastStatus = nullptr;
+	static int p0LastFrame = -1;
+	static int p0Repeat = 0;
+	const int p0Frame = static_cast<int>(Unsorted::CurrentFrame.get());
+	if (p0LastFrame == p0Frame && p0LastStatus == this)
+	{
+		++p0Repeat;
+		if (p0Repeat == 2)
+		{
+			Debug::Log("[P0] duplicate-onupdate status=%p frame=%d\n",
+				static_cast<const void*>(this), p0Frame);
+		}
+	}
+	else
+	{
+		p0LastFrame = p0Frame;
+		p0LastStatus = this;
+		p0Repeat = 1;
+	}
+
 	if (this->pTechno)
 	{
 		HouseClass* owner = this->pTechno->Owner;
@@ -849,6 +877,14 @@ void SkillStatus::OnRemove()
 
 void SkillStatus::Clean()
 {
+	// [P0] Clean also runs while the component pool is being constructed.
+	// Do not read any member here; only pointer and dispatch count are valid.
+	static uint64_t p0CleanCount = 0;
+	++p0CleanCount;
+	Debug::Log("[P0] clean #%llu status=%p frame=%d\n",
+		static_cast<unsigned long long>(p0CleanCount),
+		static_cast<void*>(this),
+		static_cast<int>(Unsorted::CurrentFrame.get()));
 	TechnoScript::Clean();
 	this->CancelPendingCast(false);
 	this->Runtimes.clear();
@@ -861,6 +897,10 @@ void SkillStatus::RebuildRuntimes()
 {
 	if (this->RuntimesInitialized)
 	{
+		Debug::Log("[P0] rebuild-skipped status=%p techno=%p frame=%d runtimes=%d\n",
+			static_cast<void*>(this), static_cast<void*>(this->pTechno),
+			static_cast<int>(Unsorted::CurrentFrame.get()),
+			static_cast<int>(this->Runtimes.size()));
 		return;
 	}
 	this->RuntimesInitialized = true;

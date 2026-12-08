@@ -2386,8 +2386,8 @@ void SkillUIManager::ClearPanel(SkillPanel& panel)
 
 static bool IsPanelUnit(TechnoClass* unit)
 {
-	return unit && unit->IsAlive && !unit->InLimbo && unit->Owner
-		&& unit->Owner->IsControlledByCurrentPlayer();
+	return unit && unit->IsAlive && !unit->InLimbo
+		&& unit->IsOwnedByCurrentPlayer;
 }
 
 bool SkillUIManager::BuildPanel(SkillPanel& panel,
@@ -3493,6 +3493,14 @@ void SkillUIManager::RequestLocalRebuild()
 void SkillUIManager::Update()
 {
 	++SkillPerf::Frames;
+	if (SkillPerf::Frames % 100 == 0)
+	{
+		const int logicFrame = static_cast<int>(Unsorted::CurrentFrame.get());
+		Debug::Log("[P0] frames ui=%llu logic=%d delta=%lld\n",
+			static_cast<unsigned long long>(SkillPerf::Frames),
+			logicFrame,
+			static_cast<long long>(SkillPerf::Frames) - logicFrame);
+	}
 	this->FlushReports();
 	const bool fullGlobalRefresh = !this->GlobalIndexInitialized
 		|| this->GlobalRefreshRequested;

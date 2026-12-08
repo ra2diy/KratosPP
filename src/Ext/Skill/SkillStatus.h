@@ -280,12 +280,16 @@ public:
 
 	virtual bool Load(ExStreamReader& stream, bool registerForChange) override
 	{
+		Debug::Log("[P0] load status=%p frame=%d\n", static_cast<void*>(this),
+			static_cast<int>(Unsorted::CurrentFrame.get()));
 		Component::Load(stream, registerForChange);
 		return this->Serialize(stream);
 	}
 
 	virtual bool Save(ExStreamWriter& stream) const override
 	{
+		Debug::Log("[P0] save status=%p frame=%d\n", static_cast<const void*>(this),
+			static_cast<int>(Unsorted::CurrentFrame.get()));
 		Component::Save(stream);
 		return const_cast<SkillStatus*>(this)->Serialize(stream);
 	}
