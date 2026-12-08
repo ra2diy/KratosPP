@@ -147,6 +147,28 @@ namespace
 		return false;
 	}
 
+	constexpr int64_t FixedScale = 1000;
+	int64_t Quantize(double value)
+	{
+		return static_cast<int64_t>(std::llround(value * static_cast<double>(FixedScale)));
+	}
+
+	uint64_t IntegerSqrt(uint64_t value)
+	{
+		if (value < 2)
+		{
+			return value;
+		}
+		uint64_t x = value;
+		uint64_t y = (x + 1) / 2;
+		while (y < x)
+		{
+			x = y;
+			y = (x + value / x) / 2;
+		}
+		return x;
+	}
+
 	bool HasAny(const std::vector<std::string>& required, const std::vector<std::string>& owned)
 	{
 		for (const auto& name : required)
@@ -675,8 +697,10 @@ void SkillStatus::ProcessAutoCast()
 		}
 
 		TechnoClass* bestTarget = nullptr;
-		double bestDistance = 0.0;
+		long long bestDistance = 0;
 		const bool unlimitedRange = range < 0;
+		const long long maxRange = static_cast<long long>(range) * 256;
+		const long long minRange = static_cast<long long>(data->MinRange) * 256;
 		auto considerTarget = [&](TechnoClass* target)
 		{
 			if (!target || target == this->pTechno || !target->IsAlive || target->InLimbo)
@@ -729,16 +753,14 @@ void SkillStatus::ProcessAutoCast()
 			}
 
 			const CoordStruct targetPos = target->GetCoords();
-			const double dx = static_cast<double>(targetPos.X - myPos.X);
-			const double dy = static_cast<double>(targetPos.Y - myPos.Y);
-			const double distance = dx * dx + dy * dy;
-			if (!unlimitedRange
-				&& distance > static_cast<double>(range) * 256.0 * static_cast<double>(range) * 256.0)
+			const long long dx = static_cast<long long>(targetPos.X) - myPos.X;
+			const long long dy = static_cast<long long>(targetPos.Y) - myPos.Y;
+			const long long distance = dx * dx + dy * dy;
+			if (!unlimitedRange && distance > maxRange * maxRange)
 			{
 				return;
 			}
-			if (data->MinRange > 0
-				&& distance < static_cast<double>(data->MinRange) * 256.0 * static_cast<double>(data->MinRange) * 256.0)
+			if (data->MinRange > 0 && distance < minRange * minRange)
 			{
 				return;
 			}
@@ -1087,11 +1109,15 @@ static int GetGlobalBuildingBuildTime(BuildingTypeClass* type, HouseClass* owner
 	// factory update. Use the global build-time/speed rules instead.
 	const double buildTime = RulesClass::Instance->Normal.BuildTime;
 	const double buildSpeed = RulesClass::Instance->BuildSpeed;
-	// BuildSpeed is game minutes per 1000 credits.
-	const double minutes = (type->Cost / 1000.0) * buildSpeed * buildTime;
-	const double raw = minutes * 60.0 * 15.0;
-
-	const int frames = static_cast<int>(std::lround(raw));
+	// Quantize both config doubles before any multiply/compare. BuildSpeed is
+	// game minutes per 1000 credits; the result is a frame count.
+	const int64_t buildTimeFixed = Quantize(buildTime);
+	const int64_t buildSpeedFixed = Quantize(buildSpeed);
+	const int64_t numerator = static_cast<int64_t>(type->Cost)
+		* buildTimeFixed * buildSpeedFixed * 900;
+	const int64_t denominator = 1000LL
+		* static_cast<int64_t>(FixedScale) * static_cast<int64_t>(FixedScale);
+	const int frames = static_cast<int>((numerator + denominator / 2) / denominator);
 	Debug::Log("[SkillProduction] global build time type=%s cost=%d buildTime=%.3f buildSpeed=%.3f frames=%d\n",
 		type->ID, type->Cost, buildTime, buildSpeed, frames);
 
@@ -1142,8 +1168,14 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	}
 	if (data->ProductionBuildTimeMultiplier > 0.0f)
 	{
-		totalSteps = static_cast<int>(std::lround(
-			totalSteps * data->ProductionBuildTimeMultiplier));
+		const int64_t multiplierFixed = Quantize(
+			static_cast<double>(data->ProductionBuildTimeMultiplier));
+		if (multiplierFixed > 0)
+		{
+			totalSteps = static_cast<int>(
+				(static_cast<int64_t>(totalSteps) * multiplierFixed
+					+ FixedScale / 2) / FixedScale);
+		}
 	}
 	prod.TotalSteps = std::max(1, totalSteps);
 	// Keep the UI clock in sync with the resolved global duration.
@@ -2646,7 +2678,7 @@ bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney, int avail
 			auto it = ae->Counters.find(mark);
 			const double actual = it != ae->Counters.end() && it->second
 				? it->second->CountNum : -1.0;
-			const bool ok = actual >= static_cast<double>(need);
+			const bool ok = Quantize(actual) >= static_cast<int64_t>(need) * FixedScale;
 			Debug::Log("[SkillCost] skill=%s mark=%s need=%d actual=%.2f ok=%d gate=%d\n",
 				data->ID.c_str(), mark.c_str(), need, actual, ok ? 1 : 0,
 				data->CostCounterOr ? 1 : 0);
@@ -2757,7 +2789,8 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 				: data->CostCounterAmounts.front();
 			auto it = ae->Counters.find(mark);
 			if (it == ae->Counters.end() || !it->second
-				|| it->second->CountNum < static_cast<double>(need))
+				|| Quantize(it->second->CountNum)
+					< static_cast<int64_t>(need) * FixedScale)
 			{
 				if (data->CostCounterOr)
 				{
@@ -3985,14 +4018,16 @@ bool SkillStatus::IsInRange(const CellStruct& targetCell, int range, int minRang
 
 	const CoordStruct myPos = this->pTechno->GetCoords();
 	const CoordStruct targetPos = CellClass::Cell2Coord(targetCell);
-	const double dx = static_cast<double>(targetPos.X - myPos.X);
-	const double dy = static_cast<double>(targetPos.Y - myPos.Y);
-	const double distance = std::sqrt(dx * dx + dy * dy);
-	if (minRange > 0 && distance < static_cast<double>(minRange) * 256.0)
+	const long long dx = static_cast<long long>(targetPos.X) - myPos.X;
+	const long long dy = static_cast<long long>(targetPos.Y) - myPos.Y;
+	const long long distanceSq = dx * dx + dy * dy;
+	const long long minDistance = static_cast<long long>(minRange) * 256;
+	const long long maxDistance = static_cast<long long>(range) * 256;
+	if (minRange > 0 && distanceSq < minDistance * minDistance)
 	{
 		return false;
 	}
-	return distance <= static_cast<double>(range) * 256.0;
+	return distanceSq <= maxDistance * maxDistance;
 }
 
 bool SkillStatus::IsTooClose(const CellStruct& targetCell, int minRange)
@@ -4004,9 +4039,10 @@ bool SkillStatus::IsTooClose(const CellStruct& targetCell, int minRange)
 
 	const CoordStruct myPos = this->pTechno->GetCoords();
 	const CoordStruct targetPos = CellClass::Cell2Coord(targetCell);
-	const double dx = static_cast<double>(targetPos.X - myPos.X);
-	const double dy = static_cast<double>(targetPos.Y - myPos.Y);
-	return std::sqrt(dx * dx + dy * dy) < static_cast<double>(minRange) * 256.0;
+	const long long dx = static_cast<long long>(targetPos.X) - myPos.X;
+	const long long dy = static_cast<long long>(targetPos.Y) - myPos.Y;
+	const long long minDistance = static_cast<long long>(minRange) * 256;
+	return dx * dx + dy * dy < minDistance * minDistance;
 }
 
 void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
@@ -4167,20 +4203,35 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 	CellStruct dest = cell;
 	if (stage.TeleportDistance >= 0)
 	{
-		const double dx = static_cast<double>(cell.X - from.X);
-		const double dy = static_cast<double>(cell.Y - from.Y);
-		const double distance = std::sqrt(dx * dx + dy * dy);
-		if (distance > static_cast<double>(stage.TeleportDistance))
+		const long long dx = static_cast<long long>(cell.X) - from.X;
+		const long long dy = static_cast<long long>(cell.Y) - from.Y;
+		const long long distanceSq = dx * dx + dy * dy;
+		const long long limit = stage.TeleportDistance;
+		if (limit == 0)
 		{
-			if (stage.TeleportDistance == 0 || distance <= 0.0)
+			dest = from;
+		}
+		else if (distanceSq > limit * limit)
+		{
+			const uint64_t length = IntegerSqrt(static_cast<uint64_t>(distanceSq));
+			if (length == 0)
 			{
 				dest = from;
 			}
 			else
 			{
-				const double scale = static_cast<double>(stage.TeleportDistance) / distance;
-				dest.X = static_cast<short>(from.X + static_cast<int>(std::lround(dx * scale)));
-				dest.Y = static_cast<short>(from.Y + static_cast<int>(std::lround(dy * scale)));
+				auto scaleComponent = [&](long long value) -> long long
+				{
+					const long long numerator = value * limit;
+					const uint64_t absolute = static_cast<uint64_t>(
+						numerator < 0 ? -numerator : numerator);
+					const uint64_t rounded = (absolute + length / 2) / length;
+					return numerator < 0
+						? -static_cast<long long>(rounded)
+						: static_cast<long long>(rounded);
+				};
+				dest.X = static_cast<short>(from.X + scaleComponent(dx));
+				dest.Y = static_cast<short>(from.Y + scaleComponent(dy));
 			}
 		}
 	}
@@ -4544,7 +4595,7 @@ void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int desiredRa
 	const int radius = desiredRange;
 	CellStruct bestCell{};
 	bool found = false;
-	double bestDistance = 0.0;
+	long long bestDistance = 0;
 
 	for (CellSpreadEnumerator it(static_cast<size_t>(radius)); it; ++it)
 	{
@@ -4565,9 +4616,9 @@ void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int desiredRa
 
 		const CoordStruct pos = CellClass::Cell2Coord(candidate);
 		const CoordStruct myPos = this->pTechno->GetCoords();
-		const double dx = static_cast<double>(pos.X - myPos.X);
-		const double dy = static_cast<double>(pos.Y - myPos.Y);
-		const double distance = dx * dx + dy * dy;
+		const long long dx = static_cast<long long>(pos.X) - myPos.X;
+		const long long dy = static_cast<long long>(pos.Y) - myPos.Y;
+		const long long distance = dx * dx + dy * dy;
 		if (!found || distance < bestDistance)
 		{
 			bestCell = candidate;

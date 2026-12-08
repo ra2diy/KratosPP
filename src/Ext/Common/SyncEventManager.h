@@ -83,6 +83,8 @@ public:
 
 		/// <summary>技能施法命令：caster + 技能稳定 Index + 目标类型/目标。</summary>
 		SkillCast = 3,
+
+		SkillCommand = 4,
 	};
 
 	/// <summary>隧道内层信封头</summary>
