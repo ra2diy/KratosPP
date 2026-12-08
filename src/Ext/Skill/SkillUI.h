@@ -21,13 +21,18 @@ class TechnoTypeClass;
 struct CommandButtonData;
 struct CommandSetData;
 
+struct SkillClockState
+{
+	int Remain = -1;
+	int Duration = 0;
+	bool Production = false;
+};
+
 struct SkillAggregate
 {
 	bool Visible = false;
 	bool CanCast = false;
 	int TotalCharges = 0;
-	int MinCooldown = -1;
-	int MinChargeTimer = -1;
 	int TotalOrders = 0;
 	int TotalActive = 0;
 	int TotalHeld = 0;
@@ -36,9 +41,6 @@ struct SkillAggregate
 	int ProductionRemain = -1;
 	int ProductionDuration = 0;
 	SkillProductionState ProdState = SkillProductionState::Idle;
-	std::vector<TechnoClass*> Casters{};
-	int GClockRemain = -1;
-	int GClockDuration = 0;
 };
 
 struct SkillContribution
@@ -72,11 +74,11 @@ public:
 	virtual bool Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier) override;
 	const wchar_t* GetTooltipText();
 	void RefreshAvailability();
-	void ApplyContribution(TechnoClass* unit, const SkillContribution* oldValue,
-		const SkillContribution* newValue);
+	void ApplyContribution(TechnoClass* unit, const SkillContribution* newValue);
 	void RemoveContribution(TechnoClass* unit);
-	void NormalizeAggregate();
-	void RebuildTimerHeap();
+	void RebuildAggregate();
+	SkillClockState ComputeClock(const SkillAggregate* aggregate,
+		const SkillTypeData* skill) const;
 
 	int Slot = -1;
 	CommandButtonData* Button = nullptr;
@@ -91,12 +93,6 @@ public:
 	SkillAggregate Availability{};
 	bool AvailabilityValid = false;
 	std::unordered_map<TechnoClass*, SkillContribution> UnitContributions{};
-	struct TimerNode
-	{
-		int Time = 0;
-		TechnoClass* Unit = nullptr;
-	};
-	std::vector<TimerNode> TimerHeap{};
 };
 
 struct SkillPanel;
@@ -136,8 +132,6 @@ struct SkillPanel
 	std::vector<SkillButton*> Buttons{};
 	TechnoClass* Subject = nullptr;
 	std::vector<TechnoClass*> Units{};
-	std::unordered_map<uint64_t, bool> CastCache{};
-	std::unordered_map<uint64_t, SkillAggregate> Aggregates{};
 };
 
 // Panel identity is Group only. Global/Attached are candidate attributes,
@@ -193,13 +187,13 @@ public:
 	void ProcessHotkeys();
 	void ValidateActiveSkill();
 	void ClearPanel(SkillPanel& panel);
-	bool BuildPanel(SkillPanel& panel, CommandSetData* set, SkillStatus* status,
+	bool BuildPanel(SkillPanel& panel, CommandSetData* set,
 		TechnoClass* subject, const std::vector<TechnoClass*>& units);
 	bool BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 		const std::vector<PanelSlotEntry>& entries, TechnoClass* subject,
 		const std::vector<TechnoClass*>& units);
-	bool RefreshPanel(SkillPanel& panel, CommandSetData* set, SkillStatus* status,
-		TechnoClass* subject, const std::vector<TechnoClass*>& units);
+	bool RefreshPanel(SkillPanel& panel, CommandSetData* set,
+		const std::vector<TechnoClass*>& units);
 	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural = false);
 	static void NotifySelectionChanged();
 	static bool HasSubscription(TechnoClass* unit);
@@ -213,7 +207,6 @@ public:
 	static void InvalidateGlobalPanel();
 	static void RequestGlobalRebuild();
 	static void OnGadgetDestroyed(GadgetClass* gadget);
-	static void InvalidateAllPanels();
 
 	void OnButtonClick(SkillButton* button);
 	void OnButtonRightClick(SkillButton* button);
@@ -237,9 +230,6 @@ public:
 
 	std::list<SkillPanel> Panels{};
 	std::vector<SkillPanel*> ActivePanels{};
-	std::unordered_map<uint64_t, std::vector<SkillButton*>> ButtonsBySkill{};
-	std::unordered_map<std::string, std::vector<SkillButton*>> ButtonsByGroup{};
-	std::unordered_map<TechnoClass*, std::vector<SkillButton*>> ButtonsByUnit{};
 	std::vector<PanelCandidate> GlobalCandidates{};
 	std::vector<PanelCandidate> LocalCandidates{};
 	std::vector<TechnoClass*> GlobalUnits{};
@@ -290,7 +280,6 @@ private:
 	struct SubscriptionRef
 	{
 		uint64_t PanelId = 0;
-		std::string Group{};
 		SkillButton* Button = nullptr;
 	};
 
@@ -305,17 +294,14 @@ private:
 	void UnregisterPanelSubscriptions(SkillPanel& panel);
 	void SyncButtonSubscriptions(SkillButton* button);
 	void RemoveButtonSubscriptions(SkillButton* button);
-	void EnsureContributions(const std::vector<TechnoClass*>& units);
-	void RescanContributions(const std::vector<TechnoClass*>& units);
-	SkillAggregate BuildAggregate(const std::vector<TechnoClass*>& units, uint64_t skillId) const;
 	SkillAggregate BuildAggregateFromContributions(
 		const std::unordered_map<TechnoClass*, SkillContribution>& contributions,
 		uint64_t skillId) const;
 
-	std::vector<SkillContribution> Contributions{};
-	std::vector<TechnoClass*> ContributionUnits{};
 	std::unordered_map<TechnoClass*,
 		std::unordered_map<uint64_t, std::vector<SubscriptionRef>>> Subscriptions{};
+	std::vector<SkillButton*> ButtonsForSkill(uint64_t skillId) const;
+	std::vector<SkillButton*> ButtonsForUnit(TechnoClass* unit) const;
 	std::vector<SkillUiPendingReport> PendingReports{};
 	uint64_t NextPanelId = 1;
 };

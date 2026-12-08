@@ -79,6 +79,7 @@ namespace SkillUiReport
 }
 class AttachEffect;
 class BuildingClass;
+class BuildingTypeClass;
 
 /// <summary>
 /// 每个 Techno 身上的技能运行时组件。技能归属由 TechnoType 的 Skills= 决定。
@@ -101,6 +102,15 @@ struct SkillChannelingFilter
 	bool KillAll = false;
 };
 
+struct SkillFootprintInfo
+{
+	std::vector<CellStruct> Cells{};
+	std::vector<bool> Hard{};
+	bool AnyHard = false;
+	bool AnySoft = false;
+	bool CanCreate = false;
+};
+
 class SkillStatus : public TechnoScript
 {
 public:
@@ -113,7 +123,6 @@ public:
 
 	bool HasSkill(uint64_t skillId) const;
 	bool HasAnySkill() const;
-	void NotifyUIChanged();
 	void ReportUiChange(uint64_t skillId, SkillUiChangeKind kind, int oldValue, int newValue, const char* source, bool structural = false);
 	void CheckCostReports(int availableMoney = -1);
 	void UpdateCostWatchers();
@@ -177,6 +186,10 @@ public:
 	void SetPendingReadyProduction(uint64_t productionSkillId);
 	void MarkReadyNextConsumed(uint64_t nextSkillId);
 	static bool IsProductionConstruction(const BuildingClass* building);
+	static std::vector<CellStruct> GetFootprintCells(BuildingTypeClass* type,
+		const CellStruct& origin);
+	static SkillFootprintInfo AnalyzeFootprint(BuildingTypeClass* type,
+		const CellStruct& origin, HouseClass* owner);
 	SkillProductionState GetProductionState(uint64_t skillId) const;
 	int GetProductionProgress(uint64_t skillId) const;
 	int GetProductionReadyCount(uint64_t skillId) const;
@@ -251,7 +264,6 @@ public:
 	int ActionLoopTimer = 0;
 	int ActionLoopInterval = 0;
 
-	uint64_t UIVersion = 0;
 	int LastKnownBalance = -1;
 	int LastKnownAmmo = -2;
 	int AutoCastEnabledCount = 0;
@@ -259,7 +271,6 @@ public:
 	bool LastLimbo = false;
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	bool RuntimesInitialized = false;
-	bool Idle = false;
 	std::vector<std::string> GrantedCommandSets{};
 	std::map<uint64_t, ProductionRuntime> Productions{};
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
@@ -325,7 +336,6 @@ private:
 		const SkillEffectSettings& settings);
 	void ApplyAttachEffect(const SkillTypeData* data, const std::vector<std::string>& effects, TargetClass target, CellStruct cell,
 		const SkillEffectSettings& settings);
-	void ApplySpawn(const SkillTypeData* data, CellStruct cell);
 	void ApplySpawnType(const SkillTypeData* data, const std::string& spawnType,
 		const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady,
 		Mission forceMission = Mission::None);
@@ -341,6 +351,7 @@ private:
 	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell);
 	void UpdateSpawnClear();
 	void QueueNext(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target);
+	SkillRuntime MakeRuntime(const SkillTypeData* data, int order) const;
 	SkillRuntime* EnsureRuntime(const SkillTypeData* data);
 	void ProcessNext();
 	void ApplyStageHooks(const SkillTypeData* data, const SkillStageHooks& hooks, bool start, TargetClass target, CellStruct cell,
@@ -363,6 +374,7 @@ private:
 			return a.At > b.At;
 		}
 	};
+	bool HasPendingWork() const;
 	void ProcessRuntimeExpiries();
 	std::priority_queue<ExpiryEntry, std::vector<ExpiryEntry>, ExpiryGreater> ExpiryHeap{};
 	void ProcessPendingCast();
@@ -374,6 +386,12 @@ private:
 	void StartActionAnim(const SkillActionAnimData& action, bool shpOnly);
 	void StartCast(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast);
 	void StartChannel(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast);
+	void BeginStage(const SkillTypeData* data, const SkillStageData& stage,
+		SkillStageRuntime& runtime, uint8_t targetKind, CellStruct cell,
+		TargetClass target, bool autoCast, bool hooksBeforePending);
+	void StartStageAnim(const SkillStageData& stage, bool force);
+	void FinishStage(const SkillTypeData* data, const SkillStageData& stage,
+		CellStruct cell, TargetClass target, bool spawnConsume, bool hooksBeforeEffects);
 	void StopActionAnim();
 	bool IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
 	void UpdateAim(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);

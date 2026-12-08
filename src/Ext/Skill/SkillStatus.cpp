@@ -159,6 +159,30 @@ namespace
 		return false;
 	}
 
+	bool AllPresent(const std::vector<std::string>& required, const std::vector<std::string>& owned)
+	{
+		for (const auto& name : required)
+		{
+			if (!ContainsName(owned, name))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool NonePresent(const std::vector<std::string>& required, const std::vector<std::string>& owned)
+	{
+		for (const auto& name : required)
+		{
+			if (ContainsName(owned, name))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	void SetupSkillFakeTarget(int index, int burst, BulletClass*& pBullet, AbstractClass*& pTarget)
 	{
 		(void)index;
@@ -233,7 +257,6 @@ void SkillStatus::Awake()
 		this->pTechno ? this->pTechno->Health : -1,
 		this->pTechno ? this->pTechno->Ammo : -1);
 	RebuildRuntimes();
-	this->NotifyUIChanged();
 }
 
 void SkillStatus::ProcessRuntimeExpiries()
@@ -295,6 +318,46 @@ void SkillStatus::ProcessRuntimeExpiries()
 	}
 }
 
+bool SkillStatus::HasPendingWork() const
+{
+	if (!this->ExpiryHeap.empty()
+		|| this->ActionActive || this->ActionOneShot
+		|| this->Pending.Active || this->PendingSpawnClear
+		|| this->ChainNextSkill != 0 || this->AutoCastEnabledCount > 0)
+	{
+		return true;
+	}
+	for (const auto& [skillId, runtime] : this->Runtimes)
+	{
+		const SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (runtime.Cooldown > 0 || runtime.CooldownExpire > 0
+			|| runtime.RechargeTimer > 0 || runtime.ChargeExpire > 0
+			|| (data && data->MaxCharges > 0
+				&& runtime.ChargeCount < data->MaxCharges))
+		{
+			return true;
+		}
+	}
+	for (const auto& [skillId, prod] : this->Productions)
+	{
+		if (prod.ProducingActive || prod.ReadyCount > 0
+			|| prod.State != SkillProductionState::Idle
+			|| prod.PendingPlace || prod.ClearingPlace)
+		{
+			return true;
+		}
+	}
+	for (const auto& [queueName, queue] : this->ProductionQueues)
+	{
+		if (!queue.empty())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void SkillStatus::OnUpdate()
 {
 	++SkillPerf::StatusUpdateCalls;
@@ -317,41 +380,10 @@ void SkillStatus::OnUpdate()
 			std::chrono::duration_cast<std::chrono::microseconds>(
 				std::chrono::steady_clock::now() - perfStart).count());
 	};
-	if (this->Idle)
+	if (!this->HasPendingWork())
 	{
-		bool timerPending = !this->ExpiryHeap.empty();
-		for (const auto& entry : this->Runtimes)
-		{
-			const SkillRuntime& runtime = entry.second;
-			if (runtime.CooldownExpire > 0 || runtime.ChargeExpire > 0
-				|| runtime.Cooldown > 0 || runtime.RechargeTimer > 0)
-			{
-				timerPending = true;
-				break;
-			}
-		}
-		bool workPending = this->Pending.Active || this->PendingSpawnClear
-			|| this->ActionActive || this->ActionOneShot
-			|| this->ChainNextSkill != 0 || this->AutoCastEnabledCount > 0;
-		if (!workPending)
-		{
-			for (const auto& entry : this->Productions)
-			{
-				const ProductionRuntime& prod = entry.second;
-				if (prod.ProducingActive || prod.ReadyCount > 0
-					|| prod.State != SkillProductionState::Idle
-					|| prod.PendingPlace || prod.ClearingPlace)
-				{
-					workPending = true;
-					break;
-				}
-			}
-		}
-		if (!timerPending && !workPending)
-		{
-			perfFinish();
-			return;
-		}
+		perfFinish();
+		return;
 	}
 	this->UpdateSpawnClear();
 	this->ProcessRuntimeExpiries();
@@ -412,49 +444,31 @@ void SkillStatus::OnUpdate()
 	ProcessPendingCast();
 	ProcessAutoCast();
 
-	bool active = this->ActionActive || this->ActionOneShot
-		|| this->Pending.Active || this->PendingSpawnClear
-		|| this->ChainNextSkill != 0 || this->AutoCastEnabledCount > 0;
-	if (!active)
-	{
-		for (const auto& [skillId, runtime] : this->Runtimes)
-		{
-			SkillTypeData* data = runtime.Data
-				? runtime.Data : SkillTypeRegistry::Get(skillId);
-			if (runtime.Cooldown > 0 || runtime.RechargeTimer > 0
-				|| (data && data->MaxCharges > 0 && runtime.ChargeCount < data->MaxCharges))
-			{
-				active = true;
-				break;
-			}
-		}
-	}
-	if (!active)
-	{
-		for (const auto& [skillId, prod] : this->Productions)
-		{
-			if (prod.ProducingActive || prod.ReadyCount > 0
-				|| prod.State != SkillProductionState::Idle
-				|| prod.PendingPlace || prod.ClearingPlace)
-			{
-				active = true;
-				break;
-			}
-		}
-	}
-	if (!active)
-	{
-		for (const auto& [queueName, queue] : this->ProductionQueues)
-		{
-			if (!queue.empty())
-			{
-				active = true;
-				break;
-			}
-		}
-	}
-	this->Idle = !active;
 	perfFinish();
+}
+
+SkillRuntime SkillStatus::MakeRuntime(const SkillTypeData* data, int order) const
+{
+	SkillRuntime runtime{};
+	if (!data)
+	{
+		return runtime;
+	}
+	runtime.SkillId = data->Id;
+	runtime.Order = order;
+	runtime.Cooldown = std::max(0, data->InitialCooldown);
+	runtime.CooldownScheduled = false;
+	runtime.CooldownExpire = runtime.Cooldown > 0
+		? static_cast<int>(SkillPerf::Frames) + runtime.Cooldown : 0;
+	runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
+	if (data->MaxCharges > 0)
+	{
+		runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
+		runtime.RechargeTimer = data->ChargeTime;
+		runtime.ChargeScheduled = false;
+		runtime.ChargeExpire = static_cast<int>(SkillPerf::Frames) + runtime.RechargeTimer;
+	}
+	return runtime;
 }
 
 SkillRuntime* SkillStatus::EnsureRuntime(const SkillTypeData* data)
@@ -468,25 +482,11 @@ SkillRuntime* SkillStatus::EnsureRuntime(const SkillTypeData* data)
 	{
 		return &it->second;
 	}
-
-	SkillRuntime runtime{};
-	runtime.SkillId = data->Id;
-	runtime.Order = static_cast<int>(this->Runtimes.size());
-	runtime.Cooldown = std::max(0, data->InitialCooldown);
-	runtime.CooldownScheduled = false;
-	runtime.CooldownExpire = runtime.Cooldown > 0
-		? static_cast<int>(SkillPerf::Frames) + runtime.Cooldown : 0;
-	runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
-	if (data->MaxCharges > 0)
-	{
-		runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
-		runtime.RechargeTimer = data->ChargeTime;
-		runtime.ChargeScheduled = false;
-		runtime.ChargeExpire = static_cast<int>(SkillPerf::Frames) + runtime.RechargeTimer;
-	}
-	auto inserted = this->Runtimes.emplace(data->Id, runtime);
+	auto inserted = this->Runtimes.emplace(
+		data->Id, this->MakeRuntime(data, static_cast<int>(this->Runtimes.size())));
 	return &inserted.first->second;
 }
+
 void SkillStatus::QueueNext(const SkillTypeData* data, uint8_t targetKind,
 	CellStruct cell, TargetClass target)
 {
@@ -822,7 +822,6 @@ void SkillStatus::Clean()
 	this->ExpiryHeap = {};
 	// Unregister only on real removal; Clean() also runs during pool construction.
 	this->AutoCastEnabledCount = 0;
-	this->NotifyUIChanged();
 }
 
 void SkillStatus::RebuildRuntimes()
@@ -856,22 +855,7 @@ void SkillStatus::RebuildRuntimes()
 			continue;
 		}
 
-		SkillRuntime runtime{};
-		runtime.SkillId = data->Id;
-		runtime.Order = order++;
-		runtime.Cooldown = std::max(0, data->InitialCooldown);
-		runtime.CooldownScheduled = false;
-	runtime.CooldownExpire = runtime.Cooldown > 0
-		? static_cast<int>(SkillPerf::Frames) + runtime.Cooldown : 0;
-		runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
-		if (data->MaxCharges > 0)
-		{
-			runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
-			runtime.RechargeTimer = data->ChargeTime;
-			runtime.ChargeScheduled = false;
-		runtime.ChargeExpire = static_cast<int>(SkillPerf::Frames) + runtime.RechargeTimer;
-		}
-		this->Runtimes[data->Id] = runtime;
+		this->Runtimes[data->Id] = this->MakeRuntime(data, order++);
 	}
 	this->AutoCastEnabledCount = 0;
 	for (const auto& [skillId, runtime] : this->Runtimes)
@@ -1450,9 +1434,6 @@ bool SkillStatus::IsProductionConstruction(const BuildingClass* building)
 	return building && ProductionBuildings.find(const_cast<BuildingClass*>(building)) != ProductionBuildings.end();
 }
 
-static std::vector<CellStruct> GetFootprintCells(
-	BuildingTypeClass* type, const CellStruct& origin);
-
 static bool IsProductionFootprintFree(
 	BuildingTypeClass* type, const CellStruct& topLeft, HouseClass* owner)
 {
@@ -1460,35 +1441,10 @@ static bool IsProductionFootprintFree(
 	{
 		return false;
 	}
-
 	const CellStruct anchor = PlacementManager::GetBuildingAnchor(type, topLeft);
-	const bool canCreate = type->CanCreateHere(anchor, owner);
-	Debug::Log("[PlacementTrace] footprint type=%s click=%d,%d anchor=%d,%d canCreate=%d\n",
-		type->ID, topLeft.X, topLeft.Y, anchor.X, anchor.Y, canCreate ? 1 : 0);
-	if (!canCreate)
-	{
-		const std::vector<CellStruct> cells = GetFootprintCells(type, anchor);
-		for (const CellStruct& cell : cells)
-		{
-			CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
-			if (!pCell)
-			{
-				Debug::Log("[PlacementTrace] footprint-cell cell=%d,%d missing\n",
-					cell.X, cell.Y);
-				continue;
-			}
-			TechnoClass* techno = abstract_cast<TechnoClass*>(pCell->FirstObject);
-			Debug::Log("[PlacementTrace] footprint-cell cell=%d,%d land=%d height=%d level=%d overlay=%d flags=%X object=%s owner=%p\n",
-				cell.X, cell.Y, static_cast<int>(pCell->LandType),
-				pCell->Height, pCell->Level, pCell->OverlayTypeIndex,
-				pCell->OccupationFlags,
-				techno ? techno->GetTechnoType()->ID : "none",
-				techno ? techno->Owner : nullptr);
-		}
-	}
-
-	return canCreate;
+	return SkillStatus::AnalyzeFootprint(type, anchor, owner).CanCreate;
 }
+
 uint64_t SkillStatus::TakeReadyNextSkill(uint64_t productionSkillId)
 {
 	auto it = this->Productions.find(productionSkillId);
@@ -1562,7 +1518,7 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 	}
 	this->PendingReadyProduction = 0;
 }
-static std::vector<CellStruct> GetFootprintCells(BuildingTypeClass* type, const CellStruct& origin)
+std::vector<CellStruct> SkillStatus::GetFootprintCells(BuildingTypeClass* type, const CellStruct& origin)
 {
 	std::vector<CellStruct> cells{};
 	if (!type)
@@ -1587,6 +1543,93 @@ static std::vector<CellStruct> GetFootprintCells(BuildingTypeClass* type, const 
 		}
 	}
 	return cells;
+}
+
+SkillFootprintInfo SkillStatus::AnalyzeFootprint(BuildingTypeClass* type,
+	const CellStruct& origin, HouseClass* owner)
+{
+	SkillFootprintInfo info{};
+	if (!type || !owner)
+	{
+		return info;
+	}
+	info.Cells = GetFootprintCells(type, origin);
+	CellClass* base = MapClass::Instance->TryGetCellAt(origin);
+	const int baseHeight = base ? static_cast<int>(base->Height) : -1;
+	const int baseLevel = base ? static_cast<int>(base->Level) : -1;
+	for (const CellStruct& cell : info.Cells)
+	{
+		CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+		bool blocked = !pCell;
+		if (!blocked && !type->PlaceAnywhere)
+		{
+			if (pCell->LandType == LandType::Water || pCell->LandType == LandType::Rock
+				|| pCell->LandType == LandType::Wall)
+			{
+				blocked = true;
+			}
+			else if (baseHeight >= 0
+				&& (pCell->Height != baseHeight || pCell->Level != baseLevel))
+			{
+				blocked = true;
+			}
+			else if (pCell->OverlayTypeIndex >= 0)
+			{
+				OverlayTypeClass* overlay = OverlayTypeClass::Array->GetItemOrDefault(
+					pCell->OverlayTypeIndex);
+				if (overlay && (overlay->Wall || overlay->Tiberium || overlay->Crate
+					|| overlay->IsVeins || overlay->IsVeinholeMonster))
+				{
+					blocked = true;
+				}
+			}
+			if (!blocked)
+			{
+				if (TerrainClass* terrain = pCell->GetTerrain(false))
+				{
+					if (!(terrain->Type && terrain->Type->IsFlammable))
+					{
+						blocked = true;
+					}
+				}
+			}
+			if (!blocked)
+			{
+				for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
+				{
+					TechnoClass* techno = abstract_cast<TechnoClass*>(object);
+					if (techno && techno->IsAlive && !techno->InLimbo)
+					{
+						blocked = true;
+						break;
+					}
+				}
+			}
+		}
+		info.Hard.push_back(blocked);
+		info.AnyHard = info.AnyHard || blocked;
+		if (!blocked && pCell)
+		{
+			if (pCell->GetTerrain(false))
+			{
+				info.AnySoft = true;
+			}
+			for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
+			{
+				if (abstract_cast<TechnoClass*>(object))
+				{
+					info.AnySoft = true;
+				}
+			}
+		}
+	}
+	info.CanCreate = type->CanCreateHere(origin, owner);
+	if (!type->PlaceAnywhere && !info.CanCreate && !info.AnyHard && !info.AnySoft)
+	{
+		std::fill(info.Hard.begin(), info.Hard.end(), true);
+		info.AnyHard = true;
+	}
+	return info;
 }
 
 static bool FootprintContains(const std::vector<CellStruct>& cells, const CellStruct& cell)
@@ -2133,11 +2176,6 @@ bool SkillStatus::HasAnySkill() const
 	return !this->Runtimes.empty();
 }
 
-void SkillStatus::NotifyUIChanged()
-{
-	++this->UIVersion;
-	SkillUIManager::InvalidateAllPanels();
-}
 void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 	int oldValue, int newValue, const char* source, bool structural)
 {
@@ -2314,21 +2352,8 @@ bool SkillStatus::GrantSkill(const std::string& skill)
 	}
 	if (this->Runtimes.find(data->Id) == this->Runtimes.end())
 	{
-		SkillRuntime runtime{};
-		runtime.SkillId = data->Id;
-		runtime.Order = static_cast<int>(this->Runtimes.size());
-		runtime.Cooldown = std::max(0, data->InitialCooldown);
-		runtime.CooldownScheduled = false;
-	runtime.CooldownExpire = runtime.Cooldown > 0
-		? static_cast<int>(SkillPerf::Frames) + runtime.Cooldown : 0;
-		runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
-		if (data->MaxCharges > 0)
-		{
-			runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
-			runtime.RechargeTimer = data->ChargeTime;
-			runtime.ChargeScheduled = false;
-		runtime.ChargeExpire = static_cast<int>(SkillPerf::Frames) + runtime.RechargeTimer;
-		}
+		SkillRuntime runtime = this->MakeRuntime(
+			data, static_cast<int>(this->Runtimes.size()));
 		this->Runtimes[data->Id] = runtime;
 		if (runtime.AutoCastEnabled)
 		{
@@ -2338,7 +2363,6 @@ bool SkillStatus::GrantSkill(const std::string& skill)
 			0, 1, "grant-skill", true);
 	}
 	this->UpdateCostWatchers();
-	this->NotifyUIChanged();
 	return true;
 }
 
@@ -2356,7 +2380,6 @@ bool SkillStatus::GrantCommandSet(const std::string& commandSet)
 		this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
 			0, 1, "grant-command-set", true);
 	}
-	this->NotifyUIChanged();
 	return true;
 }
 
@@ -2370,7 +2393,6 @@ bool SkillStatus::RevokeCommandSet(const std::string& commandSet)
 	this->GrantedCommandSets.erase(it);
 	this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
 		1, 0, "revoke-command-set", true);
-	this->NotifyUIChanged();
 	return true;
 }
 
@@ -2404,7 +2426,6 @@ bool SkillStatus::RevokeSkill(uint64_t skillId)
 			1, 0, "revoke-skill", true);
 	}
 	this->UpdateCostWatchers();
-	this->NotifyUIChanged();
 	return existed;
 }
 
@@ -2424,7 +2445,6 @@ bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 	this->ReportUiChange(skillId, SkillUiChangeKind::SkillGrant,
 		0, 1, "restore-skill", true);
 	this->UpdateCostWatchers();
-	this->NotifyUIChanged();
 	return true;
 }
 
@@ -2527,12 +2547,9 @@ bool SkillStatus::CheckRequirements(const std::vector<std::string>& requireAE, c
 	{
 		std::vector<std::string> names{};
 		ae->GetAENames(names);
-		for (const auto& required : requireAE)
+		if (!AllPresent(requireAE, names))
 		{
-			if (!ContainsName(names, required))
-			{
-				return false;
-			}
+			return false;
 		}
 	}
 
@@ -2540,12 +2557,9 @@ bool SkillStatus::CheckRequirements(const std::vector<std::string>& requireAE, c
 	{
 		std::vector<std::string> marks{};
 		ae->GetMarks(marks);
-		for (const auto& required : requireMark)
+		if (!AllPresent(requireMark, marks))
 		{
-			if (!ContainsName(marks, required))
-			{
-				return false;
-			}
+			return false;
 		}
 	}
 
@@ -2831,30 +2845,6 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 		techs = tech->Techs;
 	}
 
-	auto allPresent = [&](const std::vector<std::string>& required, const std::vector<std::string>& owned) -> bool
-	{
-		for (const auto& name : required)
-		{
-			if (!ContainsName(owned, name))
-			{
-				return false;
-			}
-		}
-		return true;
-	};
-
-	auto nonePresent = [&](const std::vector<std::string>& required, const std::vector<std::string>& owned) -> bool
-	{
-		for (const auto& name : required)
-		{
-			if (ContainsName(owned, name))
-			{
-				return false;
-			}
-		}
-		return true;
-	};
-
 	auto countOwned = [&](TechnoTypeClass* type) -> int
 	{
 		if (!type)
@@ -2923,8 +2913,8 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 			return false;
 		}
 		bool result = false;
-		if (!cond.WithTechs.empty()) result = result || allPresent(cond.WithTechs, techs);
-		if (!cond.WithoutTechs.empty()) result = result || nonePresent(cond.WithoutTechs, techs);
+		if (!cond.WithTechs.empty()) result = result || AllPresent(cond.WithTechs, techs);
+		if (!cond.WithoutTechs.empty()) result = result || NonePresent(cond.WithoutTechs, techs);
 		if (!cond.WithPrerequisites.empty()) result = result || prereq(cond.WithPrerequisites, true);
 		if (!cond.WithoutPrerequisites.empty()) result = result || prereq(cond.WithoutPrerequisites, false);
 				if (!cond.WithOwnedTypeCounts.empty())
@@ -2945,10 +2935,10 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 			}
 			result = result || all;
 		}
-		if (!cond.WithAttachEffects.empty()) result = result || allPresent(cond.WithAttachEffects, names);
-		if (!cond.WithoutAttachEffects.empty()) result = result || nonePresent(cond.WithoutAttachEffects, names);
-		if (!cond.WithMarks.empty()) result = result || allPresent(cond.WithMarks, marks);
-		if (!cond.WithoutMarks.empty()) result = result || nonePresent(cond.WithoutMarks, marks);
+		if (!cond.WithAttachEffects.empty()) result = result || AllPresent(cond.WithAttachEffects, names);
+		if (!cond.WithoutAttachEffects.empty()) result = result || NonePresent(cond.WithoutAttachEffects, names);
+		if (!cond.WithMarks.empty()) result = result || AllPresent(cond.WithMarks, marks);
+		if (!cond.WithoutMarks.empty()) result = result || NonePresent(cond.WithoutMarks, marks);
 		if (cond.BelowVeteran && rank >= 0 && rank > static_cast<int>(Rank::Veteran)) result = true;
 		if (cond.BelowElite && rank >= 0 && rank > static_cast<int>(Rank::Elite)) result = true;
 		return result;
@@ -3253,14 +3243,6 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 		data->ID.c_str(), spawnType.c_str(), cell.X, cell.Y);
 }
 
-void SkillStatus::ApplySpawn(const SkillTypeData* data, CellStruct cell)
-{
-	if (data)
-	{
-		this->ApplySpawnType(data, data->SpawnType, data->SpawnAttachEffects, cell, true, Mission::None);
-	}
-}
-
 void SkillStatus::InitSpawnTimers(const std::vector<SkillSpawnData>& spawns, std::vector<int>& timers)
 {
 	timers.resize(spawns.size());
@@ -3546,15 +3528,8 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	if (data->Windup.Duration > 0)
 	{
 		this->ApplyTeleport(data, data->Windup, cell);
-		this->Pending = {};
-		this->Pending.Active = true;
-		this->Pending.SkillId = skillId;
-		this->Pending.Kind = targetKind;
-		this->Pending.Cell = cell;
-		this->Pending.Target = target;
-		this->Pending.AutoCast = autoCast;
-		this->ApplyStageHooks(data, data->Windup.Hooks, true, target, cell, data->Windup.Settings);
-		this->InitStageRuntime(data, data->Windup, this->Pending.Windup, target, cell);
+		this->BeginStage(data, data->Windup, this->Pending.Windup,
+			targetKind, cell, target, autoCast, false);
 
 		if (FootClass* foot = abstract_cast<FootClass*>(this->pTechno))
 		{
@@ -3564,9 +3539,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		{
 			this->pTechno->Guard();
 		}
-		const bool shpOnly = this->pTechno->WhatAmI() == AbstractType::Unit
-			&& data->Windup.Anim.StartFrame > 0;
-		this->StartActionAnim(data->Windup.Anim, shpOnly);
+		this->StartStageAnim(data->Windup, true);
 		return;
 	}
 
@@ -4328,6 +4301,65 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 		data->ID.c_str(), from.X, from.Y, dest.X, dest.Y);
 }
 
+void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& stage,
+	SkillStageRuntime& runtime, uint8_t targetKind, CellStruct cell,
+	TargetClass target, bool autoCast, bool hooksBeforePending)
+{
+	if (!data || !this->pTechno)
+	{
+		return;
+	}
+	if (hooksBeforePending)
+	{
+		this->ApplyStageHooks(data, stage.Hooks, true, target, cell, stage.Settings);
+	}
+	this->Pending = {};
+	this->Pending.Active = true;
+	this->Pending.SkillId = data->Id;
+	this->Pending.Kind = targetKind;
+	this->Pending.Cell = cell;
+	this->Pending.Target = target;
+	this->Pending.AutoCast = autoCast;
+	if (!hooksBeforePending)
+	{
+		this->ApplyStageHooks(data, stage.Hooks, true, target, cell, stage.Settings);
+	}
+	this->InitStageRuntime(data, stage, runtime, target, cell);
+}
+
+void SkillStatus::StartStageAnim(const SkillStageData& stage, bool force)
+{
+	const bool hasAnim = !stage.Anim.Seq.empty() || stage.Anim.StartFrame > 0;
+	if (!force && !hasAnim)
+	{
+		return;
+	}
+	const bool shpOnly = this->pTechno
+		&& this->pTechno->WhatAmI() == AbstractType::Unit
+		&& stage.Anim.StartFrame > 0;
+	this->StartActionAnim(stage.Anim, shpOnly);
+}
+
+void SkillStatus::FinishStage(const SkillTypeData* data, const SkillStageData& stage,
+	CellStruct cell, TargetClass target, bool spawnConsume, bool hooksBeforeEffects)
+{
+	if (!data)
+	{
+		return;
+	}
+	if (hooksBeforeEffects)
+	{
+		this->ApplyStageHooks(data, stage.Hooks, false, target, cell, stage.Settings);
+	}
+	this->ApplySpawnEnd(data, stage.Spawns, cell, spawnConsume);
+	this->ApplyRemoveEffectsEnd(stage);
+	this->ApplyGrantTechs(stage);
+	if (!hooksBeforeEffects)
+	{
+		this->ApplyStageHooks(data, stage.Hooks, false, target, cell, stage.Settings);
+	}
+}
+
 void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 	CellStruct cell, TargetClass target, bool autoCast)
 {
@@ -4337,8 +4369,6 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 	}
 
 	this->ApplyTeleport(data, data->Cast, cell);
-
-	const bool shpOnly = this->pTechno->WhatAmI() == AbstractType::Unit;
 
 	// Instant cast: apply every configured cast effect once.
 	if (data->Cast.Duration <= 0)
@@ -4352,31 +4382,14 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 		{
 			this->ApplyAttachEffect(data, { effect.Effect }, target, cell, data->Cast.Settings);
 		}
-		this->ApplyStageHooks(data, data->Cast.Hooks, false, target, cell, data->Cast.Settings);
-		this->ApplySpawnEnd(data, data->Cast.Spawns, cell, true);
-		this->ApplyRemoveEffectsEnd(data->Cast);
-		this->ApplyGrantTechs(data->Cast);
+		this->FinishStage(data, data->Cast, cell, target, true, true);
 		this->QueueNext(data, targetKind, cell, target);
 		return;
 	}
 
-	this->ApplyStageHooks(data, data->Cast.Hooks, true, target, cell, data->Cast.Settings);
-	this->Pending = {};
-	this->Pending.Active = true;
-	this->Pending.SkillId = data->Id;
-	this->Pending.Kind = targetKind;
-	this->Pending.Cell = cell;
-	this->Pending.Target = target;
-	this->Pending.AutoCast = autoCast;
-	this->InitStageRuntime(data, data->Cast, this->Pending.Cast, target, cell);
-
-	const bool hasCastAnim = !data->Cast.Anim.Seq.empty()
-		|| data->Cast.Anim.StartFrame > 0;
-	if (hasCastAnim)
-	{
-		this->StartActionAnim(data->Cast.Anim,
-			shpOnly && data->Cast.Anim.StartFrame > 0);
-	}
+	this->BeginStage(data, data->Cast, this->Pending.Cast,
+		targetKind, cell, target, autoCast, true);
+	this->StartStageAnim(data->Cast, false);
 }
 void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 	CellStruct cell, TargetClass target, bool autoCast)
@@ -4389,36 +4402,16 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 
 	this->ApplyTeleport(data, data->Channel, cell);
 
-	const bool shpOnly = this->pTechno->WhatAmI() == AbstractType::Unit;
-
 	if (data->Channel.Duration <= 0)
 	{
 		this->ApplyStageHooks(data, data->Channel.Hooks, true, target, cell, data->Channel.Settings);
-		this->ApplySpawnEnd(data, data->Channel.Spawns, cell, false);
-		this->ApplyRemoveEffectsEnd(data->Channel);
-		this->ApplyGrantTechs(data->Channel);
-		this->ApplyStageHooks(data, data->Channel.Hooks, false, target, cell, data->Channel.Settings);
+		this->FinishStage(data, data->Channel, cell, target, false, false);
 		this->StartCast(data, targetKind, cell, target, autoCast);
 		return;
 	}
-	this->ApplyStageHooks(data, data->Channel.Hooks, true, target, cell, data->Channel.Settings);
-
-	this->Pending = {};
-	this->Pending.Active = true;
-	this->Pending.SkillId = data->Id;
-	this->Pending.Kind = targetKind;
-	this->Pending.Cell = cell;
-	this->Pending.Target = target;
-	this->Pending.AutoCast = autoCast;
-	this->InitStageRuntime(data, data->Channel, this->Pending.Channel, target, cell);
-
-	const bool hasChannelAnim = !data->Channel.Anim.Seq.empty()
-		|| data->Channel.Anim.StartFrame > 0;
-	if (hasChannelAnim)
-	{
-		this->StartActionAnim(data->Channel.Anim,
-			shpOnly && data->Channel.Anim.StartFrame > 0);
-	}
+	this->BeginStage(data, data->Channel, this->Pending.Channel,
+		targetKind, cell, target, autoCast, true);
+	this->StartStageAnim(data->Channel, false);
 }
 void SkillStatus::StopActionAnim()
 {
@@ -4635,10 +4628,8 @@ void SkillStatus::ProcessPendingCast()
 
 		if (this->Pending.Cast.Timer <= 0)
 		{
-			this->ApplyStageHooks(data, data->Cast.Hooks, false, this->Pending.Target, this->Pending.Cell, data->Cast.Settings);
-			this->ApplySpawnEnd(data, data->Cast.Spawns, this->Pending.Cell, true);
-			this->ApplyRemoveEffectsEnd(data->Cast);
-		this->ApplyGrantTechs(data->Cast);
+			this->FinishStage(data, data->Cast, this->Pending.Cell,
+				this->Pending.Target, true, true);
 			this->QueueNext(data, this->Pending.Kind, this->Pending.Cell, this->Pending.Target);
 			this->CancelPendingCast();
 		}
@@ -4653,10 +4644,8 @@ void SkillStatus::ProcessPendingCast()
 		if (this->Pending.Channel.Timer <= 0)
 		{
 			const PendingCastData pending = this->Pending;
-			this->ApplySpawnEnd(data, data->Channel.Spawns, pending.Cell, false);
-			this->ApplyRemoveEffectsEnd(data->Channel);
-		this->ApplyGrantTechs(data->Channel);
-			this->ApplyStageHooks(data, data->Channel.Hooks, false, pending.Target, pending.Cell, data->Channel.Settings);
+			this->FinishStage(data, data->Channel, pending.Cell,
+				pending.Target, false, false);
 			this->CancelPendingCast();
 			this->StartCast(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
 		}
@@ -4672,10 +4661,8 @@ void SkillStatus::ProcessPendingCast()
 		}
 
 		const PendingCastData pending = this->Pending;
-		this->ApplyStageHooks(data, data->Windup.Hooks, false, pending.Target, pending.Cell, data->Windup.Settings);
-		this->ApplySpawnEnd(data, data->Windup.Spawns, pending.Cell, false);
-		this->ApplyRemoveEffectsEnd(data->Windup);
-		this->ApplyGrantTechs(data->Windup);
+		this->FinishStage(data, data->Windup, pending.Cell,
+			pending.Target, false, true);
 		this->CancelPendingCast();
 		if (!this->CanCast(pending.SkillId) || !this->Pay(data))
 		{

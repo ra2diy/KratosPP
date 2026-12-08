@@ -469,31 +469,6 @@ static TechnoClass* PickNearestCaster(const std::vector<TechnoClass*>& units,
 	return nearest;
 }
 
-static SkillStatus* FindNearestPendingCaster(const std::vector<TechnoClass*>& units,
-	const CellStruct& cell)
-{
-	std::vector<TechnoClass*> pending{};
-	for (TechnoClass* unit : units)
-	{
-		if (!unit)
-		{
-			continue;
-		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status && status->HasPendingCast())
-		{
-			pending.push_back(unit);
-		}
-	}
-	TechnoClass* nearest = PickNearestCaster(pending, cell);
-	if (!nearest)
-	{
-		return nullptr;
-	}
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(nearest);
-	return ext ? ext->GetScript<SkillStatus>() : nullptr;
-}
 static bool RetargetPendingCasters(const SkillTypeData* data,
 	const std::vector<TechnoClass*>& pool, uint8_t kind,
 	const CellStruct& cell, TargetClass target)
@@ -542,7 +517,7 @@ static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 	std::vector<TechnoClass*> candidates{};
 	for (TechnoClass* unit : pool)
 	{
-		if (!unit || (exclude && unit == exclude))
+		if (!unit)
 		{
 			continue;
 		}
@@ -571,6 +546,14 @@ static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 	{
 		return nullptr;
 	}
+	if (exclude && candidates.size() > 1)
+	{
+		candidates.erase(std::remove(candidates.begin(), candidates.end(), exclude), candidates.end());
+	}
+	if (candidates.empty())
+	{
+		return nullptr;
+	}
 	if (skill->SelectCaster == SkillSelectCaster::Nearest)
 	{
 		return PickNearestCaster(candidates, cell);
@@ -585,32 +568,14 @@ static void FilterCasterUnits(const SkillTypeData* skill,
 	{
 		return;
 	}
-
-	std::vector<TechnoClass*> eligible{};
-	for (TechnoClass* unit : units)
-	{
-		if (!unit)
-		{
-			continue;
-		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (IsEligibleCaster(status, skill->Id))
-		{
-			eligible.push_back(unit);
-		}
-	}
-
+	TechnoClass* chosen = ChooseCasterFromPool(skill, units, cell, nullptr);
 	units.clear();
-	if (eligible.empty())
+	if (chosen)
 	{
-		return;
-	}
-	if (TechnoClass* nearest = PickNearestCaster(eligible, cell))
-	{
-		units.push_back(nearest);
+		units.push_back(chosen);
 	}
 }
+
 namespace
 {
 	bool IsCommandButtonVisible(CommandButtonData* button, SkillStatus* ownerStatus, bool hasParentSet)
@@ -750,7 +715,7 @@ void SkillUIManager::SyncButtonSubscriptions(SkillButton* button)
 			[&](const SubscriptionRef& ref) { return ref.Button == button; });
 		if (!exists)
 		{
-			refs.push_back(SubscriptionRef{ panelId, button->Panel->Group, button });
+			refs.push_back(SubscriptionRef{ panelId, button });
 		}
 	}
 }
@@ -930,18 +895,9 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 	}
 	if (!status->HasSkill(skillId))
 	{
-		auto& contributions = SkillUIManager::Instance.Contributions;
-		contributions.erase(
-			std::remove_if(contributions.begin(), contributions.end(),
-				[&](const SkillContribution& item)
-				{
-					return item.Unit == unit && item.SkillId == skillId;
-				}),
-			contributions.end());
-		auto it = SkillUIManager::Instance.ButtonsBySkill.find(skillId);
-		if (it != SkillUIManager::Instance.ButtonsBySkill.end())
+		std::vector<SkillButton*> buttons = SkillUIManager::Instance.ButtonsForSkill(skillId);
+		if (!buttons.empty())
 		{
-			std::vector<SkillButton*> buttons = it->second;
 			for (SkillButton* button : buttons)
 			{
 				if (!button || !button->Button || button->Button->SkillId != skillId)
@@ -987,24 +943,6 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 		return;
 	}
 	SkillContribution contribution = BuildContribution(unit, status, skillId, runtime, data);
-	SkillContribution oldContribution{};
-	bool hadOldContribution = false;
-	auto existing = std::find_if(SkillUIManager::Instance.Contributions.begin(),
-		SkillUIManager::Instance.Contributions.end(),
-		[&](const SkillContribution& item)
-		{
-			return item.Unit == unit && item.SkillId == skillId;
-		});
-	if (existing != SkillUIManager::Instance.Contributions.end())
-	{
-		oldContribution = *existing;
-		hadOldContribution = true;
-		*existing = contribution;
-	}
-	else
-	{
-		SkillUIManager::Instance.Contributions.push_back(contribution);
-	}
 
 	if (structural)
 	{
@@ -1033,11 +971,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 	std::vector<SkillButton*> buttons{};
 	if (structural)
 	{
-		auto it = SkillUIManager::Instance.ButtonsBySkill.find(skillId);
-		if (it != SkillUIManager::Instance.ButtonsBySkill.end())
-		{
-			buttons = it->second;
-		}
+		buttons = SkillUIManager::Instance.ButtonsForSkill(skillId);
 	}
 	else
 	{
@@ -1078,66 +1012,9 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 		{
 			continue;
 		}
-		button->ApplyContribution(unit,
-			hadOldContribution ? &oldContribution : nullptr, &contribution);
+		button->ApplyContribution(unit, &contribution);
 	}
 
-}
-
-void SkillUIManager::EnsureContributions(const std::vector<TechnoClass*>& units)
-{
-	bool changed = units.size() != this->ContributionUnits.size();
-	if (!changed)
-	{
-		for (size_t i = 0; i < units.size(); ++i)
-		{
-			if (units[i] != this->ContributionUnits[i])
-			{
-				changed = true;
-				break;
-			}
-		}
-	}
-	if (!changed)
-	{
-		return;
-	}
-	this->RescanContributions(units);
-}
-
-void SkillUIManager::RescanContributions(const std::vector<TechnoClass*>& units)
-{
-	this->ContributionUnits = units;
-	for (TechnoClass* unit : units)
-	{
-		if (!unit)
-		{
-			continue;
-		}
-		this->Contributions.erase(
-			std::remove_if(this->Contributions.begin(), this->Contributions.end(),
-				[&](const SkillContribution& contribution)
-				{
-					return contribution.Unit == unit;
-				}),
-			this->Contributions.end());
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status)
-		{
-			continue;
-		}
-		for (const auto& [skillId, data] : SkillTypeRegistry::GetAll())
-		{
-			SkillRuntime* runtime = status->GetRuntime(skillId);
-			if (!runtime)
-			{
-				continue;
-			}
-			this->Contributions.push_back(
-				BuildContribution(unit, status, skillId, runtime, &data));
-		}
-	}
 }
 
 static SkillAggregate BuildAggregateFromList(
@@ -1160,16 +1037,6 @@ static SkillAggregate BuildAggregateFromList(
 		aggregate.TotalHeld += contribution.Held;
 		aggregate.TotalNoFunds += contribution.NoFunds;
 		aggregate.TotalReady += contribution.Ready;
-		if (contribution.Cooldown > 0
-			&& (aggregate.MinCooldown < 0 || contribution.Cooldown < aggregate.MinCooldown))
-		{
-			aggregate.MinCooldown = contribution.Cooldown;
-		}
-		if (contribution.ChargeTimer > 0
-			&& (aggregate.MinChargeTimer < 0 || contribution.ChargeTimer < aggregate.MinChargeTimer))
-		{
-			aggregate.MinChargeTimer = contribution.ChargeTimer;
-		}
 		if (contribution.Production
 			&& (contribution.Orders > 0 || contribution.Active > 0
 				|| contribution.Held > 0 || contribution.NoFunds > 0))
@@ -1181,10 +1048,6 @@ static SkillAggregate BuildAggregateFromList(
 				aggregate.ProductionRemain = remain;
 			}
 			aggregate.ProductionDuration = std::max(aggregate.ProductionDuration, duration);
-		}
-		if (contribution.CanCast)
-		{
-			aggregate.Casters.push_back(contribution.Unit);
 		}
 	}
 	if (aggregate.TotalHeld > 0)
@@ -1204,21 +1067,6 @@ static SkillAggregate BuildAggregateFromList(
 		aggregate.ProdState = SkillProductionState::Ready;
 	}
 	return aggregate;
-}
-
-SkillAggregate SkillUIManager::BuildAggregate(
-	const std::vector<TechnoClass*>& units, uint64_t skillId) const
-{
-	std::vector<SkillContribution> selected{};
-	for (const SkillContribution& contribution : this->Contributions)
-	{
-		if (contribution.SkillId == skillId
-			&& std::find(units.begin(), units.end(), contribution.Unit) != units.end())
-		{
-			selected.push_back(contribution);
-		}
-	}
-	return BuildAggregateFromList(selected, skillId);
 }
 
 SkillAggregate SkillUIManager::BuildAggregateFromContributions(
@@ -1250,6 +1098,31 @@ SkillButton::SkillButton(int slot, int x, int y, int width, int height)
 void SkillButton::RefreshAvailability()
 {
 	this->UnitContributions.clear();
+	if (this->Button && this->Button->Action == CommandAction::CastSkill
+		&& this->Button->SkillId && !this->Units.empty())
+	{
+		const SkillTypeData* data = SkillTypeRegistry::Get(this->Button->SkillId);
+		for (TechnoClass* unit : this->Units)
+		{
+			if (!unit || !data)
+			{
+				continue;
+			}
+			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			SkillRuntime* runtime = status ? status->GetRuntime(this->Button->SkillId) : nullptr;
+			if (runtime)
+			{
+				this->UnitContributions[unit] = BuildContribution(
+					unit, status, this->Button->SkillId, runtime, data);
+			}
+		}
+	}
+	this->RebuildAggregate();
+}
+
+void SkillButton::RebuildAggregate()
+{
 	if (!this->Button || this->Button->Action != CommandAction::CastSkill
 		|| !this->Button->SkillId || this->Units.empty())
 	{
@@ -1258,142 +1131,129 @@ void SkillButton::RefreshAvailability()
 		this->CastDisabled = false;
 		return;
 	}
-
-	for (TechnoClass* unit : this->Units)
-	{
-		if (!unit)
-		{
-			continue;
-		}
-		auto it = std::find_if(SkillUIManager::Instance.Contributions.begin(),
-			SkillUIManager::Instance.Contributions.end(),
-			[&](const SkillContribution& contribution)
-			{
-				return contribution.Unit == unit
-					&& contribution.SkillId == this->Button->SkillId;
-			});
-		if (it != SkillUIManager::Instance.Contributions.end())
-		{
-			this->UnitContributions[unit] = *it;
-		}
-	}
 	this->Availability = SkillUIManager::Instance.BuildAggregateFromContributions(
 		this->UnitContributions, this->Button->SkillId);
-	this->RebuildTimerHeap();
 	this->AvailabilityValid = true;
 	this->CastDisabled = !this->Availability.CanCast;
 }
 
-void SkillButton::RebuildTimerHeap()
+SkillClockState SkillButton::ComputeClock(
+	const SkillAggregate* aggregate, const SkillTypeData* skill) const
 {
-	this->TimerHeap.clear();
-	this->Availability.GClockRemain = -1;
-	this->Availability.GClockDuration = 0;
-	for (const auto& [unit, contribution] : this->UnitContributions)
+	SkillClockState clock{};
+	if (!skill || !this->Button)
 	{
-		if (!unit)
-		{
-			continue;
-		}
-		const int time = std::max(contribution.Cooldown, contribution.ChargeTimer);
-		if (time <= 0)
-		{
-			continue;
-		}
-		this->TimerHeap.push_back(TimerNode{ time, unit });
-		std::push_heap(this->TimerHeap.begin(), this->TimerHeap.end(),
-			[](const TimerNode& a, const TimerNode& b) { return a.Time > b.Time; });
+		return clock;
 	}
-	if (this->TimerHeap.empty())
-	{
-		return;
-	}
-	std::pop_heap(this->TimerHeap.begin(), this->TimerHeap.end(),
-		[](const TimerNode& a, const TimerNode& b) { return a.Time > b.Time; });
-	const TimerNode top = this->TimerHeap.back();
-	std::push_heap(this->TimerHeap.begin(), this->TimerHeap.end(),
-		[](const TimerNode& a, const TimerNode& b) { return a.Time > b.Time; });
-	this->Availability.GClockRemain = top.Time;
-	auto it = this->UnitContributions.find(top.Unit);
-	if (it != this->UnitContributions.end())
-	{
-		const SkillTypeData* data = SkillTypeRegistry::Get(this->Button->SkillId);
-		if (data)
-		{
-			this->Availability.GClockDuration =
-				it->second.ChargeTimer >= it->second.Cooldown
-					? data->ChargeTime : data->Cooldown;
-		}
-	}
-}
 
-void SkillButton::NormalizeAggregate()
-{
-	this->Availability.Visible = false;
-	this->Availability.CanCast = false;
-	this->Availability.MinCooldown = -1;
-	this->Availability.MinChargeTimer = -1;
-	this->Availability.ProductionRemain = -1;
-	this->Availability.ProductionDuration = 0;
-	this->Availability.Casters.clear();
-	this->Availability.ProdState = SkillProductionState::Idle;
-
-	for (const auto& [unit, contribution] : this->UnitContributions)
+	const bool isProduction = skill->Type == SkillType::Production;
+	const SkillProductionState prodState = aggregate
+		? aggregate->ProdState : SkillProductionState::Idle;
+	const bool productionBuilding = isProduction
+		&& (prodState == SkillProductionState::Producing
+			|| prodState == SkillProductionState::OnHoldManual
+			|| prodState == SkillProductionState::OnHoldNoFunds);
+	if (productionBuilding)
 	{
-		this->Availability.Visible = this->Availability.Visible || contribution.Visible;
-		this->Availability.CanCast = this->Availability.CanCast || contribution.CanCast;
-		if (contribution.CanCast)
+		int remain = aggregate ? aggregate->ProductionRemain : -1;
+		int duration = aggregate ? aggregate->ProductionDuration : 0;
+		int liveRemain = -1;
+		int liveDuration = duration;
+		for (TechnoClass* unit : this->Units)
 		{
-			this->Availability.Casters.push_back(unit);
-		}
-		if (contribution.Cooldown > 0
-			&& (this->Availability.MinCooldown < 0
-				|| contribution.Cooldown < this->Availability.MinCooldown))
-		{
-			this->Availability.MinCooldown = contribution.Cooldown;
-		}
-		if (contribution.ChargeTimer > 0
-			&& (this->Availability.MinChargeTimer < 0
-				|| contribution.ChargeTimer < this->Availability.MinChargeTimer))
-		{
-			this->Availability.MinChargeTimer = contribution.ChargeTimer;
-		}
-		if (contribution.Production
-			&& (contribution.Orders > 0 || contribution.Active > 0
-				|| contribution.Held > 0 || contribution.NoFunds > 0))
-		{
-			const int duration = std::max(1, contribution.ProductionDuration);
-			const int remain = std::clamp(duration - contribution.Progress, 0, duration);
-			if (this->Availability.ProductionRemain < 0
-				|| remain < this->Availability.ProductionRemain)
+			TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
+			if (!unitStatus || !unitStatus->HasSkill(this->Button->SkillId))
 			{
-				this->Availability.ProductionRemain = remain;
+				continue;
 			}
-			this->Availability.ProductionDuration =
-				std::max(this->Availability.ProductionDuration, duration);
+			if (!unitStatus->IsProductionActive(this->Button->SkillId)
+				&& !unitStatus->IsProductionHeld(this->Button->SkillId)
+				&& !unitStatus->IsProductionNoFunds(this->Button->SkillId)
+				&& !unitStatus->HasProductionOrder(this->Button->SkillId))
+			{
+				continue;
+			}
+			const int unitDuration = std::max(1, skill->ProductionDuration);
+			const int progress = std::clamp(
+				unitStatus->GetProductionProgress(this->Button->SkillId),
+				0, unitDuration);
+			const int unitRemain = std::clamp(unitDuration - progress, 0, unitDuration);
+			if (liveRemain < 0 || unitRemain < liveRemain)
+			{
+				liveRemain = unitRemain;
+				liveDuration = unitDuration;
+			}
+		}
+		if (liveRemain >= 0)
+		{
+			remain = liveRemain;
+			duration = liveDuration;
+		}
+		if (remain >= 0)
+		{
+			clock.Remain = remain;
+			clock.Duration = duration;
+			clock.Production = true;
+		}
+		return clock;
+	}
+
+	int maxCharge = -1;
+	int maxCooldown = -1;
+	const int now = static_cast<int>(SkillPerf::Frames);
+	for (TechnoClass* unit : this->Units)
+	{
+		TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+		SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
+		SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(this->Button->SkillId) : nullptr;
+		if (!unitRuntime)
+		{
+			continue;
+		}
+		if (skill->MaxCharges > 0 && skill->ChargeTime > 0
+			&& unitRuntime->ChargeCount < skill->MaxCharges)
+		{
+			maxCharge = std::max(maxCharge, std::max(0,
+				unitRuntime->ChargeExpire - now));
+		}
+		const bool cooldownActive = unitRuntime->CooldownExpire > 0
+			? unitRuntime->CooldownExpire > now
+			: unitRuntime->Cooldown > 0;
+		if (cooldownActive)
+		{
+			maxCooldown = std::max(maxCooldown, std::max(0,
+				unitRuntime->CooldownExpire - now));
 		}
 	}
-	if (this->Availability.TotalHeld > 0)
+	if (maxCharge > 0 && maxCooldown > 0)
 	{
-		this->Availability.ProdState = SkillProductionState::OnHoldManual;
+		if (maxCharge <= maxCooldown)
+		{
+			clock.Remain = maxCharge;
+			clock.Duration = skill->ChargeTime;
+		}
+		else
+		{
+			clock.Remain = maxCooldown;
+			clock.Duration = skill->Cooldown;
+		}
 	}
-	else if (this->Availability.TotalActive > 0)
+	else if (maxCharge > 0)
 	{
-		this->Availability.ProdState = SkillProductionState::Producing;
+		clock.Remain = maxCharge;
+		clock.Duration = skill->ChargeTime;
 	}
-	else if (this->Availability.TotalNoFunds > 0)
+	else if (maxCooldown > 0)
 	{
-		this->Availability.ProdState = SkillProductionState::OnHoldNoFunds;
+		clock.Remain = maxCooldown;
+		clock.Duration = skill->Cooldown;
 	}
-	else if (this->Availability.TotalReady > 0)
-	{
-		this->Availability.ProdState = SkillProductionState::Ready;
-	}
-	this->RebuildTimerHeap();
+	return clock;
 }
 
 void SkillButton::ApplyContribution(TechnoClass* unit,
-	const SkillContribution* oldValue, const SkillContribution* newValue)
+	const SkillContribution* newValue)
 {
 	if (!unit || !this->Button || this->Button->Action != CommandAction::CastSkill
 		|| !this->Button->SkillId)
@@ -1405,43 +1265,15 @@ void SkillButton::ApplyContribution(TechnoClass* unit,
 	{
 		return;
 	}
-	if (!oldValue)
-	{
-		auto it = this->UnitContributions.find(unit);
-		if (it != this->UnitContributions.end())
-		{
-			SkillContribution current = it->second;
-			this->ApplyContribution(unit, &current, newValue);
-			return;
-		}
-	}
-	auto adjust = [&](const SkillContribution& contribution, int sign)
-	{
-		this->Availability.TotalCharges += sign * contribution.Charges;
-		const int inFlight = (contribution.Active > 0 || contribution.Held > 0
-			|| contribution.NoFunds > 0) ? 1 : 0;
-		this->Availability.TotalOrders += sign * (contribution.Orders + inFlight);
-		this->Availability.TotalActive += sign * contribution.Active;
-		this->Availability.TotalHeld += sign * contribution.Held;
-		this->Availability.TotalNoFunds += sign * contribution.NoFunds;
-		this->Availability.TotalReady += sign * contribution.Ready;
-	};
-	if (oldValue)
-	{
-		adjust(*oldValue, -1);
-	}
 	if (newValue)
 	{
-		adjust(*newValue, 1);
 		this->UnitContributions[unit] = *newValue;
 	}
 	else
 	{
 		this->UnitContributions.erase(unit);
 	}
-	this->AvailabilityValid = true;
-	this->NormalizeAggregate();
-	this->CastDisabled = !this->Availability.CanCast;
+	this->RebuildAggregate();
 }
 
 void SkillButton::RemoveContribution(TechnoClass* unit)
@@ -1450,13 +1282,8 @@ void SkillButton::RemoveContribution(TechnoClass* unit)
 	{
 		return;
 	}
-	auto it = this->UnitContributions.find(unit);
-	if (it == this->UnitContributions.end())
-	{
-		return;
-	}
-	SkillContribution oldValue = it->second;
-	this->ApplyContribution(unit, &oldValue, nullptr);
+	this->UnitContributions.erase(unit);
+	this->RebuildAggregate();
 }
 
 static SHPStruct* GetPanelCloak(CommandSetData* set)
@@ -1552,50 +1379,21 @@ bool SkillButton::Draw(bool forced)
 		}
 	}
 
-	SkillAggregate fallback{};
 	const SkillAggregate* aggregate = nullptr;
-	if (cast)
+	if (cast && this->AvailabilityValid)
 	{
-		if (this->AvailabilityValid)
-		{
-			aggregate = &this->Availability;
-		}
-		else
-		{
-			fallback = SkillUIManager::Instance.BuildAggregate(this->Units, skillId);
-			aggregate = &fallback;
-		}
+		aggregate = &this->Availability;
 	}
 	int totalCharges = aggregate ? aggregate->TotalCharges : 0;
 	const bool noCharges = cast && skill && skill->MaxCharges > 0 && totalCharges <= 0;
 	const bool isProduction = cast && skill && skill->Type == SkillType::Production;
 	SkillProductionState prodState = aggregate
 		? aggregate->ProdState : SkillProductionState::Idle;
-	const bool productionBuilding = isProduction
-		&& (prodState == SkillProductionState::Producing
-			|| prodState == SkillProductionState::OnHoldManual
-			|| prodState == SkillProductionState::OnHoldNoFunds);
 	int totalOrders = aggregate ? aggregate->TotalOrders : 0;
 	int totalActive = aggregate ? aggregate->TotalActive : 0;
 	int totalHeld = aggregate ? aggregate->TotalHeld : 0;
 	int totalNoFunds = aggregate ? aggregate->TotalNoFunds : 0;
 	int totalReady = aggregate ? aggregate->TotalReady : 0;
-	int productionRemain = aggregate ? aggregate->ProductionRemain : -1;
-	int productionDuration = aggregate ? aggregate->ProductionDuration : 0;
-	int chargeRemain = aggregate ? aggregate->MinChargeTimer : -1;
-	int chargeDuration = skill ? skill->ChargeTime : 0;
-	int cooldownRemain = aggregate ? aggregate->MinCooldown : -1;
-	int cooldownDuration = skill ? skill->Cooldown : 0;
-	int indicatorRemain = aggregate && aggregate->GClockRemain >= 0
-		? aggregate->GClockRemain : std::max(chargeRemain, cooldownRemain);
-	int indicatorDuration = aggregate && aggregate->GClockDuration > 0
-		? aggregate->GClockDuration
-		: (chargeRemain >= cooldownRemain ? chargeDuration : cooldownDuration);
-	if (productionRemain >= 0)
-	{
-		indicatorRemain = productionRemain;
-		indicatorDuration = productionDuration;
-	}
 	DSurface* surface = DSurface::Composite;
 	if (!surface)
 	{
@@ -1649,94 +1447,9 @@ bool SkillButton::Draw(bool forced)
 				ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
 		}
 	}
-	if (productionBuilding)
-	{
-		int liveRemain = -1;
-		int liveDuration = productionDuration;
-		for (TechnoClass* unit : this->Units)
-		{
-			TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
-			if (!unitStatus || !unitStatus->HasSkill(skillId))
-			{
-				continue;
-			}
-			if (!unitStatus->IsProductionActive(skillId)
-				&& !unitStatus->IsProductionHeld(skillId)
-				&& !unitStatus->IsProductionNoFunds(skillId)
-				&& !unitStatus->HasProductionOrder(skillId))
-			{
-				continue;
-			}
-			const int duration = std::max(1, skill->ProductionDuration);
-			const int progress = std::clamp(unitStatus->GetProductionProgress(skillId), 0, duration);
-			const int remain = std::clamp(duration - progress, 0, duration);
-			if (liveRemain < 0 || remain < liveRemain)
-			{
-				liveRemain = remain;
-				liveDuration = duration;
-			}
-		}
-		if (liveRemain >= 0)
-		{
-			productionRemain = liveRemain;
-			productionDuration = liveDuration;
-		}
-	}
+	const SkillClockState clock = this->ComputeClock(aggregate, skill);
 
-	int clockRemain = productionBuilding ? productionRemain : -1;
-	int clockDuration = productionDuration;
-	if (!productionBuilding && cast && skill)
-	{
-		int maxCharge = -1;
-		int maxCooldown = -1;
-		for (TechnoClass* unit : this->Units)
-		{
-			TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
-			SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(skillId) : nullptr;
-			if (!unitRuntime)
-			{
-				continue;
-			}
-			if (skill->MaxCharges > 0 && skill->ChargeTime > 0
-				&& unitRuntime->ChargeCount < skill->MaxCharges)
-			{
-				maxCharge = std::max(maxCharge, std::max(0,
-					unitRuntime->ChargeExpire - static_cast<int>(SkillPerf::Frames)));
-			}
-			if (unitRuntime->Cooldown > 0)
-			{
-				maxCooldown = std::max(maxCooldown, std::max(0,
-					unitRuntime->CooldownExpire - static_cast<int>(SkillPerf::Frames)));
-			}
-		}
-		if (maxCharge > 0 && maxCooldown > 0)
-		{
-			if (maxCharge <= maxCooldown)
-			{
-				clockRemain = maxCharge;
-				clockDuration = skill->ChargeTime;
-			}
-			else
-			{
-				clockRemain = maxCooldown;
-				clockDuration = skill->Cooldown;
-			}
-		}
-		else if (maxCharge > 0)
-		{
-			clockRemain = maxCharge;
-			clockDuration = skill->ChargeTime;
-		}
-		else if (maxCooldown > 0)
-		{
-			clockRemain = maxCooldown;
-			clockDuration = skill->Cooldown;
-		}
-	}
-
-	if (clockRemain > 0 || (productionBuilding && productionRemain >= 0))
+	if (clock.Remain > 0 || (clock.Production && clock.Remain >= 0))
 	{
 		CommandSetData* panelSet = this->Panel ? this->Panel->Set : nullptr;
 		SHPStruct* clockSHP = GetPanelCloak(panelSet);
@@ -1751,8 +1464,8 @@ bool SkillButton::Draw(bool forced)
 					static_cast<int>(clockSHP->Height),
 					this->Width, this->Height, this->X, this->Y);
 			}
-			const int duration = std::max(1, clockDuration);
-			const int remain = std::clamp(clockRemain < 0 ? 0 : clockRemain, 0, duration);
+			const int duration = std::max(1, clock.Duration);
+			const int remain = std::clamp(clock.Remain < 0 ? 0 : clock.Remain, 0, duration);
 			const float progress = 1.0f - static_cast<float>(remain) / static_cast<float>(duration);
 			const int lastFrame = std::max(1, static_cast<int>(clockSHP->Frames) - 1);
 			const int frame = std::clamp(
@@ -2185,12 +1898,8 @@ void SkillUIManager::InitClear()
 	}
 	this->Panels.clear();
 	this->ActivePanels.clear();
-	this->ButtonsBySkill.clear();
-	this->ButtonsByGroup.clear();
-	this->ButtonsByUnit.clear();
+	this->Subscriptions.clear();
 
-	this->Contributions.clear();
-	this->ContributionUnits.clear();
 	this->GlobalCandidates.clear();
 	this->LocalCandidates.clear();
 	this->GlobalUnits.clear();
@@ -2268,11 +1977,7 @@ void SkillUIManager::PruneDeadUnits()
 			dead.push_back(unit);
 		}
 	};
-	for (const auto& [unit, buttons] : this->ButtonsByUnit)
-	{
-		addDead(unit);
-	}
-	for (TechnoClass* unit : this->ContributionUnits)
+	for (const auto& [unit, skills] : this->Subscriptions)
 	{
 		addDead(unit);
 	}
@@ -2289,18 +1994,6 @@ void SkillUIManager::PruneDeadUnits()
 	{
 		this->RemoveUnit(unit);
 	}
-	this->Contributions.erase(
-		std::remove_if(this->Contributions.begin(), this->Contributions.end(),
-			[&](const SkillContribution& contribution) { return !alive(contribution.Unit); }),
-		this->Contributions.end());
-	this->ContributionUnits.erase(
-		std::remove_if(this->ContributionUnits.begin(), this->ContributionUnits.end(),
-			[&](TechnoClass* unit) { return !alive(unit); }),
-		this->ContributionUnits.end());
-	for (auto it = this->Subscriptions.begin(); it != this->Subscriptions.end();)
-	{
-		it = alive(it->first) ? std::next(it) : this->Subscriptions.erase(it);
-	}
 }
 
 void SkillUIManager::RemoveUnit(TechnoClass* unit)
@@ -2316,10 +2009,9 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		units.erase(std::remove(units.begin(), units.end(), unit), units.end());
 	};
 	std::vector<SkillPanel*> panels{};
-	auto it = this->ButtonsByUnit.find(unit);
-	if (it != this->ButtonsByUnit.end())
+	const std::vector<SkillButton*> buttons = this->ButtonsForUnit(unit);
+	if (!buttons.empty())
 	{
-		const std::vector<SkillButton*> buttons = it->second;
 		for (SkillButton* button : buttons)
 		{
 			if (!button)
@@ -2347,25 +2039,13 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		{
 			this->ClearPanel(*panel);
 		}
-		else
-		{
-			for (SkillButton* button : panel->Buttons)
-			{
-				if (button && button->Button && button->Button->Action == CommandAction::CastSkill)
-				{
-					panel->Aggregates[button->Button->SkillId] =
-						this->BuildAggregate(panel->Units, button->Button->SkillId);
-				}
-			}
-		}
 	}
 	Debug::Log("[SkillRemove] panels done unit=%p\n", unit);
-	this->Contributions.erase(
-		std::remove_if(this->Contributions.begin(), this->Contributions.end(),
-			[&](const SkillContribution& contribution) { return contribution.Unit == unit; }),
-		this->Contributions.end());
-	removeUnit(this->ContributionUnits);
 	this->Subscriptions.erase(unit);
+	this->GlobalUnitCandidates.erase(unit);
+	removeUnit(this->GlobalUnits);
+	this->GlobalRefreshRequested = true;
+	this->LocalRefreshRequested = true;
 	removeUnit(this->SelectedUnits);
 	const bool hadTargetState = this->Targeting || this->PlacementMode;
 	removeUnit(this->TargetingPool);
@@ -2570,10 +2250,53 @@ void SkillUIManager::InvalidateGlobalPanel()
 	RequestGlobalRebuild();
 }
 
-void SkillUIManager::InvalidateAllPanels()
+
+std::vector<SkillButton*> SkillUIManager::ButtonsForSkill(uint64_t skillId) const
 {
-	// Structural changes are applied through button subscriptions and
-	// per-unit Global candidates; no full scan after initialization.
+	std::vector<SkillButton*> buttons{};
+	for (const auto& [unit, skills] : this->Subscriptions)
+	{
+		auto it = skills.find(skillId);
+		if (it == skills.end())
+		{
+			continue;
+		}
+		for (const SubscriptionRef& ref : it->second)
+		{
+			if (ref.Button
+				&& std::find(buttons.begin(), buttons.end(), ref.Button) == buttons.end())
+			{
+				buttons.push_back(ref.Button);
+			}
+		}
+	}
+	return buttons;
+}
+
+std::vector<SkillButton*> SkillUIManager::ButtonsForUnit(TechnoClass* unit) const
+{
+	std::vector<SkillButton*> buttons{};
+	if (!unit)
+	{
+		return buttons;
+	}
+	auto it = this->Subscriptions.find(unit);
+	if (it == this->Subscriptions.end())
+	{
+		return buttons;
+	}
+	for (const auto& [skillId, refs] : it->second)
+	{
+		for (const SubscriptionRef& ref : refs)
+		{
+			if (ref.Button
+				&& std::find(buttons.begin(), buttons.end(), ref.Button) == buttons.end())
+			{
+				buttons.push_back(ref.Button);
+			}
+		}
+	}
+	return buttons;
 }
 
 void SkillUIManager::RegisterButton(SkillButton* button)
@@ -2581,35 +2304,6 @@ void SkillUIManager::RegisterButton(SkillButton* button)
 	if (!button || !button->Panel)
 	{
 		return;
-	}
-	const std::string& group = button->Panel->Group;
-	if (!group.empty())
-	{
-		auto& groupButtons = this->ButtonsByGroup[group];
-		if (std::find(groupButtons.begin(), groupButtons.end(), button) == groupButtons.end())
-		{
-			groupButtons.push_back(button);
-		}
-	}
-	if (button->Button && button->Button->SkillId)
-	{
-		auto& skillButtons = this->ButtonsBySkill[button->Button->SkillId];
-		if (std::find(skillButtons.begin(), skillButtons.end(), button) == skillButtons.end())
-		{
-			skillButtons.push_back(button);
-		}
-	}
-	for (TechnoClass* unit : button->Units)
-	{
-		if (!unit)
-		{
-			continue;
-		}
-		auto& unitButtons = this->ButtonsByUnit[unit];
-		if (std::find(unitButtons.begin(), unitButtons.end(), button) == unitButtons.end())
-		{
-			unitButtons.push_back(button);
-		}
 	}
 	this->SyncButtonSubscriptions(button);
 }
@@ -2621,24 +2315,6 @@ void SkillUIManager::UnregisterButton(SkillButton* button)
 		return;
 	}
 	this->RemoveButtonSubscriptions(button);
-	for (auto it = this->ButtonsByGroup.begin(); it != this->ButtonsByGroup.end();)
-	{
-		auto& buttons = it->second;
-		buttons.erase(std::remove(buttons.begin(), buttons.end(), button), buttons.end());
-		it = buttons.empty() ? this->ButtonsByGroup.erase(it) : std::next(it);
-	}
-	for (auto it = this->ButtonsBySkill.begin(); it != this->ButtonsBySkill.end();)
-	{
-		auto& buttons = it->second;
-		buttons.erase(std::remove(buttons.begin(), buttons.end(), button), buttons.end());
-		it = buttons.empty() ? this->ButtonsBySkill.erase(it) : std::next(it);
-	}
-	for (auto it = this->ButtonsByUnit.begin(); it != this->ButtonsByUnit.end();)
-	{
-		auto& buttons = it->second;
-		buttons.erase(std::remove(buttons.begin(), buttons.end(), button), buttons.end());
-		it = buttons.empty() ? this->ButtonsByUnit.erase(it) : std::next(it);
-	}
 }
 
 void SkillUIManager::ReindexButtonUnits(SkillButton* button)
@@ -2646,24 +2322,6 @@ void SkillUIManager::ReindexButtonUnits(SkillButton* button)
 	if (!button)
 	{
 		return;
-	}
-	for (auto it = this->ButtonsByUnit.begin(); it != this->ButtonsByUnit.end();)
-	{
-		auto& buttons = it->second;
-		buttons.erase(std::remove(buttons.begin(), buttons.end(), button), buttons.end());
-		it = buttons.empty() ? this->ButtonsByUnit.erase(it) : std::next(it);
-	}
-	for (TechnoClass* unit : button->Units)
-	{
-		if (!unit)
-		{
-			continue;
-		}
-		auto& unitButtons = this->ButtonsByUnit[unit];
-		if (std::find(unitButtons.begin(), unitButtons.end(), button) == unitButtons.end())
-		{
-			unitButtons.push_back(button);
-		}
 	}
 	this->SyncButtonSubscriptions(button);
 }
@@ -2693,8 +2351,6 @@ void SkillUIManager::ClearPanel(SkillPanel& panel)
 {
 
 	this->UnregisterPanelSubscriptions(panel);
-	panel.CastCache.clear();
-	panel.Aggregates.clear();
 	this->ReleasePanelButtons(panel);
 	if (panel.Bar)
 	{
@@ -2705,7 +2361,7 @@ void SkillUIManager::ClearPanel(SkillPanel& panel)
 	panel.Units.clear();
 }
 
-bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set, SkillStatus* status,
+bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set,
 	TechnoClass* subject, const std::vector<TechnoClass*>& units)
 {
 	std::vector<PanelSlotEntry> entries{};
@@ -2770,7 +2426,7 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set, SkillSta
 }
 
 bool SkillUIManager::RefreshPanel(SkillPanel& panel, CommandSetData* set,
-	SkillStatus* status, TechnoClass* subject, const std::vector<TechnoClass*>& units)
+	const std::vector<TechnoClass*>& units)
 {
 
 	if (!set || units.empty())
@@ -2779,9 +2435,7 @@ bool SkillUIManager::RefreshPanel(SkillPanel& panel, CommandSetData* set,
 		ClearPanel(panel);
 		return false;
 	}
-	subject = units.front();
-
-	if (!BuildPanel(panel, set, status, subject, units))
+	if (!BuildPanel(panel, set, units.front(), units))
 	{
 
 		return false;
@@ -2845,8 +2499,6 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 	if (setChanged)
 	{
 		this->UnregisterPanelSubscriptions(panel);
-		panel.Aggregates.clear();
-		panel.CastCache.clear();
 		this->ReleasePanelButtons(panel);
 	}
 
@@ -2856,14 +2508,11 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 		oldButtons = std::move(panel.Buttons);
 		panel.Buttons.clear();
 	}
-	std::unordered_set<uint64_t> desiredSkills{};
 
 	panel.Set = set;
 	panel.Subject = units.front();
 	panel.Units = units;
 	const std::vector<TechnoClass*>& castUnits = units;
-
-	this->EnsureContributions(castUnits);
 
 	auto releaseButton = [&](SkillButton* button)
 	{
@@ -2941,14 +2590,6 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 		button->GlobalPanel = panel.Global;
 		button->Disabled = false;
 		button->RefreshAvailability();
-		if (entry.Data->Action == CommandAction::CastSkill)
-		{
-			const SkillAggregate aggregate =
-				this->BuildAggregate(button->Units, entry.Data->SkillId);
-			panel.Aggregates[entry.Data->SkillId] = aggregate;
-			panel.CastCache[entry.Data->SkillId] = aggregate.CanCast;
-			desiredSkills.insert(entry.Data->SkillId);
-		}
 		this->RegisterButton(button);
 		panel.Buttons.push_back(button);
 	}
@@ -2961,16 +2602,6 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 	{
 		ClearPanel(panel);
 		return false;
-	}
-	for (auto it = panel.Aggregates.begin(); it != panel.Aggregates.end();)
-	{
-		it = desiredSkills.find(it->first) == desiredSkills.end()
-			? panel.Aggregates.erase(it) : std::next(it);
-	}
-	for (auto it = panel.CastCache.begin(); it != panel.CastCache.end();)
-	{
-		it = desiredSkills.find(it->first) == desiredSkills.end()
-			? panel.CastCache.erase(it) : std::next(it);
 	}
 
 	this->RegisterPanelSubscriptions(panel);
@@ -3524,13 +3155,7 @@ void SkillUIManager::ApplyCandidates(const std::vector<PanelCandidate>& candidat
 		{
 			panel->Bar->GlobalPanel = panel->Global;
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(candidate.Units.front());
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status)
-		{
-			this->RefreshPanel(*panel, candidate.Set, status,
-				candidate.Units.front(), candidate.Units);
-		}
+		this->RefreshPanel(*panel, candidate.Set, candidate.Units);
 	}
 	for (SkillPanel& panel : this->Panels)
 	{
@@ -4179,13 +3804,13 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			std::vector<TechnoClass*> eligible{};
 			for (SkillStatus* status : statuses)
 			{
-				if (status && status->pTechno
-					&& IsEligibleCaster(status, button->Button->SkillId))
+				if (status && status->pTechno)
 				{
 					eligible.push_back(status->pTechno);
 				}
 			}
-			TechnoClass* nearestUnit = PickNearestCaster(eligible, anchor);
+			TechnoClass* nearestUnit = ChooseCasterFromPool(
+				skill, eligible, anchor, nullptr);
 			if (nearestUnit)
 			{
 				for (SkillStatus* status : statuses)
@@ -4626,50 +4251,25 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 
 	if (this->TargetingPool.size() > 1)
 	{
-		std::vector<TechnoClass*> available{};
-		for (TechnoClass* unit : this->TargetingPool)
+		CellStruct anchor{};
+		if (this->Subject)
 		{
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (status && IsEligibleCaster(status, skillId))
+			anchor = CellClass::Coord2Cell(this->Subject->GetCoords());
+		}
+		if (WWMouseClass* mouse = WWMouseClass::Instance)
+		{
+			if (CellClass* cell = MapClass::Instance->GetTargetCell(mouse->XY1))
 			{
-				available.push_back(unit);
+				anchor = cell->MapCoords;
 			}
 		}
-		if (exclude && available.size() > 1)
-		{
-			available.erase(std::remove(available.begin(), available.end(), exclude), available.end());
-		}
-		if (available.empty())
+		TechnoClass* chosen = ChooseCasterFromPool(data, this->TargetingPool, anchor, exclude);
+		if (!chosen)
 		{
 			return;
 		}
-		TechnoClass* chosen = nullptr;
-		if (data->SelectCaster == SkillSelectCaster::Nearest)
-		{
-			CellStruct anchor{};
-			if (this->Subject)
-			{
-				anchor = CellClass::Coord2Cell(this->Subject->GetCoords());
-			}
-			if (WWMouseClass* mouse = WWMouseClass::Instance)
-			{
-				if (CellClass* cell = MapClass::Instance->GetTargetCell(mouse->XY1))
-				{
-					anchor = cell->MapCoords;
-				}
-			}
-			chosen = PickNearestCaster(available, anchor);
-		}
-		else
-		{
-			chosen = available[static_cast<size_t>(std::rand()) % available.size()];
-		}
 		this->TargetingPool.clear();
-		if (chosen)
-		{
-			this->TargetingPool.push_back(chosen);
-		}
+		this->TargetingPool.push_back(chosen);
 	}
 
 	this->Targeting = false;
@@ -5241,80 +4841,6 @@ bool SkillUIManager::IsMouseOver() const
 
 namespace
 {
-	std::vector<CellStruct> GetFoundationCells(BuildingTypeClass* type, const CellStruct& origin)
-	{
-		std::vector<CellStruct> cells{};
-		if (!type)
-		{
-			return cells;
-		}
-		const int width = type->GetFoundationWidth();
-		const int height = type->GetFoundationHeight(false);
-		if (width <= 0 || height <= 0)
-		{
-			cells.push_back(origin);
-			return cells;
-		}
-		for (int y = 0; y < height; ++y)
-		{
-			for (int x = 0; x < width; ++x)
-			{
-				const CellStruct offset = type->FoundationData
-					? type->FoundationData[y * width + x]
-					: CellStruct{ static_cast<short>(x), static_cast<short>(y) };
-				cells.push_back(origin + offset);
-			}
-		}
-		return cells;
-	}
-
-	bool IsHardBlockedCell(CellClass* pCell, HouseClass* owner, int baseHeight, int baseLevel, bool placeAnywhere)
-	{
-		if (!pCell)
-		{
-			return true;
-		}
-		if (placeAnywhere)
-		{
-			return false;
-		}
-		if (pCell->LandType == LandType::Water || pCell->LandType == LandType::Rock
-			|| pCell->LandType == LandType::Wall)
-		{
-			return true;
-		}
-		if (baseHeight >= 0 && (pCell->Height != baseHeight || pCell->Level != baseLevel))
-		{
-			return true;
-		}
-		if (pCell->OverlayTypeIndex >= 0)
-		{
-			OverlayTypeClass* overlay = OverlayTypeClass::Array->GetItemOrDefault(pCell->OverlayTypeIndex);
-			if (overlay && (overlay->Wall || overlay->Tiberium || overlay->Crate
-				|| overlay->IsVeins || overlay->IsVeinholeMonster))
-			{
-				return true;
-			}
-		}
-		if (TerrainClass* terrain = pCell->GetTerrain(false))
-		{
-			if (!(terrain->Type && terrain->Type->IsFlammable))
-			{
-				return true;
-			}
-		}
-		for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
-		{
-			TechnoClass* techno = abstract_cast<TechnoClass*>(object);
-			if (!techno || !techno->IsAlive || techno->InLimbo)
-			{
-				continue;
-			}
-			return true;
-		}
-		return false;
-	}
-
 	void DrawFoundationBlockers(BuildingTypeClass* type, CellStruct origin,
 		HouseClass* owner, TacticalClass* tactical, DSurface* surface)
 	{
@@ -5322,40 +4848,10 @@ namespace
 		{
 			return;
 		}
-		const std::vector<CellStruct> cells = GetFoundationCells(type, origin);
-		CellClass* base = MapClass::Instance->TryGetCellAt(origin);
-		const int baseHeight = base ? static_cast<int>(base->Height) : -1;
-		const int baseLevel = base ? static_cast<int>(base->Level) : -1;
-		std::vector<bool> hard{};
-		hard.reserve(cells.size());
-		bool anyHard = false;
-		bool anySoft = false;
-		for (const CellStruct& cell : cells)
-		{
-			CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
-			const bool blocked = IsHardBlockedCell(pCell, owner, baseHeight, baseLevel, type->PlaceAnywhere);
-			hard.push_back(blocked);
-			anyHard = anyHard || blocked;
-			if (!blocked && pCell)
-			{
-				if (pCell->GetTerrain(false))
-				{
-					anySoft = true;
-				}
-				for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
-				{
-					if (abstract_cast<TechnoClass*>(object))
-					{
-						anySoft = true;
-					}
-				}
-			}
-		}
-		if (!type->PlaceAnywhere && !type->CanCreateHere(origin, owner) && !anyHard && !anySoft)
-		{
-			std::fill(hard.begin(), hard.end(), true);
-			anyHard = true;
-		}
+		const SkillFootprintInfo footprint = SkillStatus::AnalyzeFootprint(type, origin, owner);
+		const std::vector<CellStruct>& cells = footprint.Cells;
+		const std::vector<bool>& hard = footprint.Hard;
+		const bool anyHard = footprint.AnyHard;
 		static CellStruct loggedOrigin{ -32768, -32768 };
 		static bool loggedHard = false;
 		if (origin.X != loggedOrigin.X || origin.Y != loggedOrigin.Y || anyHard != loggedHard)

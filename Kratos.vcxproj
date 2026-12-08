@@ -83,6 +83,7 @@
     <ClCompile Include="src\Ext\EffectType\Effect\ImmuneEffect.cpp" />
     <ClCompile Include="src\Ext\EffectType\Effect\InfoEffect.cpp" />
     <ClCompile Include="src\Ext\EffectType\Effect\MarkEffect.cpp" />
+    <ClCompile Include="src\Ext\EffectType\Effect\SkillEffect.cpp" />
     <ClCompile Include="src\Ext\EffectType\Effect\RevengeEffect.cpp" />
     <ClCompile Include="src\Ext\EffectType\Effect\StackEffect.cpp" />
     <ClCompile Include="src\Ext\EffectType\Effect\StandEffect.cpp" />
@@ -217,6 +218,12 @@
     <ClCompile Include="src\Utilities\Stream.cpp" />
     <ClCompile Include="src\Utilities\Swizzle.cpp" />
     <ClCompile Include="src\Utilities\SyncLogging.cpp" />
+    <ClCompile Include="src\Ext\Skill\CommandUI.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillCastEvent.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillStatus.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillTypeData.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillUI.cpp" />
+    <ClCompile Include="src\Hooks\SkillUIHook.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\Common\INI\INI.h" />
@@ -324,6 +331,8 @@
     <ClInclude Include="src\Ext\EffectType\Effect\InfoEffect.h" />
     <ClInclude Include="src\Ext\EffectType\Effect\MarkData.h" />
     <ClInclude Include="src\Ext\EffectType\Effect\MarkEffect.h" />
+    <ClInclude Include="src\Ext\EffectType\Effect\SkillEffect.h" />
+    <ClInclude Include="src\Ext\EffectType\Effect\SkillData.h" />
     <ClInclude Include="src\Ext\EffectType\Effect\OffsetData.h" />
     <ClInclude Include="src\Ext\EffectType\Effect\RevengeData.h" />
     <ClInclude Include="src\Ext\EffectType\Effect\RevengeEffect.h" />
@@ -471,6 +480,12 @@
     <ClInclude Include="src\Utilities\Template.h" />
     <ClInclude Include="src\Utilities\TemplateDef.h" />
     <ClInclude Include="src\Version.h" />
+    <ClInclude Include="src\Ext\Skill\CommandUI.h" />
+    <ClInclude Include="src\Ext\Skill\SkillCastEvent.h" />
+    <ClInclude Include="src\Ext\Skill\SkillRuntime.h" />
+    <ClInclude Include="src\Ext\Skill\SkillStatus.h" />
+    <ClInclude Include="src\Ext\Skill\SkillTypeData.h" />
+    <ClInclude Include="src\Ext\Skill\SkillUI.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="src\version.rc" />
