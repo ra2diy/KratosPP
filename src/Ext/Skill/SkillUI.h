@@ -59,8 +59,6 @@ struct SkillAggregate
 	int TotalHeld = 0;
 	int TotalNoFunds = 0;
 	int TotalReady = 0;
-	int ProductionRemain = -1;
-	int ProductionDuration = 0;
 	SkillProductionState ProdState = SkillProductionState::Idle;
 };
 
@@ -71,8 +69,6 @@ struct SkillContribution
 	bool Visible = false;
 	bool CanCast = false;
 	int Charges = 0;
-	int Cooldown = 0;
-	int ChargeTimer = 0;
 	bool Production = false;
 	int Orders = 0;
 	int Active = 0;

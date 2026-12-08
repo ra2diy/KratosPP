@@ -26,39 +26,7 @@ namespace SkillPerf
 #include <climits>
 namespace SkillUiReport
 {
-	uint64_t Emitted = 0;
-	uint64_t Unique = 0;
-
 	std::unordered_set<TechnoClass*> MoneyWatchers;
-
-	void Emit(TechnoClass* unit, uint64_t skillId, SkillUiChangeKind kind,
-		int oldValue, int newValue, int oldExpire, int newExpire,
-		bool structural, const char* source)
-	{
-		if (!unit)
-		{
-			return;
-		}
-		++Emitted;
-		++Unique;
-		(void)skillId;
-		(void)kind;
-		(void)oldValue;
-		(void)newValue;
-		(void)oldExpire;
-		(void)newExpire;
-		(void)structural;
-		(void)source;
-	}
-
-	void LogStats()
-	{
-		Debug::Log("[SkillReport] emitted=%llu unique=%llu\n",
-			static_cast<unsigned long long>(Emitted),
-			static_cast<unsigned long long>(Unique));
-		Emitted = 0;
-		Unique = 0;
-	}
 }
 
 #include <Helpers/Enumerators.h>
@@ -310,7 +278,7 @@ bool SkillStatus::HasPendingWork() const
 			? runtime.Data : SkillTypeRegistry::Get(skillId);
 		if (runtime.Cooldown > 0
 			|| runtime.RechargeTimer > 0
-			|| (data && data->MaxCharges > 0
+			|| (data && data->MaxCharges > 0 && data->ChargeTime > 0
 				&& runtime.ChargeCount < data->MaxCharges))
 		{
 			return true;
@@ -391,7 +359,8 @@ void SkillStatus::OnUpdate()
 			continue;
 		}
 		if (runtime.Cooldown <= 0 && !runtime.AutoCastEnabled
-			&& (data->MaxCharges <= 0 || runtime.ChargeCount >= data->MaxCharges))
+			&& (data->MaxCharges <= 0 || data->ChargeTime <= 0
+				|| runtime.ChargeCount >= data->MaxCharges))
 		{
 			continue;
 		}
@@ -775,7 +744,6 @@ void SkillStatus::OnRemove()
 {
 	SkillUiReport::MoneyWatchers.erase(this->pTechno);
 	SkillUIManager::UnregisterGlobalUnit(this->pTechno);
-	SkillUIManager::Instance.RemoveUnit(this->pTechno);
 	SkillUIManager::NotifySelectionChanged();
 	TechnoScript::OnRemove();
 }
@@ -900,11 +868,14 @@ void SkillStatus::RebindAfterLoad()
 	}
 	for (auto& [skillId, prod] : this->Productions)
 	{
-		prod.PlacedBuilding = abstract_cast<BuildingClass*>(
-			findTechno(prod.PlacedBuildingUniqueId));
-		if (!prod.PlacedBuilding)
+		prod.PlacedBuildings.clear();
+		for (int uniqueId : prod.PlacedBuildingUniqueIds)
 		{
-			prod.PlacedBuildingUniqueId = -1;
+			if (BuildingClass* building = abstract_cast<BuildingClass*>(
+				findTechno(uniqueId)))
+			{
+				prod.PlacedBuildings.push_back(building);
+			}
 		}
 	}
 	this->UpdateCostWatchers();
@@ -1632,10 +1603,7 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	}
 
 	// Actual placement is GiftBox PutBuilding; units are moved by ClearFoundation.
-	CellStruct previewAnchor = placementCell;
-	Debug::Log("[PlacementTrace] call-anchor click=%d,%d anchor=%d,%d pcell=%d,%d\n",
-		cell.X, cell.Y, previewAnchor.X, previewAnchor.Y,
-		pCell->MapCoords.X, pCell->MapCoords.Y);
+	CellStruct previewAnchor = pCell->MapCoords;
 	TechnoClass* created = CreateAndPutTechno(
 		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell,
 		false, killOccupying, nullptr, nullptr, &previewAnchor);
@@ -1677,7 +1645,7 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 			static_cast<int>(building->CurrentMission),
 			timer->State1 ? 1 : 0, timer->State2 ? 1 : 0);
 	}
-	it->second.PlacedBuilding = building;
+	it->second.PlacedBuildings.push_back(building);
 	if (!data->ProductionAttachEffects.empty())
 	{
 		if (AttachEffect* ae = GetAEManager<TechnoExt>(building))
@@ -1739,34 +1707,21 @@ void SkillStatus::UpdateProductions()
 		}
 
 
-		if (prod.PlacedBuilding && !prod.PlacedBuilding->IsReadyToCommence)
+		for (auto it = prod.PlacedBuildings.begin(); it != prod.PlacedBuildings.end();)
 		{
-			static std::unordered_map<BuildingClass*, int> seen{};
-			int& count = seen[prod.PlacedBuilding];
-			if (count < 5)
+			BuildingClass* building = *it;
+			if (!building || !building->IsAlive || building->InLimbo
+				|| building->IsReadyToCommence)
 			{
-				auto timer = reinterpret_cast<TransitionTimer*>(
-					reinterpret_cast<BYTE*>(prod.PlacedBuilding) + 0x350);
-				Debug::Log("[SkillProduction] tick%d type=%s ready=%d bstate=%d qbstate=%d mission=%d timer=%d%d\n",
-					count, prod.PlacedBuilding->Type->ID,
-					prod.PlacedBuilding->IsReadyToCommence ? 1 : 0,
-					static_cast<int>(prod.PlacedBuilding->BState),
-					static_cast<int>(prod.PlacedBuilding->QueueBState),
-					static_cast<int>(prod.PlacedBuilding->CurrentMission),
-					timer->State1 ? 1 : 0, timer->State2 ? 1 : 0);
-				++count;
-			}
-		}
-		if (prod.PlacedBuilding)
-		{
-			if (!prod.PlacedBuilding->IsAlive || prod.PlacedBuilding->InLimbo
-				|| prod.PlacedBuilding->IsReadyToCommence)
-			{
-				if (prod.PlacedBuilding->IsAlive)
+				if (building && building->IsAlive)
 				{
-					prod.PlacedBuilding->EnableStuff();
+					building->EnableStuff();
 				}
-				prod.PlacedBuilding = nullptr;
+				it = prod.PlacedBuildings.erase(it);
+			}
+			else
+			{
+				++it;
 			}
 		}
 		if (prod.State == SkillProductionState::OnHoldNoFunds
@@ -2002,10 +1957,18 @@ void SkillStatus::ForgetPlacedBuilding(TechnoClass* building)
 	}
 	for (auto& [skillId, prod] : this->Productions)
 	{
-		if (static_cast<TechnoClass*>(prod.PlacedBuilding) == building)
-		{
-			prod.PlacedBuilding = nullptr;
-		}
+		prod.PlacedBuildings.erase(
+			std::remove_if(prod.PlacedBuildings.begin(), prod.PlacedBuildings.end(),
+				[&](BuildingClass* placed)
+				{
+					return static_cast<TechnoClass*>(placed) == building;
+				}),
+			prod.PlacedBuildings.end());
+		const int uniqueId = static_cast<int>(building->UniqueID);
+		prod.PlacedBuildingUniqueIds.erase(
+			std::remove(prod.PlacedBuildingUniqueIds.begin(),
+				prod.PlacedBuildingUniqueIds.end(), uniqueId),
+			prod.PlacedBuildingUniqueIds.end());
 	}
 }
 
@@ -2407,8 +2370,14 @@ bool SkillStatus::ConsumeCharge(const SkillTypeData* data, const char* source)
 	}
 	const int oldValue = runtime->ChargeCount;
 	--runtime->ChargeCount;
-	runtime->RechargeTimer = runtime->ChargeCount < data->MaxCharges
-		? data->ChargeTime : 0;
+	if (runtime->ChargeCount >= data->MaxCharges)
+	{
+		runtime->RechargeTimer = 0;
+	}
+	else if (runtime->RechargeTimer <= 0)
+	{
+		runtime->RechargeTimer = data->ChargeTime;
+	}
 	this->ReportUiChange(data->Id, SkillUiChangeKind::ChargeSpend,
 		oldValue, runtime->ChargeCount, source ? source : "consume-charge");
 	return true;

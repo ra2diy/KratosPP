@@ -226,8 +226,8 @@ public:
 		int Paid = 0;
 		int Balance = 0;
 		bool NonMoneyPaid = false;
-		BuildingClass* PlacedBuilding = nullptr;
-		int PlacedBuildingUniqueId = -1;
+		std::vector<BuildingClass*> PlacedBuildings{};
+		std::vector<int> PlacedBuildingUniqueIds{};
 		CellStruct PendingPlaceCell{};
 		bool PendingPlace = false;
 		uint64_t ReadyNextSkill = 0;
@@ -237,10 +237,16 @@ public:
 		template <typename T>
 		bool Serialize(T& stream)
 		{
-			int placedId = this->PlacedBuilding
-				? static_cast<int>(this->PlacedBuilding->UniqueID)
-				: this->PlacedBuildingUniqueId;
-			const bool ok = stream
+			this->PlacedBuildingUniqueIds.clear();
+			for (BuildingClass* building : this->PlacedBuildings)
+			{
+				if (building)
+				{
+					this->PlacedBuildingUniqueIds.push_back(
+						static_cast<int>(building->UniqueID));
+				}
+			}
+			return stream
 				.Process(this->State)
 				.Process(this->Mode)
 				.Process(this->Payment)
@@ -250,15 +256,13 @@ public:
 				.Process(this->Paid)
 				.Process(this->Balance)
 				.Process(this->NonMoneyPaid)
-				.Process(placedId)
+				.Process(this->PlacedBuildingUniqueIds)
 				.Process(this->PendingPlaceCell)
 				.Process(this->PendingPlace)
 				.Process(this->ReadyNextSkill)
 				.Process(this->ReadyCount)
 				.Process(this->ProducingActive)
 				.Success();
-			this->PlacedBuildingUniqueId = placedId;
-			return ok;
 		}
 
 		bool Load(ExStreamReader& stream, bool registerForChange)

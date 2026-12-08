@@ -834,10 +834,6 @@ void SkillUIManager::FlushReports()
 		{
 			continue;
 		}
-		SkillUiReport::Emit(report.Unit, report.SkillId,
-			static_cast<SkillUiChangeKind>(report.Kind),
-			report.OldValue, report.NewValue, 0, 0,
-			report.Structural, report.Source);
 		OnSkillChanged(report.Unit, report.SkillId, report.Structural, report.Kind);
 	}
 }
@@ -851,9 +847,6 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	contribution.Visible = status->IsVisible(skillId);
 	contribution.CanCast = contribution.Visible && status->CanCast(skillId);
 	contribution.Charges = runtime->ChargeCount;
-	contribution.Cooldown = std::max(0, runtime->Cooldown);
-	contribution.ChargeTimer = data->MaxCharges > 0
-		? std::max(0, runtime->RechargeTimer) : 0;
 	contribution.Production = data->Type == SkillType::Production;
 	if (contribution.Production)
 	{
@@ -1048,18 +1041,6 @@ static SkillAggregate BuildAggregateFromList(
 		aggregate.TotalHeld += contribution.Held;
 		aggregate.TotalNoFunds += contribution.NoFunds;
 		aggregate.TotalReady += contribution.Ready;
-		if (contribution.Production
-			&& (contribution.Orders > 0 || contribution.Active > 0
-				|| contribution.Held > 0 || contribution.NoFunds > 0))
-		{
-			const int duration = std::max(1, contribution.ProductionDuration);
-			const int remain = std::clamp(duration - contribution.Progress, 0, duration);
-			if (aggregate.ProductionRemain < 0 || remain < aggregate.ProductionRemain)
-			{
-				aggregate.ProductionRemain = remain;
-			}
-			aggregate.ProductionDuration = std::max(aggregate.ProductionDuration, duration);
-		}
 	}
 	if (aggregate.TotalHeld > 0)
 	{
@@ -1166,10 +1147,8 @@ SkillClockState SkillButton::ComputeClock(
 			|| prodState == SkillProductionState::OnHoldNoFunds);
 	if (productionBuilding)
 	{
-		int remain = aggregate ? aggregate->ProductionRemain : -1;
-		int duration = aggregate ? aggregate->ProductionDuration : 0;
 		int liveRemain = -1;
-		int liveDuration = duration;
+		int liveDuration = 0;
 		for (TechnoClass* unit : this->Units)
 		{
 			TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
@@ -1198,13 +1177,8 @@ SkillClockState SkillButton::ComputeClock(
 		}
 		if (liveRemain >= 0)
 		{
-			remain = liveRemain;
-			duration = liveDuration;
-		}
-		if (remain >= 0)
-		{
-			clock.Remain = remain;
-			clock.Duration = duration;
+			clock.Remain = liveRemain;
+			clock.Duration = liveDuration;
 			clock.Production = true;
 		}
 		return clock;
@@ -3635,8 +3609,6 @@ void SkillUIManager::NotifySelectionChanged()
 
 void SkillUIManager::RequestLocalRebuild()
 {
-	SkillUIManager::Instance.FocusedGroup.clear();
-	SkillUIManager::Instance.FocusedPriority = 0;
 	SkillUIManager::Instance.LocalRefreshRequested = true;
 }
 
@@ -3690,7 +3662,6 @@ void SkillUIManager::Update()
 		SkillPerf::StatusUpdateUs = 0;
 		SkillPerf::UIUpdateUs = 0;
 		SkillPerf::DrawUs = 0;
-		SkillUiReport::LogStats();
 	}
 	static bool lastShiftDown = false;
 	const bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
@@ -5288,149 +5259,6 @@ namespace
 			return;
 		}
 
-		static CellStruct lastLogOrigin{ -32768, -32768 };
-		static std::unordered_set<BuildingClass*> loggedBuildings{};
-		const bool logThisOrigin = origin.X != lastLogOrigin.X || origin.Y != lastLogOrigin.Y;
-		if (logThisOrigin)
-		{
-			lastLogOrigin = origin;
-			for (BuildingClass* building : preview.Buildings)
-			{
-				if (!building || !loggedBuildings.insert(building).second
-					|| !building->Type || !building->Type->FoundationData)
-				{
-					continue;
-				}
-				const CellStruct anchor = building->GetMapCoords();
-				const CellStruct again = building->GetMapCoordsAgain();
-				const CoordStruct location = building->Location;
-				const CoordStruct coords = building->GetCoords();
-				const CoordStruct render = building->GetRenderCoords();
-				CellClass* objectCell = building->GetCell();
-				CellClass* objectCellAgain = building->GetCellAgain();
-				CellClass* anchorCell = MapClass::Instance->TryGetCellAt(anchor);
-				const CoordStruct target = building->GetTargetCoords();
-				const CoordStruct objectCellCoords = objectCell
-					? objectCell->GetCellCoords() : CoordStruct{};
-				const CoordStruct objectCellBridge = objectCell
-					? objectCell->GetCoordsWithBridge() : CoordStruct{};
-				const int objectCellFloor = objectCell
-					? objectCell->GetFloorHeight(Point2D::Empty) : -1;
-				const int shapeNumber = building->GetShapeNumber();
-				const int buildingHeight = building->GetHeight();
-				const int buildingZ = building->GetZ();
-				const int typeHeight = building->Type->Height;
-				const int typeOccupyHeight = building->Type->OccupyHeight;
-				const int typeMidPoint = building->Type->MidPoint;
-
-				std::string outsideOffsets{};
-				if (building->Type->FoundationOutside)
-				{
-					for (const CellStruct* p = building->Type->FoundationOutside;
-						p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
-					{
-						if (!outsideOffsets.empty())
-						{
-							outsideOffsets += ";";
-						}
-						outsideOffsets += std::to_string(p->X) + "," + std::to_string(p->Y);
-					}
-				}
-
-				std::string offsets{};
-				std::string foundationCells{};
-				for (const CellStruct* p = building->Type->FoundationData;
-					p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
-				{
-					if (!offsets.empty())
-					{
-						offsets += ";";
-						foundationCells += ";";
-					}
-					offsets += std::to_string(p->X) + "," + std::to_string(p->Y);
-					foundationCells += std::to_string(anchor.X + p->X) + "," + std::to_string(anchor.Y + p->Y);
-				}
-
-				std::string firstCells{};
-				std::string altCells{};
-				int scannedCells = 0;
-				for (int index = 0; index < MapClass::Instance->MaxNumCells; ++index)
-				{
-					CellClass* pCell = MapClass::Instance->Cells[index];
-					if (!pCell)
-					{
-						continue;
-					}
-					++scannedCells;
-					const CellStruct scan = pCell->MapCoords;
-					bool first = false;
-					for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
-					{
-						if (abstract_cast<BuildingClass*>(object) == building)
-						{
-							first = true;
-							break;
-						}
-					}
-					bool alt = false;
-					for (ObjectClass* object = pCell->AltObject; object; object = object->NextObject)
-					{
-						if (abstract_cast<BuildingClass*>(object) == building)
-						{
-							alt = true;
-							break;
-						}
-					}
-					if (first)
-					{
-						if (!firstCells.empty())
-						{
-							firstCells += ";";
-						}
-						firstCells += std::to_string(scan.X) + "," + std::to_string(scan.Y);
-					}
-					if (alt)
-					{
-						if (!altCells.empty())
-						{
-							altCells += ";";
-						}
-						altCells += std::to_string(scan.X) + "," + std::to_string(scan.Y);
-					}
-				}
-
-				Debug::Log("[Grid] building type=%s ptr=%p owner=%s anchor=%d,%d again=%d,%d location=%d,%d,%d coords=%d,%d,%d render=%d,%d,%d target=%d,%d,%d getHeight=%d getZ=%d typeHeight=%d occupyHeight=%d midPoint=%d fw=%d fh=%d foundation=%d shape=%d ready=%d alive=%d limbo=%d onMap=%d placed=%d bstate=%d qbstate=%d objectCell=%p objectCellXY=%d,%d objectCellCoords=%d,%d,%d objectCellBridge=%d,%d,%d objectCellFloor=%d objectCellAgain=%p objectCellAgainXY=%d,%d anchorCell=%p offsets=%s outside=%s foundation_cells=%s scanned=%d first_cells=%s alt_cells=%s\n",
-					building->Type->ID, static_cast<void*>(building),
-					building->Owner ? building->Owner->get_ID() : "none",
-					anchor.X, anchor.Y, again.X, again.Y,
-					location.X, location.Y, location.Z,
-					coords.X, coords.Y, coords.Z,
-					render.X, render.Y, render.Z,
-					target.X, target.Y, target.Z,
-					buildingHeight, buildingZ,
-					typeHeight, typeOccupyHeight, typeMidPoint,
-					static_cast<int>(building->Type->GetFoundationWidth()),
-					static_cast<int>(building->Type->GetFoundationHeight(false)),
-					static_cast<int>(building->Type->Foundation),
-					shapeNumber, building->IsReadyToCommence ? 1 : 0,
-					building->IsAlive ? 1 : 0, building->InLimbo ? 1 : 0,
-					building->IsOnMap ? 1 : 0, building->ActuallyPlacedOnMap ? 1 : 0,
-					static_cast<int>(building->BState), static_cast<int>(building->QueueBState),
-					static_cast<void*>(objectCell),
-					objectCell ? objectCell->MapCoords.X : -1,
-					objectCell ? objectCell->MapCoords.Y : -1,
-					objectCellCoords.X, objectCellCoords.Y, objectCellCoords.Z,
-					objectCellBridge.X, objectCellBridge.Y, objectCellBridge.Z,
-					objectCellFloor,
-					static_cast<void*>(objectCellAgain),
-					objectCellAgain ? objectCellAgain->MapCoords.X : -1,
-					objectCellAgain ? objectCellAgain->MapCoords.Y : -1,
-					static_cast<void*>(anchorCell),
-					offsets.c_str(), outsideOffsets.c_str(), foundationCells.c_str(),
-					scannedCells, firstCells.c_str(), altCells.c_str());
-			}
-		}
-
 		const ColorStruct red{ 255, 0, 0 };
 		const ColorStruct green{ 0, 255, 0 };
 		const int cornerX[4] = { -128, 128, 128, -128 };
@@ -5444,27 +5272,6 @@ namespace
 				continue;
 			}
 			const bool blocked = preview.BlockedCells.find(pCell) != preview.BlockedCells.end();
-			if (blocked && logThisOrigin)
-			{
-				TechnoClass* first = abstract_cast<TechnoClass*>(pCell->FirstObject);
-				TechnoClass* alt = abstract_cast<TechnoClass*>(pCell->AltObject);
-				TechnoClass* content = abstract_cast<TechnoClass*>(pCell->GetContent());
-				const CoordStruct cellCoords = pCell->GetCellCoords();
-				const CoordStruct bridgeCoords = pCell->GetCoordsWithBridge();
-				const int floorHeight = pCell->GetFloorHeight(Point2D::Empty);
-				Debug::Log("[Grid] red cell=%d,%d bridge=%d level=%d height=%d cellZ=%d floor=%d bridgeZ=%d land=%d overlay=%d flags=%X altFlags=%X first=%p firstType=%s alt=%p altType=%s content=%p contentType=%s\n",
-					cell.X, cell.Y, pCell->ContainsBridge() ? 1 : 0,
-					static_cast<int>(pCell->Level), static_cast<int>(pCell->Height),
-					cellCoords.Z, floorHeight, bridgeCoords.Z,
-					static_cast<int>(pCell->LandType), pCell->OverlayTypeIndex,
-					pCell->OccupationFlags, pCell->AltOccupationFlags,
-					static_cast<void*>(pCell->FirstObject),
-					first && first->GetTechnoType() ? first->GetTechnoType()->ID : "none",
-					static_cast<void*>(pCell->AltObject),
-					alt && alt->GetTechnoType() ? alt->GetTechnoType()->ID : "none",
-					static_cast<void*>(pCell->GetContent()),
-					content && content->GetTechnoType() ? content->GetTechnoType()->ID : "none");
-			}
 			ColorStruct color = blocked ? red : green;
 			const CoordStruct base = CellClass::Cell2Coord(cell);
 
@@ -5676,7 +5483,8 @@ void SkillUIManager::DrawPlacementPreview()
 			? nullptr : GetPanelPalette(previewStage->SpawnUnitPreviewPalette);
 		if (!palette)
 		{
-			DynamicVectorClass<ColorScheme*>* palettes = previewType->Palette;
+			DynamicVectorClass<ColorScheme*>* palettes = previewType
+				? previewType->Palette : nullptr;
 			const int colorIndex = owner->ColorSchemeIndex;
 			ColorScheme* scheme = palettes
 				? palettes->Items[colorIndex] : ColorScheme::Array->Items[colorIndex];
