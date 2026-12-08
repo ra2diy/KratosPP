@@ -2384,7 +2384,7 @@ void SkillUIManager::ClearPanel(SkillPanel& panel)
 	panel.Units.clear();
 }
 
-static bool IsGlobalPanelUnit(TechnoClass* unit)
+static bool IsPanelUnit(TechnoClass* unit)
 {
 	return unit && unit->IsAlive && !unit->InLimbo && unit->Owner
 		&& unit->Owner->IsControlledByCurrentPlayer();
@@ -2406,8 +2406,7 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 	std::vector<SkillStatus*> ownerStatuses{};
 	for (TechnoClass* unit : sourceUnits)
 	{
-		if (panel.Global ? !IsGlobalPanelUnit(unit)
-			: (!unit || !unit->IsAlive || unit->InLimbo))
+		if (!IsPanelUnit(unit))
 		{
 			continue;
 		}
@@ -2597,7 +2596,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 		panel.Units.clear();
 		for (TechnoClass* unit : castUnits)
 		{
-			if (IsGlobalPanelUnit(unit))
+			if (IsPanelUnit(unit))
 			{
 				panel.Units.push_back(unit);
 			}
@@ -2669,8 +2668,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 		{
 			for (TechnoClass* unit : castUnits)
 			{
-				if (panel.Global ? !IsGlobalPanelUnit(unit)
-					: (!unit || !unit->IsAlive || unit->InLimbo))
+				if (!IsPanelUnit(unit))
 				{
 					continue;
 				}
@@ -2865,7 +2863,7 @@ void SkillUIManager::CollectCandidates(const std::vector<TechnoClass*>& units,
 {
 	for (TechnoClass* unit : units)
 	{
-		if (!unit)
+		if (!IsPanelUnit(unit))
 		{
 			continue;
 		}
@@ -3043,7 +3041,7 @@ void SkillUIManager::RefreshGlobalCandidates()
 	}
 	for (TechnoClass* unit : this->GlobalUnits)
 	{
-		if (!IsGlobalPanelUnit(unit))
+		if (!IsPanelUnit(unit))
 		{
 			continue;
 		}
@@ -3083,7 +3081,7 @@ static std::vector<SkillPanel*> FocusPanels()
 
 void SkillUIManager::RefreshLocalCandidatesForUnit(TechnoClass* unit)
 {
-	if (!unit
+	if (!IsPanelUnit(unit)
 		|| std::find(this->SelectedUnits.begin(), this->SelectedUnits.end(), unit)
 			== this->SelectedUnits.end())
 	{
@@ -3865,6 +3863,10 @@ void SkillUIManager::Update()
 		for (TechnoClass* unit : this->SelectedUnits)
 		{
 			if (!unit)
+			{
+				continue;
+			}
+			if (!IsPanelUnit(unit))
 			{
 				continue;
 			}
