@@ -141,11 +141,11 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	for (int slot = 1; slot <= 32; ++slot)
 	{
 		const std::string key = "Slot" + std::to_string(slot);
-		const std::string id = ReadString(reader, key.c_str(), "");
-		if (!id.empty())
+		const std::string slotButton = ReadString(reader, key.c_str(), "");
+		if (!slotButton.empty())
 		{
 			std::vector<std::string> ids{};
-			std::string idList = id;
+			std::string idList = slotButton;
 			split(idList, ",", &ids);
 			data.SlotButtons[slot] = ids;
 		}

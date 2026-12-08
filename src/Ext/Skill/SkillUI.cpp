@@ -1389,10 +1389,11 @@ bool SkillButton::Draw(bool forced)
 	const bool isProduction = cast && skill && skill->Type == SkillType::Production;
 	SkillProductionState prodState = aggregate
 		? aggregate->ProdState : SkillProductionState::Idle;
+	const bool productionBuilding = isProduction
+		&& (prodState == SkillProductionState::Producing
+			|| prodState == SkillProductionState::OnHoldManual
+			|| prodState == SkillProductionState::OnHoldNoFunds);
 	int totalOrders = aggregate ? aggregate->TotalOrders : 0;
-	int totalActive = aggregate ? aggregate->TotalActive : 0;
-	int totalHeld = aggregate ? aggregate->TotalHeld : 0;
-	int totalNoFunds = aggregate ? aggregate->TotalNoFunds : 0;
 	int totalReady = aggregate ? aggregate->TotalReady : 0;
 	DSurface* surface = DSurface::Composite;
 	if (!surface)
@@ -2435,7 +2436,8 @@ bool SkillUIManager::RefreshPanel(SkillPanel& panel, CommandSetData* set,
 		ClearPanel(panel);
 		return false;
 	}
-	if (!BuildPanel(panel, set, units.front(), units))
+	TechnoClass* subject = units.front();
+	if (!BuildPanel(panel, set, subject, units))
 	{
 
 		return false;
@@ -3247,7 +3249,7 @@ void SkillUIManager::Update()
 		this->GlobalRefreshRequested = false;
 		this->RefreshGlobalCandidates();
 	}
-	const bool globalRefresh = fullGlobalRefresh || targetedGlobalRefresh;
+	bool globalRefresh = fullGlobalRefresh || targetedGlobalRefresh;
 	if (SkillPerf::Frames % 100 == 0)
 	{
 		Debug::Log("[Perf] frame=%llu selScan=%llu statusCalls=%llu statusTicks=%llu panelBuilds=%llu anyCalls=%llu anyUnits=%llu globalRebuilds=%llu globalUnits=%llu statusUs=%llu uiUs=%llu drawUs=%llu\n",
@@ -3564,6 +3566,13 @@ void SkillUIManager::Update()
 	}
 	focusWasDown = focusDown;
 
+	if (this->GlobalRefreshRequested)
+	{
+		this->GlobalRefreshRequested = false;
+		this->RefreshGlobalCandidates();
+		globalRefresh = true;
+	}
+
 	const bool localRefresh = selectionChanged || this->LocalRefreshRequested;
 	this->LocalRefreshRequested = false;
 	const bool localApply = this->LocalApplyRequested;
@@ -3775,10 +3784,10 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				const SkillTypeData* next = SkillTypeRegistry::Get(nextSkill);
 				if (next)
 				{
-					const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
+					const std::vector<TechnoClass*> prodSavedSelected = this->SelectedUnits;
 					this->SelectedUnits = prodUnits;
 					this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2, true);
-					this->SelectedUnits = savedSelected;
+					this->SelectedUnits = prodSavedSelected;
 					return;
 				}
 			}
@@ -4771,9 +4780,6 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 		this->SuppressNextClick = true;
 		const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-		const SkillTypeData* keepSkill = SkillTypeRegistry::Get(this->TargetingSkill);
-		const bool hasNextCaster = keepSkill
-			&& ChooseCasterFromPool(keepSkill, this->TargetingPool, cell, nullptr) != nullptr;
 		bool keepTargeting = shiftHeld || (data && data->Repeat);
 		if (!keepTargeting)
 		{
