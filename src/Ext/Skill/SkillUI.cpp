@@ -5148,11 +5148,10 @@ namespace
 			const CoordStruct base = CellClass::Cell2Coord(cells[i]);
 const int cornerX[4] = { -128, 128, 128, -128 };
 const int cornerY[4] = { -128, -128, 128, 128 };
-const Point2D cornerSub[4] = { { 0, 0 }, { 255, 0 }, { 255, 255 }, { 0, 255 } };
 Point2D pts[4];
 for (int k = 0; k < 4; ++k)
 {
-	CoordStruct corner{ base.X + cornerX[k], base.Y + cornerY[k], pCell->GetFloorHeight(cornerSub[k]) };
+	CoordStruct corner{ base.X + cornerX[k], base.Y + cornerY[k], base.Z };
 	pts[k] = tactical->CoordsToClient(corner);
 }
 int minY = pts[0].Y;
@@ -5269,6 +5268,11 @@ void SkillUIManager::DrawPlacementPreview()
 			return;
 		}
 		const CellStruct origin = PlacementManager::GetBuildingAnchor(type, cell);
+		if (type)
+		{
+			// Same anchor as actual placement; custom preview owns its footprint.
+			DrawFoundationBlockers(type, origin, owner, tactical, DSurface::Temp);
+		}
 		const int frames = std::max(1, static_cast<int>(previewImage->Frames));
 		const int low = std::clamp(previewStage->PreviewLow, 0, frames - 1);
 		const int high = std::clamp(previewStage->PreviewHigh, low, frames - 1);
@@ -5306,7 +5310,7 @@ void SkillUIManager::DrawPlacementPreview()
 		RectangleStruct rect = DSurface::Temp->GetRect();
 		rect.Height -= 32;
 		Point2D point = tactical->CoordsToClient(
-			CellClass::Cell2Coord(origin, 1 + pCell->GetFloorHeight(Point2D::Empty)));
+			CellClass::Cell2Coord(origin));
 		point.Y -= 15;
 		DSurface::Temp->DrawSHP(palette, previewImage, frame, &point, &rect, flags,
 			0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
@@ -5349,7 +5353,7 @@ void SkillUIManager::DrawPlacementPreview()
 		RectangleStruct rect = DSurface::Temp->GetRect();
 		rect.Height -= 32;
 		Point2D point = tactical->CoordsToClient(
-			CellClass::Cell2Coord(cell, 1 + pCell->GetFloorHeight(Point2D::Empty)));
+			CellClass::Cell2Coord(cell));
 		point.Y -= 15;
 		const int colorIndex = owner->ColorSchemeIndex;
 		ConvertClass* palette = nullptr;
@@ -5418,7 +5422,7 @@ SHPStruct* image = type->LoadBuildup();
 	RectangleStruct rect = DSurface::Temp->GetRect();
 	rect.Height -= 32;
 	Point2D point = tactical->CoordsToClient(
-		CellClass::Cell2Coord(origin, 1 + pCell->GetFloorHeight(Point2D::Empty)));
+		CellClass::Cell2Coord(origin));
 	point.Y -= 15;
 
 	const int colorIndex = owner->ColorSchemeIndex;
