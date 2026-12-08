@@ -330,7 +330,24 @@ void SkillStatus::OnUpdate()
 				break;
 			}
 		}
-		if (!timerPending)
+		bool workPending = this->Pending.Active || this->PendingSpawnClear
+			|| this->ActionActive || this->ActionOneShot
+			|| this->ChainNextSkill != 0 || this->AutoCastEnabledCount > 0;
+		if (!workPending)
+		{
+			for (const auto& entry : this->Productions)
+			{
+				const ProductionRuntime& prod = entry.second;
+				if (prod.ProducingActive || prod.ReadyCount > 0
+					|| prod.State != SkillProductionState::Idle
+					|| prod.PendingPlace || prod.ClearingPlace)
+				{
+					workPending = true;
+					break;
+				}
+			}
+		}
+		if (!timerPending && !workPending)
 		{
 			perfFinish();
 			return;

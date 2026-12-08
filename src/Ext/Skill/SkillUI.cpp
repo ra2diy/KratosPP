@@ -4689,9 +4689,12 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 	}
 }
 
-void SkillUIManager::EndPlacement()
+void SkillUIManager::EndPlacement(bool cancelPending)
 {
-	this->CancelPendingForUnits();
+	if (cancelPending)
+	{
+		this->CancelPendingForUnits();
+	}
 	this->PlacementMode = false;
 	this->PlacementSkill = 0;
 	this->EndTargeting();
@@ -4745,10 +4748,16 @@ void SkillUIManager::ProcessTargetingInput()
 	{
 		const bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
 		const bool rmbDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
-		if (escDown || (rmbDown && !rightWasDown))
+		if (escDown)
 		{
 			rightWasDown = rmbDown;
 			this->EndPlacement();
+			return;
+		}
+		if (rmbDown && !rightWasDown)
+		{
+			rightWasDown = true;
+			this->EndPlacement(false);
 			return;
 		}
 		rightWasDown = rmbDown;

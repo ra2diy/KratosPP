@@ -222,7 +222,7 @@ public:
 	void Cancel();
 	void BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster = false);
 	void BeginPlacement(uint64_t skillId, TechnoClass* exclude = nullptr);
-	void EndPlacement();
+	void EndPlacement(bool cancelPending = true);
 	void CancelTargeting();
 	void CancelTargetingAndPending();
 	void EndTargeting();
