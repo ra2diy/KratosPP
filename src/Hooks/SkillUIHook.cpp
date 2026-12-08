@@ -39,6 +39,18 @@ DEFINE_HOOK(0x6A5082, SidebarClass_InitClear_SkillUI, 0x5)
 	return 0;
 }
 
+DEFINE_HOOK(0x5F44A0, SelectionClass_Deselect_SkillUI, 0xA)
+{
+	SkillUIManager::NotifySelectionChanged();
+	return 0;
+}
+
+DEFINE_HOOK(0x5F4520, SelectionClass_Select_SkillUI, 0x6)
+{
+	SkillUIManager::NotifySelectionChanged();
+	return 0;
+}
+
 DEFINE_HOOK(0x6A5839, SidebarClass_InitIO_SkillUI, 0x5)
 {
 	SkillUIManager::Instance.InitIO();

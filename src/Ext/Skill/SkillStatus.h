@@ -2,6 +2,7 @@
 
 #include <map>
 #include <deque>
+#include <queue>
 
 #include <TargetClass.h>
 
@@ -349,6 +350,21 @@ private:
 	void TickStageRuntime(const SkillTypeData* data, const SkillStageData& stage,
 		SkillStageRuntime& runtime, TargetClass target, CellStruct cell, bool consumeReady);
 	void PlayEVA(const char* name);
+	struct ExpiryEntry
+	{
+		int At = 0;
+		uint64_t SkillId = 0;
+		uint8_t Kind = 0;
+	};
+	struct ExpiryGreater
+	{
+		bool operator()(const ExpiryEntry& a, const ExpiryEntry& b) const
+		{
+			return a.At > b.At;
+		}
+	};
+	void ProcessRuntimeExpiries();
+	std::priority_queue<ExpiryEntry, std::vector<ExpiryEntry>, ExpiryGreater> ExpiryHeap{};
 	void ProcessPendingCast();
 	void UpdateProductions();
 	void ProcessAutoCast();

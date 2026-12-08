@@ -19,6 +19,8 @@ struct SkillRuntime
 	int ChargeExpire = 0;   // absolute frame when next charge arrives
 	bool AutoCastEnabled = false;
 	int AutoCastTimer = 0;
+	bool CooldownScheduled = false;
+	bool ChargeScheduled = false;
 	int LastAvailability = -1; // cached UI availability, not serialized
 	int LastCostAffordable = -1; // cached cost affordability, not serialized
 
