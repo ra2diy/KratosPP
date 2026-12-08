@@ -127,6 +127,18 @@ namespace
 		}
 
 		out.GrantTechs = reader->GetList<std::string>(prefix + "GrantTech", {});
+		const std::string buildingEffect = uppercase(ReadString(
+			reader, (prefix + "BuildingEffect").c_str(), ""));
+		if (buildingEffect == "ENGINEERCAPTURE" || buildingEffect == "ENGINEER"
+			|| buildingEffect == "CAPTURE")
+		{
+			out.BuildingEffect = SkillBuildingEffect::EngineerCapture;
+		}
+		else if (buildingEffect == "SPYINFILTRATE" || buildingEffect == "SPY"
+			|| buildingEffect == "INFILTRATE")
+		{
+			out.BuildingEffect = SkillBuildingEffect::SpyInfiltrate;
+		}
 		int teleportDistance = -1;
 		out.TeleportEnabled = reader->TryGet(prefix + "TeleportDistance", teleportDistance);
 		if (out.TeleportEnabled)

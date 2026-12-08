@@ -137,6 +137,9 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.Group = !rawGroup.empty() ? rawGroup : "THISPANELISBLESSEDBYKENOSIS";
 	const std::string combine = uppercase(ReadString(reader, "Combine", "No"));
 	data.Combine = combine == "YES" || combine == "TRUE" || combine == "1";
+	const std::string stackMode = uppercase(ReadString(reader, "StackMode", "Replace"));
+	data.StackMode = stackMode == "ADD" ? CommandStackMode::Add : CommandStackMode::Replace;
+	data.StackOffset = reader->GetRange("UI.StackOffset", Point2D{ 0, 0 });
 	data.Buttons = reader->GetList<std::string>("UI.Buttons", {});
 	for (int slot = 1; slot <= 32; ++slot)
 	{

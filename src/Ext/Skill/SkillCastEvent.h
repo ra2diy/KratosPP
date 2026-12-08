@@ -45,7 +45,6 @@ namespace SkillCommandEvent
 
 		EventData()
 			: Count(0)
-			, Casters{}
 			, SkillId(0)
 			, CommandKind(0)
 			, Enabled(0)
@@ -90,7 +89,6 @@ namespace SkillCastEvent
 
 		EventData()
 			: Count(0)
-			, Casters{}
 			, SkillId(0)
 			, Kind(0)
 			, Cell{}

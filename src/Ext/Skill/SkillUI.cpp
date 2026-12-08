@@ -184,6 +184,12 @@ namespace
 			y = view.Y + view.Height + set->Y - height;
 			return true;
 		}
+		if (anchor == "MIDDLELEFT" || anchor == "LEFTMIDDLE")
+		{
+			x = view.X + set->X;
+			y = view.Y + (view.Height - height) / 2 + set->Y;
+			return true;
+		}
 		return false;
 	}
 	void PlaySkillFailSound(const SkillTypeData* data)
@@ -2363,23 +2369,39 @@ void SkillUIManager::ClearPanel(SkillPanel& panel)
 		panel.Bar->Disabled = true;
 	}
 	panel.Set = nullptr;
+	panel.Sets.clear();
 	panel.Subject = nullptr;
 	panel.Units.clear();
 }
 
-bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set,
+static bool IsGlobalPanelUnit(TechnoClass* unit)
+{
+	return unit && unit->IsAlive && !unit->InLimbo && unit->Owner
+		&& unit->Owner->IsControlledByCurrentPlayer();
+}
+
+bool SkillUIManager::BuildPanel(SkillPanel& panel,
+	const std::vector<CommandSetData*>& sets,
 	TechnoClass* subject, const std::vector<TechnoClass*>& units)
 {
-	std::vector<PanelSlotEntry> entries{};
-	if (!set || units.empty())
+	if (sets.empty() || !sets.front() || units.empty())
 	{
 		return false;
 	}
+	CommandSetData* base = sets.front();
+	const std::vector<TechnoClass*>& sourceUnits =
+		panel.Global ? this->GlobalUnits : units;
+	std::vector<PanelSlotEntry> entries{};
 	int slot = 0;
 	std::vector<SkillStatus*> ownerStatuses{};
-	for (TechnoClass* unit : units)
+	for (TechnoClass* unit : sourceUnits)
 	{
-		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+		if (panel.Global ? !IsGlobalPanelUnit(unit)
+			: (!unit || !unit->IsAlive || unit->InLimbo))
+		{
+			continue;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
 		if (unitStatus
 			&& std::find(ownerStatuses.begin(), ownerStatuses.end(), unitStatus) == ownerStatuses.end())
@@ -2387,64 +2409,71 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel, CommandSetData* set,
 			ownerStatuses.push_back(unitStatus);
 		}
 	}
-	auto add = [&](CommandButtonData* button)
+	auto add = [&](CommandSetData* set, CommandButtonData* button)
 	{
 		if (button && slot < this->MaxSlots)
 		{
-			entries.push_back(PanelSlotEntry{ button, slot++, nullptr });
+			entries.push_back(PanelSlotEntry{ button, set, slot++, nullptr });
 		}
 	};
-	if (!set->SlotButtons.empty())
+
+	for (CommandSetData* set : sets)
 	{
-		for (const auto& [slotNumber, ids] : set->SlotButtons)
+		if (!set)
 		{
-			for (SkillStatus* ownerStatus : ownerStatuses)
+			continue;
+		}
+		if (!set->SlotButtons.empty())
+		{
+			for (const auto& [slotNumber, ids] : set->SlotButtons)
 			{
-				CommandButtonData* button = PickSlotButton(ids, ownerStatus, true);
-				if (button)
+				for (SkillStatus* ownerStatus : ownerStatuses)
 				{
-					add(button);
-					break;
+					CommandButtonData* button = PickSlotButton(ids, ownerStatus, true);
+					if (button)
+					{
+						add(set, button);
+						break;
+					}
+				}
+			}
+		}
+		else
+		{
+			for (const std::string& id : set->Buttons)
+			{
+				CommandButtonData* button = CommandSetRegistry::GetButton(id);
+				if (!button)
+				{
+					continue;
+				}
+				for (SkillStatus* ownerStatus : ownerStatuses)
+				{
+					if (IsCommandButtonVisible(button, ownerStatus, true))
+					{
+						add(set, button);
+						break;
+					}
 				}
 			}
 		}
 	}
-	else
-	{
-		for (const std::string& id : set->Buttons)
-		{
-			CommandButtonData* button = CommandSetRegistry::GetButton(id);
-			if (!button)
-			{
-				continue;
-			}
-			for (SkillStatus* ownerStatus : ownerStatuses)
-			{
-				if (IsCommandButtonVisible(button, ownerStatus, true))
-				{
-					add(button);
-					break;
-				}
-			}
-		}
-	}
-	return BuildPanelEntries(panel, set, entries, units.front(), units);
+	return BuildPanelEntries(panel, base, sets, entries, subject, units);
 }
 
-bool SkillUIManager::RefreshPanel(SkillPanel& panel, CommandSetData* set,
+bool SkillUIManager::RefreshPanel(SkillPanel& panel,
+	const std::vector<CommandSetData*>& sets,
 	const std::vector<TechnoClass*>& units)
 {
-
-	if (!set || units.empty())
+	if (sets.empty() || !sets.front() || units.empty())
 	{
-
 		ClearPanel(panel);
 		return false;
 	}
+	CommandSetData* baseSet = sets.front();
 	TechnoClass* subject = units.front();
-	if (!BuildPanel(panel, set, subject, units))
+	if (!BuildPanel(panel, sets, subject, units))
 	{
-
 		return false;
 	}
 
@@ -2458,51 +2487,83 @@ bool SkillUIManager::RefreshPanel(SkillPanel& panel, CommandSetData* set,
 	}
 	if (count <= 0)
 	{
-
 		ClearPanel(panel);
 		return false;
 	}
-	const int columns = set->Columns > 0 ? set->Columns : std::max(1, count);
-	const int rows = set->Rows > 0 ? set->Rows : (count + columns - 1) / columns;
-	const int spacing = ClampInt(set->Spacing, 0, 32);
-	const int gridWidth = columns * ClampInt(set->ButtonWidth, 16, 128)
-		+ (columns - 1) * spacing;
-	const int gridHeight = rows * ClampInt(set->ButtonHeight, 16, 128)
-		+ (rows - 1) * spacing;
-	int x = 0;
-	int y = 0;
-	if (set->Anchor == CommandAnchor::Unit && subject && TacticalClass::Instance)
+
+	if (baseSet->Anchor == CommandAnchor::Unit && subject && TacticalClass::Instance)
 	{
 		Point2D screen{};
 		if (TacticalClass::Instance->CoordsToClient(subject->GetCoords(), &screen))
 		{
-			x = screen.X + set->X;
-			y = screen.Y + set->Y;
+			LayoutPanel(panel, screen.X + baseSet->X, screen.Y + baseSet->Y, count);
+			return true;
 		}
 	}
-	else if (!TryResolveScreenPosition(set, gridWidth, gridHeight, x, y))
+
+	// Lay out relative to (0,0), measure the whole stack, then resolve the
+	// base set's screen anchor against the union bounds.
+	LayoutPanel(panel, 0, 0, count);
+	bool haveBounds = false;
+	int minX = 0;
+	int minY = 0;
+	int maxX = 0;
+	int maxY = 0;
+	for (SkillButton* button : panel.Buttons)
+	{
+		if (!button || !button->Button)
+		{
+			continue;
+		}
+		const int right = button->X + button->Width;
+		const int bottom = button->Y + button->Height;
+		if (!haveBounds)
+		{
+			haveBounds = true;
+			minX = button->X;
+			minY = button->Y;
+			maxX = right;
+			maxY = bottom;
+		}
+		else
+		{
+			minX = std::min(minX, button->X);
+			minY = std::min(minY, button->Y);
+			maxX = std::max(maxX, right);
+			maxY = std::max(maxY, bottom);
+		}
+	}
+	if (!haveBounds)
 	{
 		ClearPanel(panel);
 		return false;
 	}
-	LayoutPanel(panel, x, y, count);
-
+	int targetX = 0;
+	int targetY = 0;
+	if (!TryResolveScreenPosition(baseSet, maxX - minX, maxY - minY,
+		targetX, targetY))
+	{
+		ClearPanel(panel);
+		return false;
+	}
+	LayoutPanel(panel, targetX - minX, targetY - minY, count);
 	return true;
 }
 
-bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
+bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSet,
+	const std::vector<CommandSetData*>& sets,
 	const std::vector<PanelSlotEntry>& entries, TechnoClass* subject,
 	const std::vector<TechnoClass*>& units)
 {
 	++SkillPerf::PanelBuilds;
 
-	if (!set || entries.empty() || units.empty())
+	if (!baseSet || sets.empty() || entries.empty() || units.empty())
 	{
 		ClearPanel(panel);
 		return false;
 	}
 
-	const bool setChanged = panel.Set != set;
+	const bool setChanged = panel.Set != baseSet || panel.Sets != sets;
 	if (setChanged)
 	{
 		this->UnregisterPanelSubscriptions(panel);
@@ -2516,10 +2577,26 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 		panel.Buttons.clear();
 	}
 
-	panel.Set = set;
+	panel.Set = baseSet;
+	panel.Sets = sets;
 	panel.Subject = units.front();
-	panel.Units = units;
-	const std::vector<TechnoClass*>& castUnits = units;
+	const std::vector<TechnoClass*>& castUnits =
+		panel.Global ? this->GlobalUnits : units;
+	if (panel.Global)
+	{
+		panel.Units.clear();
+		for (TechnoClass* unit : castUnits)
+		{
+			if (IsGlobalPanelUnit(unit))
+			{
+				panel.Units.push_back(unit);
+			}
+		}
+	}
+	else
+	{
+		panel.Units = units;
+	}
 
 	auto releaseButton = [&](SkillButton* button)
 	{
@@ -2575,13 +2652,19 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 		}
 
 		button->Slot = entry.Slot;
+		button->Set = entry.Set ? entry.Set : baseSet;
 		button->Subject = nullptr;
 		button->Units.clear();
 		if (entry.Data->Action == CommandAction::CastSkill)
 		{
 			for (TechnoClass* unit : castUnits)
 			{
-				TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+				if (panel.Global ? !IsGlobalPanelUnit(unit)
+					: (!unit || !unit->IsAlive || unit->InLimbo))
+				{
+					continue;
+				}
+				TechnoExt::ExtData* unitExt = TechnoExt::ExtMap.Find(unit);
 				SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
 				if (unitStatus && unitStatus->HasSkill(entry.Data->SkillId))
 				{
@@ -2617,61 +2700,118 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
 
 void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverride)
 {
-	if (!panel.Set || !panel.Bar)
+	(void)countOverride;
+	if (!panel.Bar)
 	{
 		return;
 	}
-	int count = countOverride;
-	if (count <= 0)
+
+	std::vector<CommandSetData*> sets = panel.Sets;
+	if (sets.empty() && panel.Set)
 	{
-		for (SkillButton* button : panel.Buttons)
-		{
-			if (button && button->Button)
-			{
-				++count;
-			}
-		}
+		sets.push_back(panel.Set);
 	}
-	if (count <= 0)
+	if (sets.empty())
 	{
 		panel.Bar->Disabled = true;
 		return;
 	}
 
-	const int buttonWidth = ClampInt(panel.Set->ButtonWidth, 16, 128);
-	const int buttonHeight = ClampInt(panel.Set->ButtonHeight, 16, 128);
-	const int spacing = ClampInt(panel.Set->Spacing, 0, 32);
-	int columns = panel.Set->Columns > 0 ? panel.Set->Columns : std::max(1, count);
-	int rows = panel.Set->Rows > 0 ? panel.Set->Rows : (count + columns - 1) / columns;
-	if (panel.Set->Layout == CommandLayout::Horizontal)
-	{
-		columns = count;
-		rows = 1;
-	}
-	else if (panel.Set->Layout == CommandLayout::Vertical)
-	{
-		columns = 1;
-		rows = count;
-	}
-	const int gridWidth = columns * buttonWidth + (columns - 1) * spacing;
-	const int gridHeight = rows * buttonHeight + (rows - 1) * spacing;
+	bool haveButtons = false;
+	int minX = 0;
+	int minY = 0;
+	int maxX = 0;
+	int maxY = 0;
+	int lastX = x;
+	int lastY = y;
 
-	for (int i = 0; i < static_cast<int>(panel.Buttons.size()); ++i)
+	for (CommandSetData* set : sets)
 	{
-		SkillButton* button = panel.Buttons[i];
-		if (!button || !button->Button)
+		if (!set)
 		{
 			continue;
 		}
-		const int column = i % columns;
-		const int row = i / columns;
-		button->SetPosition(x + column * (buttonWidth + spacing),
-			y + row * (buttonHeight + spacing));
-		button->SetDimension(buttonWidth, buttonHeight);
+		std::vector<SkillButton*> setButtons{};
+		for (SkillButton* button : panel.Buttons)
+		{
+			if (!button || !button->Button)
+			{
+				continue;
+			}
+			if (button->Set == set || (!button->Set && set == panel.Set))
+			{
+				setButtons.push_back(button);
+			}
+		}
+		if (setButtons.empty())
+		{
+			continue;
+		}
+
+		int originX = x;
+		int originY = y;
+		if (haveButtons)
+		{
+			originX = lastX + set->StackOffset.X;
+			originY = lastY + set->StackOffset.Y;
+		}
+
+		const int buttonWidth = ClampInt(set->ButtonWidth, 16, 128);
+		const int buttonHeight = ClampInt(set->ButtonHeight, 16, 128);
+		const int spacing = ClampInt(set->Spacing, 0, 32);
+		const int count = static_cast<int>(setButtons.size());
+		int columns = set->Columns > 0 ? set->Columns : std::max(1, count);
+		int rows = set->Rows > 0 ? set->Rows : (count + columns - 1) / columns;
+		if (set->Layout == CommandLayout::Horizontal)
+		{
+			columns = count;
+			rows = 1;
+		}
+		else if (set->Layout == CommandLayout::Vertical)
+		{
+			columns = 1;
+			rows = count;
+		}
+
+		for (int i = 0; i < count; ++i)
+		{
+			SkillButton* button = setButtons[i];
+			const int column = i % columns;
+			const int row = i / columns;
+			const int buttonX = originX + column * (buttonWidth + spacing);
+			const int buttonY = originY + row * (buttonHeight + spacing);
+			button->SetPosition(buttonX, buttonY);
+			button->SetDimension(buttonWidth, buttonHeight);
+			lastX = buttonX;
+			lastY = buttonY;
+
+			const int right = buttonX + buttonWidth;
+			const int bottom = buttonY + buttonHeight;
+			if (!haveButtons)
+			{
+				haveButtons = true;
+				minX = buttonX;
+				minY = buttonY;
+				maxX = right;
+				maxY = bottom;
+			}
+			else
+			{
+				minX = std::min(minX, buttonX);
+				minY = std::min(minY, buttonY);
+				maxX = std::max(maxX, right);
+				maxY = std::max(maxY, bottom);
+			}
+		}
 	}
 
-	panel.Bar->SetPosition(x - 4, y - 4);
-	panel.Bar->SetDimension(gridWidth + 8, gridHeight + 8);
+	if (!haveButtons)
+	{
+		panel.Bar->Disabled = true;
+		return;
+	}
+	panel.Bar->SetPosition(minX - 4, minY - 4);
+	panel.Bar->SetDimension(maxX - minX + 8, maxY - minY + 8);
 	panel.Bar->Disabled = false;
 }
 
@@ -2689,8 +2829,14 @@ void SkillUIManager::AddCandidate(std::vector<PanelCandidate>& candidates,
 		});
 	if (found == candidates.end())
 	{
-		candidates.push_back(PanelCandidate{
-			set->Group, set, units, set->IsGlobal, attached });
+		PanelCandidate candidate{};
+		candidate.Group = set->Group;
+		candidate.Set = set;
+		candidate.Sets.push_back(set);
+		candidate.Units = units;
+		candidate.Global = set->IsGlobal;
+		candidate.Attached = attached;
+		candidates.push_back(candidate);
 		return;
 	}
 	found->Attached = found->Attached || attached;
@@ -2887,8 +3033,7 @@ void SkillUIManager::RefreshGlobalCandidates()
 	}
 	for (TechnoClass* unit : this->GlobalUnits)
 	{
-		if (!unit || !unit->IsAlive || unit->InLimbo || !unit->Owner
-			|| !unit->Owner->IsControlledByCurrentPlayer())
+		if (!IsGlobalPanelUnit(unit))
 		{
 			continue;
 		}
@@ -3078,44 +3223,125 @@ void SkillUIManager::ApplyCandidates(const std::vector<PanelCandidate>& candidat
 {
 	std::unordered_set<std::string> active{};
 	bool anyLocal = false;
-	std::vector<PanelCandidate> winners{};
+
+	struct GroupBuild
+	{
+		std::string Group{};
+		CommandSetData* Base = nullptr;
+		std::vector<CommandSetData*> AddSets{};
+		std::vector<TechnoClass*> Units{};
+		bool Global = false;
+		bool Attached = false;
+	};
+
+	auto higherPriority = [](CommandSetData* candidate, CommandSetData* current)
+	{
+		return candidate->Priority > current->Priority
+			|| (candidate->Priority == current->Priority
+				&& candidate->Combine && !current->Combine);
+	};
+
+	std::vector<GroupBuild> groups{};
 	for (const PanelCandidate& candidate : candidates)
 	{
 		if (!candidate.Set || candidate.Units.empty())
 		{
 			continue;
 		}
-		auto found = std::find_if(winners.begin(), winners.end(),
-			[&](const PanelCandidate& current)
+		auto found = std::find_if(groups.begin(), groups.end(),
+			[&](const GroupBuild& current)
 			{
 				return current.Group == candidate.Group;
 			});
-		if (found == winners.end())
+		if (found == groups.end())
 		{
-			winners.push_back(candidate);
-			continue;
+			groups.push_back(GroupBuild{
+				candidate.Group, nullptr, {}, {}, candidate.Global, candidate.Attached });
+			found = groups.end() - 1;
 		}
-		if (found->Set == candidate.Set)
+		for (TechnoClass* unit : candidate.Units)
 		{
-			for (TechnoClass* unit : candidate.Units)
+			if (unit && std::find(found->Units.begin(), found->Units.end(), unit)
+				== found->Units.end())
 			{
-				if (unit && std::find(found->Units.begin(), found->Units.end(), unit)
-					== found->Units.end())
-				{
-					found->Units.push_back(unit);
-				}
+				found->Units.push_back(unit);
 			}
-			found->Attached = found->Attached || candidate.Attached;
-			continue;
 		}
-		const bool higher = candidate.Set->Priority > found->Set->Priority
-			|| (candidate.Set->Priority == found->Set->Priority
-				&& candidate.Set->Combine && !found->Set->Combine);
-		if (higher)
+		found->Attached = found->Attached || candidate.Attached;
+
+		if (candidate.Set->StackMode == CommandStackMode::Replace)
 		{
-			*found = candidate;
+			if (!found->Base || higherPriority(candidate.Set, found->Base))
+			{
+				found->Base = candidate.Set;
+			}
+		}
+		else if (std::find(found->AddSets.begin(), found->AddSets.end(), candidate.Set)
+			== found->AddSets.end())
+		{
+			found->AddSets.push_back(candidate.Set);
 		}
 	}
+
+	std::vector<PanelCandidate> winners{};
+	for (GroupBuild& group : groups)
+	{
+		if (!group.Base)
+		{
+			if (group.AddSets.empty())
+			{
+				continue;
+			}
+			group.Base = group.AddSets.front();
+			group.AddSets.erase(group.AddSets.begin());
+		}
+		if (!group.Base || group.Units.empty())
+		{
+			continue;
+		}
+
+		// Every set is Add: the first candidate is only the layout seed,
+		// not a Priority winner. Add order is the candidate/config order.
+		// Replace keeps the old behavior: only the winning set's units feed
+		// the panel. Add groups intentionally use the union of all stacks.
+		if (group.AddSets.empty())
+		{
+			std::vector<TechnoClass*> baseUnits{};
+			for (const PanelCandidate& candidate : candidates)
+			{
+				if (candidate.Group != group.Group || candidate.Set != group.Base)
+				{
+					continue;
+				}
+				for (TechnoClass* unit : candidate.Units)
+				{
+					if (unit && std::find(baseUnits.begin(), baseUnits.end(), unit)
+						== baseUnits.end())
+					{
+						baseUnits.push_back(unit);
+					}
+				}
+			}
+			if (!baseUnits.empty())
+			{
+				group.Units = baseUnits;
+			}
+		}
+
+		PanelCandidate winner{};
+		winner.Group = group.Group;
+		winner.Set = group.Base;
+		winner.Sets.push_back(group.Base);
+		for (CommandSetData* set : group.AddSets)
+		{
+			winner.Sets.push_back(set);
+		}
+		winner.Units = group.Units;
+		winner.Global = group.Global;
+		winner.Attached = group.Attached;
+		winners.push_back(winner);
+	}
+
 	for (const PanelCandidate& candidate : winners)
 	{
 		if (!candidate.Set || candidate.Units.empty())
@@ -3162,8 +3388,14 @@ void SkillUIManager::ApplyCandidates(const std::vector<PanelCandidate>& candidat
 		{
 			panel->Bar->GlobalPanel = panel->Global;
 		}
-		this->RefreshPanel(*panel, candidate.Set, candidate.Units);
+		std::vector<CommandSetData*> sets = candidate.Sets;
+		if (sets.empty() && candidate.Set)
+		{
+			sets.push_back(candidate.Set);
+		}
+		this->RefreshPanel(*panel, sets, candidate.Units);
 	}
+
 	for (SkillPanel& panel : this->Panels)
 	{
 		const bool dirty = panel.Global ? globalDirty : localDirty;
@@ -4150,6 +4382,11 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 		return;
 	}
 
+	if (data->HasBuildingEffect())
+	{
+		targetKind = 2;
+	}
+
 	this->TargetingPool.clear();
 	const std::vector<TechnoClass*>& candidates = this->SelectedUnits;
 	for (TechnoClass* unit : candidates)
@@ -4630,7 +4867,7 @@ void SkillUIManager::ProcessTargetingInput()
 						}
 					}
 				}
-				if (clickedCaster && data)
+				if (clickedCaster && data && !data->HasBuildingEffect())
 				{
 					if (!data->UseOnSelf)
 					{

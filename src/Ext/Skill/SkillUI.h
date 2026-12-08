@@ -82,6 +82,7 @@ public:
 
 	int Slot = -1;
 	CommandButtonData* Button = nullptr;
+	CommandSetData* Set = nullptr;
 	TechnoClass* Subject = nullptr;
 	std::vector<TechnoClass*> Units{};
 	bool IsHovering = false;
@@ -117,6 +118,7 @@ public:
 struct PanelSlotEntry
 {
 	CommandButtonData* Data = nullptr;
+	CommandSetData* Set = nullptr;
 	int Slot = 0;
 	TechnoClass* Subject = nullptr;
 };
@@ -128,6 +130,7 @@ struct SkillPanel
 	bool Global = false;
 	bool Attached = false;
 	CommandSetData* Set = nullptr;
+	std::vector<CommandSetData*> Sets{};
 	SkillBar* Bar = nullptr;
 	std::vector<SkillButton*> Buttons{};
 	TechnoClass* Subject = nullptr;
@@ -140,6 +143,7 @@ struct PanelCandidate
 {
 	std::string Group{};
 	CommandSetData* Set = nullptr;
+	std::vector<CommandSetData*> Sets{};
 	std::vector<TechnoClass*> Units{};
 	bool Global = false;
 	bool Attached = false;
@@ -187,12 +191,13 @@ public:
 	void ProcessHotkeys();
 	void ValidateActiveSkill();
 	void ClearPanel(SkillPanel& panel);
-	bool BuildPanel(SkillPanel& panel, CommandSetData* set,
+	bool BuildPanel(SkillPanel& panel, const std::vector<CommandSetData*>& sets,
 		TechnoClass* subject, const std::vector<TechnoClass*>& units);
-	bool BuildPanelEntries(SkillPanel& panel, CommandSetData* set,
+	bool BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSet,
+		const std::vector<CommandSetData*>& sets,
 		const std::vector<PanelSlotEntry>& entries, TechnoClass* subject,
 		const std::vector<TechnoClass*>& units);
-	bool RefreshPanel(SkillPanel& panel, CommandSetData* set,
+	bool RefreshPanel(SkillPanel& panel, const std::vector<CommandSetData*>& sets,
 		const std::vector<TechnoClass*>& units);
 	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural = false);
 	static void NotifySelectionChanged();

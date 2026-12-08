@@ -35,6 +35,13 @@ enum class SkillNextMode
 	Ready
 };
 
+enum class SkillBuildingEffect
+{
+	None = 0,
+	EngineerCapture = 1,
+	SpyInfiltrate = 2
+};
+
 enum class SkillNextTarget
 {
 	Keep,
@@ -181,6 +188,7 @@ struct SkillStageData
 	int PreviewLow = 0;
 	int AnimRate = 1;
 	std::vector<std::string> GrantTechs{};
+	SkillBuildingEffect BuildingEffect = SkillBuildingEffect::None;
 	SkillEffectSettings Settings{};
 };
 struct SkillTypeData
@@ -262,6 +270,13 @@ struct SkillTypeData
 	std::vector<std::string> RequireMark{};
 	SkillRequireMode RequireMode = SkillRequireMode::All;
 	SkillOnFail OnFail = SkillOnFail::Hide;
+
+	bool HasBuildingEffect() const
+	{
+		return this->Windup.BuildingEffect != SkillBuildingEffect::None
+			|| this->Channel.BuildingEffect != SkillBuildingEffect::None
+			|| this->Cast.BuildingEffect != SkillBuildingEffect::None;
+	}
 
 	const SkillStageData& GetAimStage() const
 	{

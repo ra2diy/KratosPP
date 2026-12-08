@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include <GeneralStructures.h>
 #include <Ext/Skill/SkillTypeData.h>
 
 class BSurface;
@@ -25,6 +26,12 @@ enum class CommandAnchor : int
 {
 	Screen = 0,
 	Unit = 1
+};
+
+enum class CommandStackMode : int
+{
+	Replace = 0,
+	Add = 1
 };
 
 enum class CommandLayout : int
@@ -108,6 +115,8 @@ struct CommandSetData
 	std::string VisibleSelection{ "Any" };
 	std::string Group{};
 	bool Combine = false;
+	CommandStackMode StackMode = CommandStackMode::Replace;
+	Point2D StackOffset{ 0, 0 };
 
 	std::vector<std::string> Buttons{};
 	std::map<int, std::vector<std::string>> SlotButtons{};

@@ -344,6 +344,8 @@ private:
 		std::vector<int>& timers, CellStruct cell, bool consumeReady);
 	void ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
 		CellStruct cell, bool consumeReady);
+	void ApplyBuildingEffect(const SkillTypeData* data, const SkillStageData& stage,
+		TargetClass target, CellStruct cell);
 	void ApplyTeleport(const SkillTypeData* data, const SkillStageData& stage, CellStruct cell);
 	void ApplyGrantTechs(const SkillStageData& stage);
 	void ApplyRemoveEffect(const std::string& effect);

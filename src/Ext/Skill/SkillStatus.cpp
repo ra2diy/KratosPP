@@ -100,6 +100,8 @@ namespace SkillUiReport
 #include <Helpers/Enumerators.h>
 
 #include <HouseClass.h>
+#include <BuildingClass.h>
+#include <BuildingTypeClass.h>
 
 #include <Extension/TechnoExt.h>
 #include <Extension/TechnoTypeExt.h>
@@ -680,7 +682,7 @@ void SkillStatus::ProcessAutoCast()
 			continue;
 		}
 
-		if (!data->AllowAir && !data->AllowGroundTarget)
+		if (!data->HasBuildingEffect() && !data->AllowAir && !data->AllowGroundTarget)
 		{
 			continue;
 		}
@@ -708,47 +710,57 @@ void SkillStatus::ProcessAutoCast()
 				return;
 			}
 
-			const bool airborne = target->IsInAir();
-			if ((airborne && !data->AllowAir) || (!airborne && !data->AllowGroundTarget))
+			if (data->HasBuildingEffect())
 			{
-				return;
-			}
-
-			if (!data->AutoCastTargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
-				|| !data->AutoCastTargetFilter.CanAffectType(target))
-			{
-				return;
-			}
-
-			if (data->AutoCastTargetFilter.HasMarks())
-			{
-				std::vector<std::string> marks{};
-				if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
-				{
-					targetAE->GetMarks(marks);
-				}
-				if (!data->AutoCastTargetFilter.OnMark(marks))
+				if (!abstract_cast<BuildingClass*>(target))
 				{
 					return;
 				}
 			}
-
-			if (!data->TargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
-				|| !data->TargetFilter.CanAffectType(target))
+			else
 			{
-				return;
-			}
-
-			if (data->TargetFilter.HasMarks())
-			{
-				std::vector<std::string> marks{};
-				if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
-				{
-					targetAE->GetMarks(marks);
-				}
-				if (!data->TargetFilter.OnMark(marks))
+				const bool airborne = target->IsInAir();
+				if ((airborne && !data->AllowAir) || (!airborne && !data->AllowGroundTarget))
 				{
 					return;
+				}
+
+				if (!data->AutoCastTargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
+					|| !data->AutoCastTargetFilter.CanAffectType(target))
+				{
+					return;
+				}
+
+				if (data->AutoCastTargetFilter.HasMarks())
+				{
+					std::vector<std::string> marks{};
+					if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
+					{
+						targetAE->GetMarks(marks);
+					}
+					if (!data->AutoCastTargetFilter.OnMark(marks))
+					{
+						return;
+					}
+				}
+
+				if (!data->TargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
+					|| !data->TargetFilter.CanAffectType(target))
+				{
+					return;
+				}
+
+				if (data->TargetFilter.HasMarks())
+				{
+					std::vector<std::string> marks{};
+					if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
+					{
+						targetAE->GetMarks(marks);
+					}
+					if (!data->TargetFilter.OnMark(marks))
+					{
+						return;
+					}
 				}
 			}
 
@@ -3352,6 +3364,90 @@ void SkillStatus::ApplySpawnEnd(const SkillTypeData* data, const std::vector<Ski
 		}
 	}
 }
+void SkillStatus::ApplyBuildingEffect(const SkillTypeData* data, const SkillStageData& stage,
+	TargetClass target, CellStruct cell)
+{
+	if (!data || stage.BuildingEffect == SkillBuildingEffect::None
+		|| !this->pTechno || !this->pTechno->Owner)
+	{
+		return;
+	}
+
+	BuildingClass* building = abstract_cast<BuildingClass*>(target.As_Object());
+	if (!building)
+	{
+		if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
+		{
+			building = abstract_cast<BuildingClass*>(pCell->GetContent());
+		}
+	}
+	if (!building || !building->Type || !building->Owner)
+	{
+		return;
+	}
+
+	HouseClass* casterOwner = this->pTechno->Owner;
+	const bool friendly = building->Owner == casterOwner
+		|| building->Owner->IsAlliedWith(casterOwner);
+
+	switch (stage.BuildingEffect)
+	{
+	case SkillBuildingEffect::EngineerCapture:
+	{
+		if (friendly)
+		{
+			// The original engineer path repairs friendly buildings instead of
+			// changing ownership. Use the same BuildingClass vtable slot.
+			using RepairFn = void(__thiscall*)(BuildingClass*);
+			void** vtable = *reinterpret_cast<void***>(building);
+			RepairFn repair = reinterpret_cast<RepairFn>(vtable[0x40C / sizeof(void*)]);
+			if (repair)
+			{
+				repair(building);
+				Debug::Log("[SkillBuildingEffect] engineer repair type=%s owner=%s\n",
+					building->Type->ID, building->Owner->get_ID());
+			}
+			return;
+		}
+
+		if (!building->Type->Capturable || !building->Type->NeedsEngineer)
+		{
+			Debug::Log("[SkillBuildingEffect] engineer capture rejected type=%s owner=%s\n",
+				building->Type->ID, building->Owner->get_ID());
+			return;
+		}
+		const bool captured = building->SetOwningHouse(casterOwner, true);
+		Debug::Log("[SkillBuildingEffect] engineer capture type=%s newOwner=%s result=%d\n",
+			building->Type->ID, casterOwner->get_ID(), captured ? 1 : 0);
+		break;
+	}
+
+	case SkillBuildingEffect::SpyInfiltrate:
+		if (building->Owner == casterOwner)
+		{
+			return;
+		}
+		if (!building->Type->Spyable)
+		{
+			Debug::Log("[SkillBuildingEffect] spy infiltrate rejected type=%s owner=%s\n",
+				building->Type->ID, building->Owner->get_ID());
+			return;
+		}
+	{
+		using InfiltratedByFn = void(__thiscall*)(BuildingClass*, HouseClass*);
+		static const auto infiltratedBy =
+			reinterpret_cast<InfiltratedByFn>(0x4571E0);
+		infiltratedBy(building, casterOwner);
+		Debug::Log("[SkillBuildingEffect] spy infiltrate type=%s newOwner=%s\n",
+			building->Type->ID, casterOwner->get_ID());
+	}
+		break;
+
+	default:
+		break;
+	}
+}
+
 void SkillStatus::InitStageRuntime(const SkillTypeData* data, const SkillStageData& stage, SkillStageRuntime& runtime,
 	TargetClass target, CellStruct cell)
 {
@@ -3505,6 +3601,14 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	{
 		return;
 	}
+	if (data->HasBuildingEffect()
+		&& (targetKind != 2
+			|| !abstract_cast<BuildingClass*>(target.As_Object())))
+	{
+		Debug::Log("[Skill] [%s] cast ignored: BuildingEffect requires a building target\n",
+			data->ID.c_str());
+		return;
+	}
 	this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
 		0, 1, "execute-cast");
 
@@ -3648,6 +3752,15 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
+	if (data->HasBuildingEffect()
+		&& (targetKind != 2
+			|| !abstract_cast<BuildingClass*>(target.As_Object())))
+	{
+		Debug::Log("[Skill] [%s] request ignored: BuildingEffect requires a building target\n",
+			data->ID.c_str());
+		return;
+	}
+
 	if (!autoCast && this->Pending.Active && this->Pending.AutoCast)
 	{
 		this->CancelPendingCast();
@@ -3781,6 +3894,13 @@ bool SkillStatus::IsValidTarget(uint64_t skillId, AbstractClass* target)
 	if (!techno->IsAlive || techno->InLimbo)
 	{
 		return false;
+	}
+
+	if (data->HasBuildingEffect())
+	{
+		// BuildingEffect is an architecture-level target constraint: only
+		// BuildingClass is legal, regardless of Skill.Target.*.
+		return abstract_cast<BuildingClass*>(target) != nullptr;
 	}
 
 	const bool airborne = techno->IsInAir();
@@ -4405,6 +4525,7 @@ void SkillStatus::FinishStage(const SkillTypeData* data, const SkillStageData& s
 	this->ApplySpawnEnd(data, stage.Spawns, cell, spawnConsume);
 	this->ApplyRemoveEffectsEnd(stage);
 	this->ApplyGrantTechs(stage);
+	this->ApplyBuildingEffect(data, stage, target, cell);
 	if (!hooksBeforeEffects)
 	{
 		this->ApplyStageHooks(data, stage.Hooks, false, target, cell, stage.Settings);
