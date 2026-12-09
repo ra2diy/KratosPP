@@ -3852,6 +3852,14 @@ void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* uni
 	SkillUIManager::Instance.SkillUiEvents.push_back(SkillUiEvent{ type, unit });
 }
 
+void SkillUIManager::NotifyHouseTechChanged(HouseClass* house)
+{
+	SkillUiEvent event{};
+	event.Type = SkillUiEventType::HouseTechChanged;
+	event.House = house;
+	SkillUIManager::Instance.SkillUiEvents.push_back(event);
+}
+
 void SkillUIManager::FlushSkillUiEvents()
 {
 	while (!this->SkillUiEvents.empty())
@@ -3885,6 +3893,10 @@ void SkillUIManager::FlushSkillUiEvents()
 				OnSkillChanged(event.Unit, event.SkillId,
 					event.Structural, event.Kind);
 			}
+			break;
+		case SkillUiEventType::HouseTechChanged:
+			this->LocalRefreshRequested = true;
+			this->GlobalTargetedRefresh = true;
 			break;
 		}
 	}

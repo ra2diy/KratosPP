@@ -220,13 +220,15 @@ enum class SkillUiEventType : uint8_t
 	UnitOwnerChanged,
 	UnitLimboChanged,
 	UnitUnInit,
-	SkillReport
+	SkillReport,
+	HouseTechChanged
 };
 
 struct SkillUiEvent
 {
 	SkillUiEventType Type = SkillUiEventType::SelectionChanged;
 	TechnoClass* Unit = nullptr;
+	HouseClass* House = nullptr;
 	uint64_t SkillId = 0;
 	uint8_t Kind = 0;
 	int OldValue = 0;
@@ -442,6 +444,7 @@ public:
 	static void RequestLocalRebuild();
 	static void NotifyGlobalStateChanged();
 	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit);
+	static void NotifyHouseTechChanged(HouseClass* house);
 	void FlushSkillUiEvents();
 	void ApplySelectionFromEngine();
 	void RemoveUnit(TechnoClass* unit);
