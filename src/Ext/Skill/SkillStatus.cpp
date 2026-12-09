@@ -200,7 +200,6 @@ void SkillStatus::Awake()
 		CounterChange::Subscribe(&SkillStatus::OnCounterChanged);
 	}
 	this->EnsureAmmoInitialized();
-	this->LastOwner = this->pTechno ? this->pTechno->Owner : nullptr;
 	this->LastLimbo = this->pTechno ? this->pTechno->InLimbo : false;
 	SkillUIManager::RegisterGlobalUnit(this->pTechno);
 	SkillUIManager::RequestGlobalRebuild();
@@ -309,14 +308,14 @@ void SkillStatus::OnUpdate()
 
 	if (this->pTechno)
 	{
-		HouseClass* owner = this->pTechno->Owner;
 		const bool limbo = this->pTechno->InLimbo;
-		if (owner != this->LastOwner || limbo != this->LastLimbo)
+		if (limbo != this->LastLimbo)
 		{
-			this->LastOwner = owner;
 			this->LastLimbo = limbo;
+			SkillUIManager::EnqueueSkillUiEvent(
+				SkillUiEventType::UnitLimboChanged, this->pTechno);
+			SkillUIManager::Instance.FlushSkillUiEvents();
 			SkillUIManager::NotifySelectionChanged();
-			SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(this->pTechno);
 		}
 	}
 	const auto perfStart = std::chrono::steady_clock::now();
@@ -789,7 +788,6 @@ void SkillStatus::Clean()
 	this->LastKnownBalance = -1;
 	this->LastKnownAmmo = -2;
 	this->AutoCastEnabledCount = 0;
-	this->LastOwner = nullptr;
 	this->LastLimbo = false;
 }
 

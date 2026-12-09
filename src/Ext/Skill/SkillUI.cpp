@@ -805,37 +805,28 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 	{
 		return;
 	}
-	for (SkillUiPendingReport& report : SkillUIManager::Instance.PendingReports)
+	for (SkillUiEvent& event : SkillUIManager::Instance.SkillUiEvents)
 	{
-		if (report.Unit == unit && report.SkillId == skillId)
+		if (event.Type == SkillUiEventType::SkillReport
+			&& event.Unit == unit && event.SkillId == skillId)
 		{
-			report.Kind = kind;
-			report.NewValue = newValue;
-			report.Structural = report.Structural || structural;
-			report.Source = source;
+			event.Kind = kind;
+			event.NewValue = newValue;
+			event.Structural = event.Structural || structural;
+			event.Source = source;
 			return;
 		}
 	}
-	SkillUIManager::Instance.PendingReports.push_back(
-		SkillUiPendingReport{ unit, skillId, kind, oldValue, newValue, structural, source });
-}
-
-void SkillUIManager::FlushReports()
-{
-	if (this->PendingReports.empty())
-	{
-		return;
-	}
-	std::vector<SkillUiPendingReport> pending = std::move(this->PendingReports);
-	this->PendingReports.clear();
-	for (const SkillUiPendingReport& report : pending)
-	{
-		if (!report.Structural && !ShouldReport(report.Unit, report.SkillId))
-		{
-			continue;
-		}
-		OnSkillChanged(report.Unit, report.SkillId, report.Structural, report.Kind);
-	}
+	SkillUiEvent event{};
+	event.Type = SkillUiEventType::SkillReport;
+	event.Unit = unit;
+	event.SkillId = skillId;
+	event.Kind = kind;
+	event.OldValue = oldValue;
+	event.NewValue = newValue;
+	event.Structural = structural;
+	event.Source = source;
+	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
 
 static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* status,
@@ -2029,6 +2020,10 @@ void SkillUIManager::InitClear()
 	this->ActivePanels.clear();
 	this->Subscriptions.clear();
 
+	this->SkillUiEvents.clear();
+	this->GroupPresets.clear();
+	this->Groups.clear();
+	this->GroupCreationOrder.clear();
 	this->GlobalCandidates.clear();
 	this->LocalCandidates.clear();
 	this->GlobalUnits.clear();
@@ -2038,7 +2033,6 @@ void SkillUIManager::InitClear()
 	this->GlobalTargetedRefresh = false;
 	this->LocalRefreshRequested = false;
 	this->LocalApplyRequested = false;
-	this->SelectionDirty = true;
 	this->GlobalSetsRegistered = false;
 	this->FocusedGroup.clear();
 	this->FocusedPriority = 0;
@@ -2133,7 +2127,6 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	}
 	Debug::Log("[SkillRemove] begin unit=%p\n", unit);
 	SkillStatus::OnObjectRemoved(unit);
-	this->SelectionDirty = true;
 	auto removeUnit = [&](std::vector<TechnoClass*>& units)
 	{
 		units.erase(std::remove(units.begin(), units.end(), unit), units.end());
@@ -2172,10 +2165,14 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	}
 	Debug::Log("[SkillRemove] panels done unit=%p\n", unit);
 	this->Subscriptions.erase(unit);
-	this->PendingReports.erase(
-		std::remove_if(this->PendingReports.begin(), this->PendingReports.end(),
-			[&](const SkillUiPendingReport& report) { return report.Unit == unit; }),
-		this->PendingReports.end());
+	this->SkillUiEvents.erase(
+		std::remove_if(this->SkillUiEvents.begin(), this->SkillUiEvents.end(),
+			[&](const SkillUiEvent& event)
+			{
+				return event.Type == SkillUiEventType::SkillReport
+					&& event.Unit == unit;
+			}),
+		this->SkillUiEvents.end());
 	// Make the unit untracked first, then remove its old groups.
 	removeUnit(this->GlobalUnits);
 	this->RefreshGlobalCandidatesForUnit(unit);
@@ -2205,7 +2202,13 @@ void SkillUIManager::Hide()
 	this->ResetTargetingState();
 	this->Visible = false;
 	this->Subscriptions.clear();
-	this->PendingReports.clear();
+	this->SkillUiEvents.erase(
+		std::remove_if(this->SkillUiEvents.begin(), this->SkillUiEvents.end(),
+			[](const SkillUiEvent& event)
+			{
+				return event.Type == SkillUiEventType::SkillReport;
+			}),
+		this->SkillUiEvents.end());
 	this->Subject = nullptr;
 	this->ActiveOverrides.clear();
 	for (SkillPanel& panel : this->Panels)
@@ -2496,6 +2499,183 @@ static bool IsPanelUnit(TechnoClass* unit)
 {
 	return unit && unit->IsAlive && !unit->InLimbo
 		&& unit->IsOwnedByCurrentPlayer;
+}
+
+static std::string NormalizeGroupId(const std::string& value)
+{
+	size_t begin = 0;
+	while (begin < value.size() && (value[begin] == ' ' || value[begin] == '\t'))
+	{
+		++begin;
+	}
+	size_t end = value.size();
+	while (end > begin && (value[end - 1] == ' ' || value[end - 1] == '\t'))
+	{
+		--end;
+	}
+	return begin == end ? std::string("default") : value.substr(begin, end - begin);
+}
+
+UnitKey SkillUIManager::MakeUnitKey(TechnoClass* unit)
+{
+	return UnitKey{ unit, unit ? unit->UniqueID : 0 };
+}
+
+GroupRuntime* SkillUIManager::FindOrCreateGroup(const std::string& groupId)
+{
+	const std::string normalized = NormalizeGroupId(groupId);
+	auto runtime = this->Groups.find(normalized);
+	if (runtime != this->Groups.end())
+	{
+		return &runtime->second;
+	}
+
+	auto preset = this->GroupPresets.find(normalized);
+	if (preset == this->GroupPresets.end())
+	{
+		GroupPreset created{};
+		created.GroupId = normalized;
+		preset = this->GroupPresets.emplace(normalized, std::move(created)).first;
+	}
+	if (std::find(this->GroupCreationOrder.begin(), this->GroupCreationOrder.end(), normalized)
+		== this->GroupCreationOrder.end())
+	{
+		this->GroupCreationOrder.push_back(normalized);
+	}
+
+	GroupRuntime created{};
+	created.Preset = &preset->second;
+	for (const ButtonPreset& button : preset->second.Buttons)
+	{
+		ButtonRuntime runtimeButton{};
+		runtimeButton.SkillId = button.SkillId;
+		runtimeButton.Button = button.Button;
+		created.Buttons.push_back(std::move(runtimeButton));
+	}
+	auto inserted = this->Groups.emplace(normalized, std::move(created)).first;
+	return &inserted->second;
+}
+
+void SkillUIManager::AddUnitToGroup(GroupRuntime& group, TechnoClass* unit)
+{
+	const UnitKey key = MakeUnitKey(unit);
+	if (!key.IsValid())
+	{
+		return;
+	}
+	if (group.Members.find(key) == group.Members.end())
+	{
+		UnitContribution contribution{};
+		contribution.Unit = key;
+		group.Members.emplace(key, contribution);
+		if (std::find(group.MemberOrder.begin(), group.MemberOrder.end(), key)
+			== group.MemberOrder.end())
+		{
+			group.MemberOrder.push_back(key);
+		}
+	}
+	if (!group.Focus.IsValid())
+	{
+		group.Focus = key;
+	}
+	group.Dirty = true;
+}
+
+void SkillUIManager::RemoveUnitFromGroup(GroupRuntime& group, const UnitKey& unit)
+{
+	group.Members.erase(unit);
+	group.MemberOrder.erase(
+		std::remove(group.MemberOrder.begin(), group.MemberOrder.end(), unit),
+		group.MemberOrder.end());
+	if (group.Focus == unit)
+	{
+		group.Focus = UnitKey{};
+	}
+	RecomputeGroupFocus(group);
+	group.Dirty = true;
+
+	if (group.Members.empty())
+	{
+		const std::string groupId = group.Preset ? group.Preset->GroupId : std::string{};
+		if (!groupId.empty())
+		{
+			this->Groups.erase(groupId);
+			this->GroupCreationOrder.erase(
+				std::remove(this->GroupCreationOrder.begin(),
+					this->GroupCreationOrder.end(), groupId),
+				this->GroupCreationOrder.end());
+		}
+	}
+}
+
+void SkillUIManager::RecomputeGroupFocus(GroupRuntime& group)
+{
+	if (group.Focus.IsValid() && group.Members.find(group.Focus) != group.Members.end())
+	{
+		return;
+	}
+	group.Focus = UnitKey{};
+	for (const UnitKey& key : group.MemberOrder)
+	{
+		if (group.Members.find(key) != group.Members.end())
+		{
+			group.Focus = key;
+			return;
+		}
+	}
+	if (!group.Members.empty())
+	{
+		group.Focus = group.Members.begin()->first;
+	}
+}
+
+void SkillUIManager::RebuildGroupPresets()
+{
+	this->GroupPresets.clear();
+	this->GroupCreationOrder.clear();
+	this->Groups.clear();
+
+	auto addButton = [&](GroupPreset& group, const std::string& buttonId, int slot)
+	{
+		CommandButtonData* button = CommandSetRegistry::GetButton(buttonId);
+		if (!button)
+		{
+			return;
+		}
+		const bool exists = std::any_of(group.Buttons.begin(), group.Buttons.end(),
+			[&](const ButtonPreset& entry) { return entry.Button == button; });
+		if (!exists)
+		{
+			group.Buttons.push_back(ButtonPreset{ button->SkillId, button, slot });
+		}
+	};
+
+	for (const auto& [id, set] : CommandSetRegistry::GetAllSets())
+	{
+		(void)id;
+		const std::string groupId = NormalizeGroupId(set.Group);
+		auto [groupIt, inserted] = this->GroupPresets.try_emplace(groupId);
+		GroupPreset& group = groupIt->second;
+		if (inserted)
+		{
+			group.GroupId = groupId;
+			this->GroupCreationOrder.push_back(groupId);
+		}
+		group.Priority = std::max(group.Priority, set.Priority);
+		group.IsGlobal = group.IsGlobal || set.IsGlobal;
+
+		for (size_t index = 0; index < set.Buttons.size(); ++index)
+		{
+			addButton(group, set.Buttons[index], static_cast<int>(index));
+		}
+		for (const auto& [slot, ids] : set.SlotButtons)
+		{
+			for (const std::string& buttonId : ids)
+			{
+				addButton(group, buttonId, slot);
+			}
+		}
+	}
 }
 
 bool SkillUIManager::BuildPanel(SkillPanel& panel,
@@ -2934,19 +3114,20 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 void SkillUIManager::AddCandidate(std::vector<PanelCandidate>& candidates,
 	CommandSetData* set, const std::vector<TechnoClass*>& units, bool attached)
 {
-	if (!set || set->Group.empty() || units.empty())
+	if (!set || units.empty())
 	{
 		return;
 	}
+	const std::string groupId = NormalizeGroupId(set->Group);
 	auto found = std::find_if(candidates.begin(), candidates.end(),
 		[&](const PanelCandidate& candidate)
 		{
-			return candidate.Group == set->Group && candidate.Set == set;
+			return candidate.Group == groupId && candidate.Set == set;
 		});
 	if (found == candidates.end())
 	{
 		PanelCandidate candidate{};
-		candidate.Group = set->Group;
+		candidate.Group = groupId;
 		candidate.Set = set;
 		candidate.Sets.push_back(set);
 		candidate.Units = units;
@@ -3098,6 +3279,7 @@ void SkillUIManager::RefreshGlobalCandidates()
 				}
 			}
 			this->GlobalSetsRegistered = true;
+			this->RebuildGroupPresets();
 		}
 	}
 
@@ -3585,7 +3767,8 @@ void SkillUIManager::ApplyCandidates(const std::vector<PanelCandidate>& candidat
 
 void SkillUIManager::NotifySelectionChanged()
 {
-	SkillUIManager::Instance.SelectionDirty = true;
+	SkillUIManager::EnqueueSkillUiEvent(
+		SkillUiEventType::SelectionChanged, nullptr);
 }
 
 void SkillUIManager::RequestLocalRebuild()
@@ -3593,9 +3776,124 @@ void SkillUIManager::RequestLocalRebuild()
 	SkillUIManager::Instance.LocalRefreshRequested = true;
 }
 
+void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit)
+{
+	if (type != SkillUiEventType::SelectionChanged && !unit)
+	{
+		return;
+	}
+	SkillUIManager::Instance.SkillUiEvents.push_back(SkillUiEvent{ type, unit });
+}
+
+void SkillUIManager::FlushSkillUiEvents()
+{
+	while (!this->SkillUiEvents.empty())
+	{
+		const SkillUiEvent event = this->SkillUiEvents.front();
+		this->SkillUiEvents.pop_front();
+		switch (event.Type)
+		{
+		case SkillUiEventType::SelectionChanged:
+			this->ApplySelectionFromEngine();
+			break;
+		case SkillUiEventType::UnitUnInit:
+			this->RemoveUnit(event.Unit);
+			break;
+		case SkillUiEventType::UnitOwnerChanged:
+		case SkillUiEventType::UnitLimboChanged:
+			this->RefreshGlobalCandidatesForUnit(event.Unit);
+			this->GlobalTargetedRefresh = true;
+			this->LocalRefreshRequested = true;
+			break;
+		case SkillUiEventType::UnitCreated:
+			// GlobalCarrierIndex is introduced in Batch 3.
+			break;
+		case SkillUiEventType::SkillReport:
+			if (event.Structural || ShouldReport(event.Unit, event.SkillId))
+			{
+				OnSkillChanged(event.Unit, event.SkillId,
+					event.Structural, event.Kind);
+			}
+			break;
+		}
+	}
+}
+
+void SkillUIManager::ApplySelectionFromEngine()
+{
+	std::vector<TechnoClass*> currentUnits{};
+	for (int i = 0; i < ObjectClass::CurrentObjects->Count; ++i)
+	{
+		TechnoClass* techno = abstract_cast<TechnoClass*>(
+			ObjectClass::CurrentObjects->GetItem(i));
+		if (!techno || !techno->IsAlive || techno->InLimbo)
+		{
+			continue;
+		}
+		currentUnits.push_back(techno);
+		++SkillPerf::SelectionScanUnits;
+	}
+
+	const int selectedNow = static_cast<int>(currentUnits.size());
+	if (currentUnits == this->SelectedUnits
+		&& selectedNow == this->LastSelectedCount)
+	{
+		return;
+	}
+
+	TechnoClass* firstNow = currentUnits.empty() ? nullptr : currentUnits.front();
+	this->LastSelectedCount = selectedNow;
+	this->LastSelectedSubject = firstNow;
+	auto contains = [](const std::vector<TechnoClass*>& list, TechnoClass* unit)
+	{
+		return std::find(list.begin(), list.end(), unit) != list.end();
+	};
+	bool onlyDeadRemoved = !this->SelectedUnits.empty() && !currentUnits.empty();
+	for (TechnoClass* oldUnit : this->SelectedUnits)
+	{
+		if (!contains(currentUnits, oldUnit) && oldUnit
+			&& oldUnit->IsAlive && !oldUnit->InLimbo)
+		{
+			onlyDeadRemoved = false;
+			break;
+		}
+	}
+	if (onlyDeadRemoved)
+	{
+		for (TechnoClass* newUnit : currentUnits)
+		{
+			if (!contains(this->SelectedUnits, newUnit))
+			{
+				onlyDeadRemoved = false;
+				break;
+			}
+		}
+	}
+
+	this->SelectedUnits = currentUnits;
+	const bool pruneDeadOnly = onlyDeadRemoved && firstNow;
+	if (pruneDeadOnly)
+	{
+		this->Subject = firstNow;
+		this->PruneDeadUnits();
+	}
+	else
+	{
+		this->FocusedGroup.clear();
+		this->FocusedPriority = 0;
+		this->ActiveOverrides.clear();
+		if (this->Targeting || this->PlacementMode)
+		{
+			this->CancelTargetingAndPending();
+		}
+	}
+	this->LocalRefreshRequested = true;
+}
+
 void SkillUIManager::Update()
 {
 	++SkillPerf::UIRenderTicks;
+	this->FlushSkillUiEvents();
 	for (const auto& [unit, skills] : this->Subscriptions)
 	{
 		(void)skills;
@@ -3606,7 +3904,7 @@ void SkillUIManager::Update()
 			status->PublishAllAvailability();
 		}
 	}
-	this->FlushReports();
+	this->FlushSkillUiEvents();
 	if (this->CastAttempt.Active && this->UpdateCastAttempt())
 	{
 		return;
@@ -3652,130 +3950,6 @@ void SkillUIManager::Update()
 		lastShiftDown = shiftDown;
 	}
 
-	std::vector<TechnoClass*> currentUnits{};
-	int selectedNow = 0;
-	TechnoClass* firstNow = nullptr;
-	bool selectionChanged = false;
-	if (this->SelectionDirty)
-	{
-		this->SelectionDirty = false;
-		for (int i = 0; i < ObjectClass::CurrentObjects->Count; ++i)
-		{
-			TechnoClass* techno = abstract_cast<TechnoClass*>(ObjectClass::CurrentObjects->GetItem(i));
-			if (!techno || !techno->IsAlive || techno->InLimbo)
-			{
-				continue;
-			}
-			currentUnits.push_back(techno);
-			++SkillPerf::SelectionScanUnits;
-		}
-		selectedNow = static_cast<int>(currentUnits.size());
-		firstNow = currentUnits.empty() ? nullptr : currentUnits.front();
-		selectionChanged = currentUnits != this->SelectedUnits
-			|| selectedNow != this->LastSelectedCount;
-	}
-	else
-	{
-		currentUnits = this->SelectedUnits;
-		selectedNow = static_cast<int>(currentUnits.size());
-		firstNow = currentUnits.empty() ? nullptr : currentUnits.front();
-	}
-	if (selectionChanged)
-	{
-		const int oldSelectedCount = static_cast<int>(this->SelectedUnits.size());
-		this->LastSelectedCount = selectedNow;
-		this->LastSelectedSubject = firstNow;
-		auto contains = [](const std::vector<TechnoClass*>& list, TechnoClass* unit)
-		{
-			return std::find(list.begin(), list.end(), unit) != list.end();
-		};
-		bool onlyDeadRemoved = !this->SelectedUnits.empty()
-			&& !currentUnits.empty();
-		for (TechnoClass* oldUnit : this->SelectedUnits)
-		{
-			if (!contains(currentUnits, oldUnit) && oldUnit
-				&& oldUnit->IsAlive && !oldUnit->InLimbo)
-			{
-				onlyDeadRemoved = false;
-				break;
-			}
-		}
-		if (onlyDeadRemoved)
-		{
-			for (TechnoClass* newUnit : currentUnits)
-			{
-				if (!contains(this->SelectedUnits, newUnit))
-				{
-					onlyDeadRemoved = false;
-					break;
-				}
-			}
-		}
-		this->SelectedUnits = currentUnits;
-		bool pruneDeadOnly = onlyDeadRemoved && firstNow;
-		if (pruneDeadOnly && this->Subject
-			&& firstNow->GetTechnoType() != this->Subject->GetTechnoType())
-		{
-			pruneDeadOnly = false;
-		}
-		Debug::Log("[PanelSel] old=%d new=%d onlyDead=%d prune=%d subject=%s\n",
-			static_cast<int>(oldSelectedCount),
-			static_cast<int>(currentUnits.size()),
-			onlyDeadRemoved ? 1 : 0,
-			pruneDeadOnly ? 1 : 0,
-			this->Subject && this->Subject->GetTechnoType()
-				? this->Subject->GetTechnoType()->ID : "none");
-		for (size_t i = 0; i < currentUnits.size(); ++i)
-		{
-			TechnoClass* unit = currentUnits[i];
-			Debug::Log("[PanelSel] unit[%d]=%s unique=%d health=%d\n",
-				static_cast<int>(i),
-				unit && unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
-				unit ? unit->UniqueID : -1,
-				unit ? unit->Health : -1);
-		}
-		if (pruneDeadOnly)
-		{
-			this->Subject = firstNow;
-			this->PruneDeadUnits();
-		}
-		else
-		{
-			this->FocusedGroup.clear();
-			this->FocusedPriority = 0;
-			this->LocalRefreshRequested = true;
-			this->ActiveOverrides.clear();
-		}
-			if (this->Targeting || this->PlacementMode)
-		{
-			if (!onlyDeadRemoved)
-			{
-				this->CancelTargetingAndPending();
-			}
-			else
-			{
-				auto stillSelected = [&](TechnoClass* unit)
-				{
-					return unit && unit->IsAlive && !unit->InLimbo
-						&& contains(currentUnits, unit);
-				};
-				this->TargetingPool.erase(
-					std::remove_if(this->TargetingPool.begin(), this->TargetingPool.end(),
-						[&](TechnoClass* unit) { return !stillSelected(unit); }),
-					this->TargetingPool.end());
-				this->RefreshTargetingCounters();
-				if (this->TargetingPool.empty())
-				{
-					this->CancelTargetingAndPending();
-				}
-			}
-		}
-	}
-	if (this->Targeting && this->TargetingSkill)
-	{
-		// TargetingPool is maintained by OnSkillChanged reports:
-		// cooldown expiry adds the unit, cast start removes it.
-	}
 	this->RefreshHoverButton();
 	ProcessTargetingInput();
 	if (this->PlacementMode)
@@ -3939,7 +4113,7 @@ void SkillUIManager::Update()
 		globalRefresh = true;
 	}
 
-	const bool localRefresh = selectionChanged || this->LocalRefreshRequested;
+	const bool localRefresh = this->LocalRefreshRequested;
 	this->LocalRefreshRequested = false;
 	const bool localApply = this->LocalApplyRequested;
 	this->LocalApplyRequested = false;
@@ -5968,7 +6142,8 @@ void SkillUIManager::OnObjectUnInit(EventSystem* sender, Event e, void* args)
 	TechnoClass* techno = abstract_cast<TechnoClass*>(object);
 	if (techno)
 	{
-		SkillUIManager::Instance.RemoveUnit(techno);
+		SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType::UnitUnInit, techno);
+		SkillUIManager::Instance.FlushSkillUiEvents();
 	}
 }
 

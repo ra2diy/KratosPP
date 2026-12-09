@@ -1,5 +1,6 @@
 #include <GameClasses.h>
 #include <Helpers/Macro.h>
+#include <map>
 
 #include <Common/EventSystems/EventSystem.h>
 #include <Ext/Skill/CommandUI.h>
@@ -20,6 +21,64 @@ namespace
 		SkillTypeRegistry::Clear();
 		CommandSetRegistry::Clear();
 	}
+
+	using SetOwningHouseFn = bool(__thiscall*)(TechnoClass*, HouseClass*, bool);
+	std::map<void*, SetOwningHouseFn> OwnerHookOriginals{};
+
+	bool __fastcall SetOwningHouseEvent(TechnoClass* unit, void*,
+		HouseClass* newOwner, bool announce)
+	{
+		if (!unit)
+		{
+			return false;
+		}
+		void* vtable = *reinterpret_cast<void***>(unit);
+		auto original = OwnerHookOriginals.find(vtable);
+		if (original == OwnerHookOriginals.end())
+		{
+			return false;
+		}
+
+		HouseClass* oldOwner = unit->Owner;
+		const bool result = original->second(unit, newOwner, announce);
+		if (result && unit->Owner != oldOwner)
+		{
+			SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType::UnitOwnerChanged, unit);
+			SkillUIManager::Instance.FlushSkillUiEvents();
+		}
+		return result;
+	}
+}
+
+void SkillOwnerHook_Install(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return;
+	}
+	void** vtable = *reinterpret_cast<void***>(unit);
+	if (!vtable || OwnerHookOriginals.find(vtable) != OwnerHookOriginals.end())
+	{
+		return;
+	}
+
+	// TechnoClass::SetOwningHouse is the virtual immediately before
+	// vt_entry_3D8 in YRpp, i.e. vtable byte offset 0x3D4.
+	void** slot = &vtable[0x3D4 / sizeof(void*)];
+	SetOwningHouseFn original = reinterpret_cast<SetOwningHouseFn>(*slot);
+	if (!original || original == reinterpret_cast<SetOwningHouseFn>(&SetOwningHouseEvent))
+	{
+		return;
+	}
+
+	DWORD oldProtect = 0;
+	if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &oldProtect))
+	{
+		return;
+	}
+	OwnerHookOriginals.emplace(vtable, original);
+	*slot = reinterpret_cast<void*>(&SetOwningHouseEvent);
+	VirtualProtect(slot, sizeof(void*), oldProtect, &oldProtect);
 }
 
 class SkillUIHook

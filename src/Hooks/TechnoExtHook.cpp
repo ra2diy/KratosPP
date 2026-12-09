@@ -25,6 +25,7 @@
 
 #include <Ext/Common/CommonStatus.h>
 #include <Ext/Skill/SkillStatus.h>
+#include <Ext/Skill/SkillUI.h>
 #include <Ext/Common/ExpandAnimsManager.h>
 #include <Ext/EffectType/Effect/StandEffect.h>
 #include <Ext/ObjectType/AttachEffect.h>
@@ -40,14 +41,15 @@
 
 DEFINE_HOOK(0x6F3260, TechnoClass_CTOR, 0x5)
 {
+	GET(TechnoClass*, pItem, ESI);
+
 	// skip this Allocate just left TechnoClass_Load_Suffix => LoadKey to Allocate
 	// when is loading a save game.
 	if (!Common::IsLoadGame)
 	{
-		GET(TechnoClass*, pItem, ESI);
-
 		TechnoExt::ExtMap.TryAllocate(pItem);
 	}
+	SkillOwnerHook_Install(pItem);
 	return 0;
 }
 

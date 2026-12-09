@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 #include <list>
+#include <map>
+#include <deque>
 #include <algorithm>
 #include <iterator>
 #include <unordered_map>
@@ -16,6 +18,8 @@
 #include <Common/EventSystems/EventSystem.h>
 #include <Ext/Skill/SkillTypeData.h>
 struct SkillPanel;
+
+void SkillOwnerHook_Install(TechnoClass* unit);
 
 class SkillStatus;
 class TechnoTypeClass;
@@ -77,6 +81,110 @@ struct SkillContribution
 	int Ready = 0;
 	int Progress = 0;
 	int ProductionDuration = 0;
+};
+
+struct UnitKey
+{
+	TechnoClass* Ptr = nullptr;
+	DWORD UniqueID = 0;
+
+	bool operator==(const UnitKey& other) const
+	{
+		return Ptr == other.Ptr && UniqueID == other.UniqueID;
+	}
+
+	bool operator!=(const UnitKey& other) const
+	{
+		return !(*this == other);
+	}
+
+	bool operator<(const UnitKey& other) const
+	{
+		if (UniqueID != other.UniqueID)
+		{
+			return UniqueID < other.UniqueID;
+		}
+		return Ptr < other.Ptr;
+	}
+
+	bool IsValid() const
+	{
+		return Ptr != nullptr;
+	}
+};
+
+enum class SkillUiEventType : uint8_t
+{
+	SelectionChanged,
+	UnitCreated,
+	UnitOwnerChanged,
+	UnitLimboChanged,
+	UnitUnInit,
+	SkillReport
+};
+
+struct SkillUiEvent
+{
+	SkillUiEventType Type = SkillUiEventType::SelectionChanged;
+	TechnoClass* Unit = nullptr;
+	uint64_t SkillId = 0;
+	uint8_t Kind = 0;
+	int OldValue = 0;
+	int NewValue = 0;
+	bool Structural = false;
+	const char* Source = nullptr;
+};
+
+struct ButtonPreset
+{
+	uint64_t SkillId = 0;
+	CommandButtonData* Button = nullptr;
+	int Slot = 0;
+};
+
+struct GroupPreset
+{
+	std::string GroupId{};
+	int Priority = 0;
+	bool IsGlobal = false;
+	std::vector<ButtonPreset> Buttons{};
+};
+
+struct UnitContribution
+{
+	UnitKey Unit{};
+	bool Visible = false;
+	bool CanCast = false;
+	int Charges = 0;
+	int CooldownRemain = -1;
+	int ChargeRemain = -1;
+	bool Production = false;
+	int Orders = 0;
+	int Active = 0;
+	int Held = 0;
+	int NoFunds = 0;
+	int Ready = 0;
+	int Progress = 0;
+	int ProductionDuration = 0;
+};
+
+struct ButtonRuntime
+{
+	uint64_t SkillId = 0;
+	CommandButtonData* Button = nullptr;
+	std::map<UnitKey, UnitContribution> Contributions{};
+	SkillAggregate Aggregate{};
+};
+
+struct GroupRuntime
+{
+	GroupPreset* Preset = nullptr;
+	std::map<UnitKey, UnitContribution> Members{};
+	std::vector<UnitKey> MemberOrder{};
+	UnitKey Focus{};
+	std::vector<ButtonRuntime> Buttons{};
+	bool Dirty = true;
+	bool Dormant = false;
 };
 
 class SkillButton : public GadgetClass
@@ -166,17 +274,6 @@ struct PanelCandidate
 	bool Attached = false;
 };
 
-struct SkillUiPendingReport
-{
-	TechnoClass* Unit = nullptr;
-	uint64_t SkillId = 0;
-	uint8_t Kind = 0;
-	int OldValue = 0;
-	int NewValue = 0;
-	bool Structural = false;
-	const char* Source = nullptr;
-};
-
 class SkillUIManager
 {
 public:
@@ -186,6 +283,12 @@ public:
 	void DetachReferences();
 	void InitIO();
 	void Update();
+	void RebuildGroupPresets();
+	GroupRuntime* FindOrCreateGroup(const std::string& groupId);
+	void AddUnitToGroup(GroupRuntime& group, TechnoClass* unit);
+	void RemoveUnitFromGroup(GroupRuntime& group, const UnitKey& unit);
+	void RecomputeGroupFocus(GroupRuntime& group);
+	static UnitKey MakeUnitKey(TechnoClass* unit);
 	void RefreshGlobalCandidates();
 	void RefreshGlobalCandidatesForUnit(TechnoClass* unit);
 	void AddCandidate(std::vector<PanelCandidate>& candidates,
@@ -220,11 +323,13 @@ public:
 		uint8_t kind = 0);
 	static void NotifySelectionChanged();
 	static void RequestLocalRebuild();
+	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit);
+	void FlushSkillUiEvents();
+	void ApplySelectionFromEngine();
 	void RemoveUnit(TechnoClass* unit);
 	static bool ShouldReport(TechnoClass* unit, uint64_t skillId);
 	static void EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
 		int oldValue, int newValue, bool structural, const char* source);
-	void FlushReports();
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void InvalidateGlobalPanel();
 	static void RequestGlobalRebuild();
@@ -260,6 +365,10 @@ public:
 
 	std::list<SkillPanel> Panels{};
 	std::vector<SkillPanel*> ActivePanels{};
+	std::map<std::string, GroupPreset> GroupPresets{};
+	std::map<std::string, GroupRuntime> Groups{};
+	std::vector<std::string> GroupCreationOrder{};
+	std::deque<SkillUiEvent> SkillUiEvents{};
 	std::vector<PanelCandidate> GlobalCandidates{};
 	std::vector<PanelCandidate> LocalCandidates{};
 	std::vector<TechnoClass*> GlobalUnits{};
@@ -272,7 +381,6 @@ public:
 	bool GlobalTargetedRefresh = false;
 	bool LocalRefreshRequested = false;
 	bool LocalApplyRequested = false;
-	bool SelectionDirty = true;
 	bool FocusCycleRequested = false;
 	std::string FocusedGroup{};
 	int FocusedPriority = 0;
@@ -334,6 +442,5 @@ private:
 		std::unordered_map<uint64_t, std::vector<SubscriptionRef>>> Subscriptions{};
 	std::vector<SkillButton*> ButtonsForSkill(uint64_t skillId) const;
 	std::vector<SkillButton*> ButtonsForUnit(TechnoClass* unit) const;
-	std::vector<SkillUiPendingReport> PendingReports{};
 	uint64_t NextPanelId = 1;
 };
