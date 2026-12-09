@@ -2505,11 +2505,13 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 
 	if (data->CostAmmo > 0)
 	{
+		const int oldAmmo = this->pTechno->Ammo;
 		for (int i = 0; i < data->CostAmmo; ++i)
 		{
 			this->pTechno->DecreaseAmmo();
 		}
 		this->pTechno->StartReloading();
+		SkillStatus::OnAmmoChanged(this->pTechno, oldAmmo, this->pTechno->Ammo);
 	}
 
 	std::vector<std::string> counterMarks = data->CostCounterMarks;

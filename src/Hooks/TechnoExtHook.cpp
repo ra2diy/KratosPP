@@ -1477,6 +1477,23 @@ DEFINE_HOOK(0x6F4D59, TechnoClass_Repair_HealthStore, 0x6)
 	SkillStatus::OnHealthChanged(pThis, oldHealth, newHealth);
 	return 0x6F4D5F;
 }
+DEFINE_HOOK(0x6FF65A, TechnoClass_Fire_DecreaseAmmo_Report, 0x6)
+{
+	GET(TechnoClass*, pThis, ESI);
+	using DecreaseAmmoFn = void(__thiscall*)(TechnoClass*);
+	void** vtable = *reinterpret_cast<void***>(pThis);
+	auto decreaseAmmo = reinterpret_cast<DecreaseAmmoFn>(
+		vtable[0x390 / sizeof(void*)]);
+	const int oldAmmo = pThis->Ammo;
+	decreaseAmmo(pThis);
+	const int newAmmo = pThis->Ammo;
+	if (oldAmmo != newAmmo)
+	{
+		SkillStatus::OnAmmoChanged(pThis, oldAmmo, newAmmo);
+	}
+	return 0x6FF660;
+}
+
 DEFINE_HOOK(0x4F995C, HouseClass_GiveMoney_Report, 0x6)
 {
 	GET(HouseClass*, pThis, ECX);
