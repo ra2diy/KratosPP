@@ -179,6 +179,9 @@ struct ButtonRuntime
 struct GroupRuntime
 {
 	GroupPreset* Preset = nullptr;
+	std::vector<CommandSetData*> Sets{};
+	bool Global = false;
+	bool Attached = false;
 	std::map<UnitKey, UnitContribution> Members{};
 	std::vector<UnitKey> MemberOrder{};
 	UnitKey Focus{};
@@ -299,6 +302,8 @@ public:
 	static void UnregisterGlobalUnit(TechnoClass* unit);
 	void ApplyCandidates(const std::vector<PanelCandidate>& candidates,
 		bool localDirty, bool globalDirty);
+	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
+	void ApplyGroups(bool localDirty, bool globalDirty);
 	void RefreshLocalCandidatesForUnit(TechnoClass* unit);
 	void RebuildActivePanels();
 	void EnsureFocus();

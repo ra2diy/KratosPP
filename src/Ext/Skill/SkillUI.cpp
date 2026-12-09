@@ -3373,6 +3373,209 @@ void SkillUIManager::RefreshLocalCandidatesForUnit(TechnoClass* unit)
 	this->LocalApplyRequested = true;
 }
 
+void SkillUIManager::RebuildGroupsForUnits(
+	const std::vector<TechnoClass*>& units, bool global)
+{
+	std::map<std::string, UnitKey> previousFocus{};
+	for (const auto& [groupId, group] : this->Groups)
+	{
+		if (group.Global == global && group.Focus.IsValid())
+		{
+			previousFocus[groupId] = group.Focus;
+		}
+	}
+
+	for (auto it = this->Groups.begin(); it != this->Groups.end();)
+	{
+		if (it->second.Global == global)
+		{
+			this->GroupCreationOrder.erase(
+				std::remove(this->GroupCreationOrder.begin(),
+					this->GroupCreationOrder.end(), it->first),
+				this->GroupCreationOrder.end());
+			it = this->Groups.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+
+	std::vector<PanelCandidate> candidates{};
+	this->CollectCandidates(units, global, candidates);
+	if (!global)
+	{
+		for (const std::string& id : this->ActiveOverrides)
+		{
+			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
+			if (set && !set->IsGlobal)
+			{
+				this->AddCandidate(candidates, set, units, false);
+			}
+		}
+	}
+
+	for (const PanelCandidate& candidate : candidates)
+	{
+		if (!candidate.Set || candidate.Units.empty())
+		{
+			continue;
+		}
+		GroupRuntime* group = this->FindOrCreateGroup(candidate.Group);
+		if (!group)
+		{
+			continue;
+		}
+		group->Global = global;
+		group->Attached = group->Attached || candidate.Attached;
+		for (CommandSetData* set : candidate.Sets)
+		{
+			if (set && std::find(group->Sets.begin(), group->Sets.end(), set)
+				== group->Sets.end())
+			{
+				group->Sets.push_back(set);
+			}
+		}
+		for (TechnoClass* unit : candidate.Units)
+		{
+			this->AddUnitToGroup(*group, unit);
+		}
+		group->Dirty = true;
+	}
+
+	for (auto& [groupId, group] : this->Groups)
+	{
+		auto previous = previousFocus.find(groupId);
+		if (previous != previousFocus.end()
+			&& group.Members.find(previous->second) != group.Members.end())
+		{
+			group.Focus = previous->second;
+		}
+		else
+		{
+			this->RecomputeGroupFocus(group);
+		}
+	}
+}
+
+void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
+{
+	std::unordered_set<std::string> active{};
+	for (auto& [groupId, group] : this->Groups)
+	{
+		if (group.Members.empty())
+		{
+			continue;
+		}
+		const bool dirty = group.Global ? globalDirty : localDirty;
+		SkillPanel* panel = nullptr;
+		for (SkillPanel& existing : this->Panels)
+		{
+			if (existing.Group == groupId)
+			{
+				panel = &existing;
+				break;
+			}
+		}
+		if (!panel && dirty)
+		{
+			for (SkillPanel& existing : this->Panels)
+			{
+				if (!existing.Set && existing.Buttons.empty())
+				{
+					panel = &existing;
+					break;
+				}
+			}
+		}
+		if (!panel && dirty)
+		{
+			const int usedPanels = static_cast<int>(std::count_if(
+				this->Panels.begin(), this->Panels.end(),
+				[](const SkillPanel& existing) { return existing.Set != nullptr; }));
+			if (usedPanels < 32)
+			{
+				this->Panels.emplace_back();
+				panel = &this->Panels.back();
+			}
+		}
+		if (panel)
+		{
+			panel->Global = group.Global;
+			panel->Attached = group.Attached;
+			if (panel->Bar)
+			{
+				panel->Bar->GlobalPanel = panel->Global;
+			}
+		}
+		if (panel && panel->Group != groupId)
+		{
+			panel->Group = groupId;
+			this->EnsureDynamicPanel(*panel);
+		}
+		if (!panel)
+		{
+			continue;
+		}
+		if (!dirty)
+		{
+			active.insert(groupId);
+			continue;
+		}
+		if (group.Sets.empty())
+		{
+			group.Dormant = true;
+			continue;
+		}
+
+		std::vector<TechnoClass*> units{};
+		units.reserve(group.Members.size());
+		if (group.Focus.IsValid())
+		{
+			auto focused = group.Members.find(group.Focus);
+			if (focused != group.Members.end() && focused->second.Unit.Ptr)
+			{
+				units.push_back(focused->second.Unit.Ptr);
+			}
+		}
+		for (const UnitKey& key : group.MemberOrder)
+		{
+			auto member = group.Members.find(key);
+			if (member != group.Members.end() && member->second.Unit.Ptr
+				&& std::find(units.begin(), units.end(), member->second.Unit.Ptr)
+				== units.end())
+			{
+				units.push_back(member->second.Unit.Ptr);
+			}
+		}
+		if (units.empty())
+		{
+			group.Dormant = true;
+			continue;
+		}
+
+		if (this->RefreshPanel(*panel, group.Sets, units))
+		{
+			group.Dormant = false;
+			active.insert(groupId);
+		}
+		else
+		{
+			group.Dormant = true;
+		}
+	}
+
+	for (SkillPanel& panel : this->Panels)
+	{
+		if (!panel.Group.empty() && active.find(panel.Group) == active.end())
+		{
+			this->ClearPanel(panel);
+		}
+	}
+	this->EnsureFocus();
+	this->RebuildActivePanels();
+}
+
 void SkillUIManager::EnsureFocus()
 {
 	const std::vector<SkillPanel*> active = FocusPanels();
