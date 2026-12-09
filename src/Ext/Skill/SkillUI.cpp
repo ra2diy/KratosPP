@@ -2121,7 +2121,6 @@ void SkillUIManager::InitClear()
 	this->GlobalCarrierIndex.clear();
 	this->PlacedBuildingOwners.clear();
 	this->GlobalIndexInitialized = false;
-	this->GlobalRefreshRequested = false;
 	this->GlobalTargetedRefresh = false;
 	this->LocalRefreshRequested = false;
 	this->LocalApplyRequested = false;
@@ -2437,14 +2436,6 @@ void SkillUIManager::RefreshHoverButton()
 	}
 }
 
-void SkillUIManager::RequestGlobalRebuild()
-{
-	if (!SkillUIManager::Instance.GlobalIndexInitialized)
-	{
-		SkillUIManager::Instance.GlobalRefreshRequested = true;
-	}
-}
-
 void SkillUIManager::OnGadgetDestroyed(GadgetClass* gadget)
 {
 	if (!gadget)
@@ -2468,11 +2459,6 @@ void SkillUIManager::OnGadgetDestroyed(GadgetClass* gadget)
 			}
 		}
 	}
-}
-
-void SkillUIManager::InvalidateGlobalPanel()
-{
-	RequestGlobalRebuild();
 }
 
 
@@ -3381,7 +3367,7 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 	this->GlobalTargetedRefresh = true;
 }
 
-void SkillUIManager::RefreshGlobalCandidates()
+void SkillUIManager::EnsureGlobalCarrierIndex()
 {
 	if (!this->GlobalSetsRegistered)
 	{
@@ -3851,6 +3837,12 @@ void SkillUIManager::RequestLocalRebuild()
 	SkillUIManager::Instance.LocalRefreshRequested = true;
 }
 
+void SkillUIManager::NotifyGlobalStateChanged()
+{
+	SkillUIManager::Instance.LocalRefreshRequested = true;
+	SkillUIManager::Instance.GlobalTargetedRefresh = true;
+}
+
 void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit)
 {
 	if (type != SkillUiEventType::SelectionChanged && !unit)
@@ -3981,14 +3973,12 @@ void SkillUIManager::Update()
 	{
 		return;
 	}
-	const bool fullGlobalRefresh = !this->GlobalIndexInitialized
-		|| this->GlobalRefreshRequested;
+	const bool fullGlobalRefresh = !this->GlobalIndexInitialized;
 	const bool targetedGlobalRefresh = this->GlobalTargetedRefresh;
 	this->GlobalTargetedRefresh = false;
 	if (fullGlobalRefresh)
 	{
-		this->GlobalRefreshRequested = false;
-		this->RefreshGlobalCandidates();
+		this->EnsureGlobalCarrierIndex();
 	}
 	bool globalRefresh = fullGlobalRefresh || targetedGlobalRefresh;
 	if (SkillPerf::UIRenderTicks % 100 == 0)
@@ -4173,13 +4163,6 @@ void SkillUIManager::Update()
 		this->FocusCycleRequested = true;
 	}
 	focusWasDown = focusDown;
-
-	if (this->GlobalRefreshRequested)
-	{
-		this->GlobalRefreshRequested = false;
-		this->RefreshGlobalCandidates();
-		globalRefresh = true;
-	}
 
 	const bool localRefresh = this->LocalRefreshRequested;
 	this->LocalRefreshRequested = false;
@@ -4503,8 +4486,6 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 	{
 		return;
 	}
-	SkillUIManager::InvalidateGlobalPanel();
-
 	const bool overrideUnits = button->GlobalPanel || !button->Units.empty();
 	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
 	if (overrideUnits)

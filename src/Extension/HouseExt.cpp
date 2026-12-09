@@ -42,7 +42,7 @@ void HouseTech::Grant(const std::string& tech)
 	if (!tech.empty() && !this->HasTech(tech))
 	{
 		this->Techs.push_back(tech);
-		SkillUIManager::InvalidateGlobalPanel();
+		SkillUIManager::NotifyGlobalStateChanged();
 		Debug::Log("[HouseTech] grant [%s] house=%p total=%d\n",
 			tech.c_str(), this->Owner, static_cast<int>(this->Techs.size()));
 	}
@@ -54,7 +54,7 @@ void HouseTech::Revoke(const std::string& tech)
 	if (it != this->Techs.end())
 	{
 		this->Techs.erase(it);
-		SkillUIManager::InvalidateGlobalPanel();
+		SkillUIManager::NotifyGlobalStateChanged();
 		Debug::Log("[HouseTech] revoke [%s] house=%p total=%d\n",
 			tech.c_str(), this->Owner, static_cast<int>(this->Techs.size()));
 	}

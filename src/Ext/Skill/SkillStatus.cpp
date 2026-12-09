@@ -202,7 +202,6 @@ void SkillStatus::Awake()
 	this->EnsureAmmoInitialized();
 	this->LastLimbo = this->pTechno ? this->pTechno->InLimbo : false;
 	SkillUIManager::RegisterGlobalUnit(this->pTechno);
-	SkillUIManager::RequestGlobalRebuild();
 
 	Debug::Log("[SkillUnit] type=%s unique=%d health=%d ammo=%d\n",
 		this->pTechno && this->pTechno->GetTechnoType()

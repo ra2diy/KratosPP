@@ -403,7 +403,7 @@ public:
 	void RemoveUnitFromGroup(GroupRuntime& group, const UnitKey& unit);
 	void RecomputeGroupFocus(GroupRuntime& group);
 	static UnitKey MakeUnitKey(TechnoClass* unit);
-	void RefreshGlobalCandidates();
+	void EnsureGlobalCarrierIndex();
 	void RefreshGlobalCandidatesForUnit(TechnoClass* unit);
 	void AddCandidate(std::vector<PanelCandidate>& candidates,
 		CommandSetData* set, const std::vector<TechnoClass*>& units, bool attached);
@@ -440,6 +440,7 @@ public:
 		uint8_t kind = 0);
 	static void NotifySelectionChanged();
 	static void RequestLocalRebuild();
+	static void NotifyGlobalStateChanged();
 	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit);
 	void FlushSkillUiEvents();
 	void ApplySelectionFromEngine();
@@ -448,8 +449,6 @@ public:
 	static void EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
 		int oldValue, int newValue, bool structural, const char* source);
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
-	static void InvalidateGlobalPanel();
-	static void RequestGlobalRebuild();
 	static void OnGadgetDestroyed(GadgetClass* gadget);
 
 	void OnButtonClick(SkillButton* button);
@@ -493,7 +492,6 @@ public:
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsRegistered = false;
 	bool GlobalIndexInitialized = false;
-	bool GlobalRefreshRequested = false;
 	bool GlobalTargetedRefresh = false;
 	bool LocalRefreshRequested = false;
 	bool LocalApplyRequested = false;
