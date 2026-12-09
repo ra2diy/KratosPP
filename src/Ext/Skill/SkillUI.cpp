@@ -4085,7 +4085,7 @@ void SkillUIManager::RebuildGroupsForUnits(
 	}
 }
 
-void SkillUIManager::ApplyGroups(bool localDirty, bool fullGlobalRefresh)
+void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 {
 	std::unordered_set<std::string> active{};
 	for (auto& [groupId, group] : this->Groups)
@@ -4096,8 +4096,7 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool fullGlobalRefresh)
 		}
 		const bool globalDirtyForGroup = fullGlobalRefresh
 			|| this->DirtyGlobalGroups.find(groupId) != this->DirtyGlobalGroups.end();
-		const bool dirty = (group.Global ? globalDirtyForGroup : localDirty)
-			|| group.Dirty;
+		const bool dirty = (group.Global && globalDirtyForGroup) || group.Dirty;
 		if (group.Dormant && !dirty)
 		{
 			continue;
@@ -4485,7 +4484,7 @@ void SkillUIManager::FlushSkillUiEvents()
 				this->Cooldowns.EraseUnit(MakeUnitKey(event.Unit));
 			}
 			this->RefreshGlobalForUnit(event.Unit);
-			this->LocalRefreshRequested = true;
+			this->RefreshLocalForUnit(event.Unit);
 			break;
 		case SkillUiEventType::SkillReport:
 			if (event.Structural || ShouldReport(event.Unit, event.SkillId))
@@ -4813,7 +4812,7 @@ void SkillUIManager::Update()
 		this->RebuildGroupsForUnits(panelUnits, false);
 	}
 
-	this->ApplyGroups(localRefresh, fullGlobalRefresh);
+	this->ApplyGroups(fullGlobalRefresh);
 }
 
 void SkillUIManager::OnButtonClick(SkillButton* button)

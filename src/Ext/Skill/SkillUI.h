@@ -409,7 +409,7 @@ public:
 	void RebuildGlobalIndexForUnit(const UnitKey& key);
 	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
-	void ApplyGroups(bool localDirty, bool fullGlobalRefresh);
+	void ApplyGroups(bool fullGlobalRefresh);
 	void SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
 		const UnitContribution* value, bool markDirty = true);
 	ButtonRuntime* EnsureButtonRuntime(const std::string& groupId,
