@@ -312,6 +312,8 @@ public:
 		std::vector<PanelCandidate>& candidates);
 	static void RegisterGlobalUnit(TechnoClass* unit);
 	static void UnregisterGlobalUnit(TechnoClass* unit);
+	static void RegisterPlacedBuilding(TechnoClass* building, TechnoClass* owner);
+	static void UnregisterPlacedBuilding(TechnoClass* building);
 	std::vector<TechnoClass*> GetGlobalCarrierUnits() const;
 	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	void ApplyGroups(bool localDirty, bool globalDirty);
@@ -385,8 +387,8 @@ public:
 	std::map<std::string, GroupRuntime> Groups{};
 	std::vector<std::string> GroupCreationOrder{};
 	std::deque<SkillUiEvent> SkillUiEvents{};
-	std::vector<TechnoClass*> GlobalUnits{};
 	std::map<UnitKey, std::vector<std::string>> GlobalCarrierIndex{};
+	std::unordered_map<TechnoClass*, TechnoClass*> PlacedBuildingOwners{};
 	std::vector<std::string> ActiveOverrides{};
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsRegistered = false;

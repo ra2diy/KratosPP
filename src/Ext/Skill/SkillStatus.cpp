@@ -755,6 +755,14 @@ void SkillStatus::Clean()
 	this->Runtimes.clear();
 	this->RuntimesInitialized = false;
 	this->GrantedCommandSets.clear();
+	for (const auto& [skillId, prod] : this->Productions)
+	{
+		(void)skillId;
+		for (BuildingClass* building : prod.PlacedBuildings)
+		{
+			SkillUIManager::UnregisterPlacedBuilding(building);
+		}
+	}
 	this->Productions.clear();
 	this->ProductionQueues.clear();
 	this->Pending = {};
@@ -873,6 +881,7 @@ void SkillStatus::RebindAfterLoad()
 				findTechno(uniqueId)))
 			{
 				prod.PlacedBuildings.push_back(building);
+				SkillUIManager::RegisterPlacedBuilding(building, this->pTechno);
 			}
 		}
 	}
@@ -1644,6 +1653,7 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 			timer->State1 ? 1 : 0, timer->State2 ? 1 : 0);
 	}
 	it->second.PlacedBuildings.push_back(building);
+	SkillUIManager::RegisterPlacedBuilding(building, this->pTechno);
 	if (!data->ProductionAttachEffects.empty())
 	{
 		if (AttachEffect* ae = GetAEManager<TechnoExt>(building))
@@ -1936,13 +1946,19 @@ void SkillStatus::OnObjectRemoved(TechnoClass* unit)
 		return;
 	}
 	SkillUiReport::MoneyWatchers.erase(unit);
-	for (TechnoClass* owner : SkillUIManager::Instance.GlobalUnits)
+	auto owner = SkillUIManager::Instance.PlacedBuildingOwners.find(unit);
+	if (owner != SkillUIManager::Instance.PlacedBuildingOwners.end())
 	{
-		TechnoExt::ExtData* ext = owner ? TechnoExt::ExtMap.Find(owner) : nullptr;
+		TechnoClass* ownerUnit = owner->second;
+		TechnoExt::ExtData* ext = ownerUnit ? TechnoExt::ExtMap.Find(ownerUnit) : nullptr;
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 		if (status)
 		{
 			status->ForgetPlacedBuilding(unit);
+		}
+		else
+		{
+			SkillUIManager::Instance.PlacedBuildingOwners.erase(owner);
 		}
 	}
 }
@@ -1968,6 +1984,7 @@ void SkillStatus::ForgetPlacedBuilding(TechnoClass* building)
 				prod.PlacedBuildingUniqueIds.end(), uniqueId),
 			prod.PlacedBuildingUniqueIds.end());
 	}
+	SkillUIManager::UnregisterPlacedBuilding(building);
 }
 
 void SkillStatus::OnHealthChanged(TechnoClass* unit, int oldValue, int newValue)

@@ -2107,8 +2107,8 @@ void SkillUIManager::InitClear()
 	this->GroupPresets.clear();
 	this->Groups.clear();
 	this->GroupCreationOrder.clear();
-	this->GlobalUnits.clear();
 	this->GlobalCarrierIndex.clear();
+	this->PlacedBuildingOwners.clear();
 	this->GlobalIndexInitialized = false;
 	this->GlobalRefreshRequested = false;
 	this->GlobalTargetedRefresh = false;
@@ -2255,7 +2255,6 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 			}),
 		this->SkillUiEvents.end());
 	// Make the unit untracked first; next global refresh rebuilds Groups.
-	removeUnit(this->GlobalUnits);
 	this->GlobalCarrierIndex.erase(MakeUnitKey(unit));
 	this->GlobalTargetedRefresh = true;
 	this->LocalRefreshRequested = true;
@@ -3277,11 +3276,6 @@ void SkillUIManager::RegisterGlobalUnit(TechnoClass* unit)
 	{
 		return;
 	}
-	auto& units = SkillUIManager::Instance.GlobalUnits;
-	if (std::find(units.begin(), units.end(), unit) == units.end())
-	{
-		units.push_back(unit);
-	}
 	if (SkillUIManager::Instance.GlobalIndexInitialized)
 	{
 		SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(unit);
@@ -3294,12 +3288,23 @@ void SkillUIManager::UnregisterGlobalUnit(TechnoClass* unit)
 	{
 		return;
 	}
-	auto& units = SkillUIManager::Instance.GlobalUnits;
-	units.erase(std::remove(units.begin(), units.end(), unit), units.end());
 	SkillUIManager::Instance.GlobalCarrierIndex.erase(MakeUnitKey(unit));
-	if (SkillUIManager::Instance.GlobalIndexInitialized)
+	SkillUIManager::Instance.GlobalTargetedRefresh = true;
+}
+
+void SkillUIManager::RegisterPlacedBuilding(TechnoClass* building, TechnoClass* owner)
+{
+	if (building && owner)
 	{
-		SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(unit);
+		SkillUIManager::Instance.PlacedBuildingOwners[building] = owner;
+	}
+}
+
+void SkillUIManager::UnregisterPlacedBuilding(TechnoClass* building)
+{
+	if (building)
+	{
+		SkillUIManager::Instance.PlacedBuildingOwners.erase(building);
 	}
 }
 
@@ -3323,20 +3328,6 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 	{
 		return;
 	}
-	auto& units = this->GlobalUnits;
-	auto found = std::find(units.begin(), units.end(), unit);
-	if (IsPanelUnit(unit))
-	{
-		if (found == units.end())
-		{
-			units.push_back(unit);
-		}
-	}
-	else if (found != units.end())
-	{
-		units.erase(found);
-	}
-
 	const UnitKey key = MakeUnitKey(unit);
 	std::vector<PanelCandidate> fresh{};
 	if (IsPanelUnit(unit))
@@ -3393,48 +3384,64 @@ void SkillUIManager::RefreshGlobalCandidates()
 
 	if (!this->GlobalIndexInitialized)
 	{
-		this->GlobalUnits.clear();
-		auto scanArray = [&](auto* array)
+		this->GlobalCarrierIndex.clear();
+		if (TechnoClass::Array)
 		{
-			if (!array)
+			for (int i = 0; i < TechnoClass::Array->Count; ++i)
 			{
-				return;
-			}
-			for (int i = 0; i < array->Count; ++i)
-			{
-				TechnoClass* unit = array->GetItem(i);
-				if (unit && unit->IsAlive)
+				TechnoClass* unit = TechnoClass::Array->GetItem(i);
+				if (!IsPanelUnit(unit))
 				{
-					this->GlobalUnits.push_back(unit);
+					continue;
+				}
+				std::vector<PanelCandidate> fresh{};
+				this->CollectCandidates({ unit }, true, fresh);
+				if (fresh.empty())
+				{
+					continue;
+				}
+				std::vector<std::string>& groups =
+					this->GlobalCarrierIndex[MakeUnitKey(unit)];
+				for (const PanelCandidate& candidate : fresh)
+				{
+					if (candidate.Set && std::find(groups.begin(), groups.end(),
+						candidate.Group) == groups.end())
+					{
+						groups.push_back(candidate.Group);
+					}
 				}
 			}
-		};
-		scanArray(TechnoClass::Array.get());
+		}
 		this->GlobalIndexInitialized = true;
 	}
-	this->GlobalUnits.erase(
-		std::remove_if(this->GlobalUnits.begin(), this->GlobalUnits.end(),
-			[](TechnoClass* unit) { return !IsPanelUnit(unit); }),
-		this->GlobalUnits.end());
-
-	this->GlobalCarrierIndex.clear();
-	for (TechnoClass* unit : this->GlobalUnits)
+	else
 	{
-		std::vector<PanelCandidate> fresh{};
-		this->CollectCandidates({ unit }, true, fresh);
-		if (fresh.empty())
+		for (auto it = this->GlobalCarrierIndex.begin();
+			it != this->GlobalCarrierIndex.end();)
 		{
-			continue;
-		}
-		std::vector<std::string>& groups =
-			this->GlobalCarrierIndex[MakeUnitKey(unit)];
-		for (const PanelCandidate& candidate : fresh)
-		{
-			if (candidate.Set && std::find(groups.begin(), groups.end(),
-				candidate.Group) == groups.end())
+			TechnoClass* unit = it->first.Ptr;
+			if (!IsPanelUnit(unit))
 			{
-				groups.push_back(candidate.Group);
+				it = this->GlobalCarrierIndex.erase(it);
+				continue;
 			}
+			std::vector<PanelCandidate> fresh{};
+			this->CollectCandidates({ unit }, true, fresh);
+			if (fresh.empty())
+			{
+				it = this->GlobalCarrierIndex.erase(it);
+				continue;
+			}
+			it->second.clear();
+			for (const PanelCandidate& candidate : fresh)
+			{
+				if (candidate.Set && std::find(it->second.begin(), it->second.end(),
+					candidate.Group) == it->second.end())
+				{
+					it->second.push_back(candidate.Group);
+				}
+			}
+			++it;
 		}
 	}
 	this->GlobalTargetedRefresh = true;
