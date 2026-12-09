@@ -489,6 +489,9 @@ public:
 	bool PanelHasVisibleButton(const SkillPanel& panel) const;
 	bool GroupHasVisibleButton(const GroupRuntime& group) const;
 	void RefreshLocalCandidatesForUnit(TechnoClass* unit);
+	void RemoveUnitFromLocalGroups(TechnoClass* unit);
+	void ApplyLocalSelectionDelta(const std::vector<TechnoClass*>& previous,
+		const std::vector<TechnoClass*>& current);
 	void RebuildActivePanels();
 	void EnsureDisplayedGroup();
 	void CycleDisplayedGroup();

@@ -3773,6 +3773,82 @@ static std::vector<SkillPanel*> DisplayablePanels()
 	return active;
 }
 
+void SkillUIManager::RemoveUnitFromLocalGroups(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return;
+	}
+	const UnitKey key = MakeUnitKey(unit);
+	for (auto it = this->Groups.begin(); it != this->Groups.end();)
+	{
+		GroupRuntime& group = it->second;
+		if (group.Global || group.Members.find(key) == group.Members.end())
+		{
+			++it;
+			continue;
+		}
+		group.Members.erase(key);
+		for (ButtonRuntime& button : group.Buttons)
+		{
+			button.Contributions.erase(key);
+			button.Aggregate = BuildButtonAggregate(button, button.SkillId);
+			button.Dirty = true;
+		}
+		group.Cooldowns.EraseUnit(key);
+		group.MemberOrder.erase(
+			std::remove(group.MemberOrder.begin(), group.MemberOrder.end(), key),
+			group.MemberOrder.end());
+		if (group.Focus == key)
+		{
+			group.Focus = UnitKey{};
+		}
+		this->RecomputeGroupFocus(group);
+		group.Dirty = true;
+		if (group.Members.empty() && !this->GroupHasVisibleButton(group))
+		{
+			it = this->Groups.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+}
+
+void SkillUIManager::ApplyLocalSelectionDelta(
+	const std::vector<TechnoClass*>& previous,
+	const std::vector<TechnoClass*>& current)
+{
+	auto contains = [](const std::vector<TechnoClass*>& list, TechnoClass* unit)
+	{
+		return std::find(list.begin(), list.end(), unit) != list.end();
+	};
+	for (TechnoClass* unit : previous)
+	{
+		if (!contains(current, unit))
+		{
+			this->RemoveUnitFromLocalGroups(unit);
+		}
+	}
+	for (TechnoClass* unit : current)
+	{
+		if (!contains(previous, unit) && IsPanelUnit(unit))
+		{
+			this->CollectGroupsForUnits({ unit }, false);
+		}
+	}
+	for (auto& [groupId, group] : this->Groups)
+	{
+		(void)groupId;
+		if (!group.Global)
+		{
+			this->SortGroupSets(group);
+		}
+	}
+	this->LocalApplyRequested = true;
+}
+
 void SkillUIManager::RefreshLocalCandidatesForUnit(TechnoClass* unit)
 {
 	if (!IsPanelUnit(unit)
@@ -3781,7 +3857,16 @@ void SkillUIManager::RefreshLocalCandidatesForUnit(TechnoClass* unit)
 	{
 		return;
 	}
-	this->RebuildGroupsForUnits(this->SelectedUnits, false);
+	this->RemoveUnitFromLocalGroups(unit);
+	this->CollectGroupsForUnits({ unit }, false);
+	for (auto& [groupId, group] : this->Groups)
+	{
+		(void)groupId;
+		if (!group.Global)
+		{
+			this->SortGroupSets(group);
+		}
+	}
 	this->LocalApplyRequested = true;
 }
 
@@ -4379,6 +4464,7 @@ void SkillUIManager::ApplySelectionFromEngine()
 		}
 	}
 
+	const std::vector<TechnoClass*> previousSelected = this->SelectedUnits;
 	this->SelectedUnits = currentUnits;
 	const bool pruneDeadOnly = onlyDeadRemoved && firstNow;
 	if (pruneDeadOnly)
@@ -4389,13 +4475,13 @@ void SkillUIManager::ApplySelectionFromEngine()
 	else
 	{
 		this->DisplayedGroup.clear();
-				this->ActiveOverrides.clear();
+		this->ActiveOverrides.clear();
 		if (this->Targeting || this->PlacementMode)
 		{
 			this->CancelTargetingAndPending();
 		}
 	}
-	this->LocalRefreshRequested = true;
+	this->ApplyLocalSelectionDelta(previousSelected, currentUnits);
 }
 
 void SkillUIManager::Update()
