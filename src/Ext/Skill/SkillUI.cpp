@@ -717,7 +717,7 @@ void SkillUIManager::RemoveButtonSubscriptions(SkillButton* button)
 		}
 		unitIt = unitIt->second.empty() ? this->Subscriptions.erase(unitIt) : std::next(unitIt);
 	}
-	this->RefreshCostWatchers(button->Units);
+	this->RefreshCostWatchers(this->ButtonUnits(button));
 }
 
 void SkillUIManager::SyncButtonSubscriptions(SkillButton* button)
@@ -731,7 +731,7 @@ void SkillUIManager::SyncButtonSubscriptions(SkillButton* button)
 	}
 	this->RemoveButtonSubscriptions(button);
 	const uint64_t panelId = this->EnsurePanelId(*button->Panel);
-	for (TechnoClass* unit : button->Units)
+	for (TechnoClass* unit : this->ButtonUnits(button))
 	{
 		if (!unit)
 		{
@@ -745,7 +745,7 @@ void SkillUIManager::SyncButtonSubscriptions(SkillButton* button)
 			refs.push_back(SubscriptionRef{ panelId, button });
 		}
 	}
-	this->RefreshCostWatchers(button->Units);
+	this->RefreshCostWatchers(this->ButtonUnits(button));
 }
 
 void SkillUIManager::RegisterPanelSubscriptions(SkillPanel& panel)
@@ -788,7 +788,7 @@ void SkillUIManager::UnregisterPanelSubscriptions(SkillPanel& panel)
 		{
 			continue;
 		}
-		for (TechnoClass* unit : button->Units)
+		for (TechnoClass* unit : this->ButtonUnits(button))
 		{
 			if (std::find(units.begin(), units.end(), unit) == units.end())
 			{
@@ -926,9 +926,6 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 				{
 					continue;
 				}
-				button->Units.erase(
-					std::remove(button->Units.begin(), button->Units.end(), unit),
-					button->Units.end());
 				SkillUIManager::Instance.ReindexButtonUnits(button);
 				button->RemoveContribution(unit);
 			}
@@ -1048,12 +1045,6 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 	for (SkillButton* button : buttons)
 	{
 		if (!button || !button->Button || button->Button->SkillId != skillId)
-		{
-			continue;
-		}
-		const bool containsUnit =
-			std::find(button->Units.begin(), button->Units.end(), unit) != button->Units.end();
-		if (!containsUnit && !structural)
 		{
 			continue;
 		}
@@ -1258,9 +1249,15 @@ bool SkillButton::HasOtherButtonContribution(TechnoClass* unit) const
 		{
 			continue;
 		}
-		if (button->Button->SkillId == this->Button->SkillId
-			&& std::find(button->Units.begin(), button->Units.end(), unit)
-				!= button->Units.end())
+		if (button->Button->SkillId != this->Button->SkillId)
+		{
+			continue;
+		}
+		const ButtonRuntime* runtime = SkillUIManager::Instance.FindButtonRuntime(
+			this->Panel->Group, button->Button);
+		if (runtime
+			&& runtime->Contributions.find(SkillUIManager::MakeUnitKey(unit))
+				!= runtime->Contributions.end())
 		{
 			return true;
 		}
@@ -1278,7 +1275,7 @@ ButtonRuntime* SkillButton::Runtime()
 		this->Panel->Group, this->Button);
 }
 
-void SkillButton::RefreshAvailability()
+void SkillButton::RefreshAvailability(const std::vector<TechnoClass*>& units)
 {
 	this->EnsureIcon();
 	ButtonRuntime* runtime = this->Runtime();
@@ -1298,10 +1295,10 @@ void SkillButton::RefreshAvailability()
 	runtime->Contributions.clear();
 
 	if (this->Button->Action == CommandAction::CastSkill
-		&& this->Button->SkillId && !this->Units.empty())
+		&& this->Button->SkillId && !units.empty())
 	{
 		const SkillTypeData* data = SkillTypeRegistry::Get(this->Button->SkillId);
-		for (TechnoClass* unit : this->Units)
+		for (TechnoClass* unit : units)
 		{
 			if (!unit || !data)
 			{
@@ -1452,11 +1449,6 @@ void SkillButton::ApplyContribution(TechnoClass* unit,
 {
 	if (!unit || !this->Button || this->Button->Action != CommandAction::CastSkill
 		|| !this->Button->SkillId)
-	{
-		return;
-	}
-	if (newValue
-		&& std::find(this->Units.begin(), this->Units.end(), unit) == this->Units.end())
 	{
 		return;
 	}
@@ -2384,7 +2376,6 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	{
 		units.erase(std::remove(units.begin(), units.end(), unit), units.end());
 	};
-	std::vector<SkillPanel*> panels{};
 	const std::vector<SkillButton*> buttons = this->ButtonsForUnit(unit);
 	if (!buttons.empty())
 	{
@@ -2394,26 +2385,10 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 			{
 				continue;
 			}
-			if (button->Panel
-				&& std::find(panels.begin(), panels.end(), button->Panel) == panels.end())
-			{
-				panels.push_back(button->Panel);
-			}
-			removeUnit(button->Units);
+			std::vector<TechnoClass*> buttonUnits = this->ButtonUnits(button);
+			removeUnit(buttonUnits);
 			this->ReindexButtonUnits(button);
-			button->RefreshAvailability();
-		}
-	}
-	for (SkillPanel* panel : panels)
-	{
-		if (!panel)
-		{
-			continue;
-		}
-		removeUnit(panel->Units);
-		if (panel->Set && panel->Units.empty())
-		{
-			this->ClearPanel(*panel);
+			button->RefreshAvailability(buttonUnits);
 		}
 	}
 
@@ -2670,6 +2645,34 @@ std::vector<SkillButton*> SkillUIManager::ButtonsForUnit(TechnoClass* unit) cons
 	return buttons;
 }
 
+std::vector<TechnoClass*> SkillUIManager::ButtonUnits(SkillButton* button) const
+{
+	std::vector<TechnoClass*> units{};
+	if (!button || !button->Button || !button->Panel)
+	{
+		return units;
+	}
+	if (button->Button->Action != CommandAction::CastSkill)
+	{
+		return units;
+	}
+	const ButtonRuntime* runtime = this->FindButtonRuntime(
+		button->Panel->Group, button->Button);
+	if (runtime)
+	{
+		units.reserve(runtime->Contributions.size());
+		for (const auto& [key, contribution] : runtime->Contributions)
+		{
+			(void)contribution;
+			if (key.Ptr)
+			{
+				units.push_back(key.Ptr);
+			}
+		}
+	}
+	return units;
+}
+
 void SkillUIManager::RegisterButton(SkillButton* button)
 {
 	if (!button || !button->Panel)
@@ -2730,7 +2733,6 @@ void SkillUIManager::ClearPanel(SkillPanel& panel)
 	panel.Set = nullptr;
 	panel.Sets.clear();
 	panel.Subject = nullptr;
-	panel.Units.clear();
 }
 
 static bool IsPanelUnit(TechnoClass* unit)
@@ -3293,21 +3295,6 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 		panel.Global ? this->GetGlobalCarrierUnits() : std::vector<TechnoClass*>{};
 	const std::vector<TechnoClass*>& castUnits =
 		panel.Global ? carrierUnits : units;
-	if (panel.Global)
-	{
-		panel.Units.clear();
-		for (TechnoClass* unit : castUnits)
-		{
-			if (IsPanelUnit(unit))
-			{
-				panel.Units.push_back(unit);
-			}
-		}
-	}
-	else
-	{
-		panel.Units = units;
-	}
 
 	auto releaseButton = [&](SkillButton* button)
 	{
@@ -3366,7 +3353,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 		button->Slot = entry.Slot;
 		button->Set = entry.Set ? entry.Set : baseSet;
 		button->Subject = nullptr;
-		button->Units.clear();
+		std::vector<TechnoClass*> buttonUnits{};
 		if (entry.Data->Action == CommandAction::CastSkill)
 		{
 			for (TechnoClass* unit : castUnits)
@@ -3379,18 +3366,18 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 				SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
 				if (unitStatus && unitStatus->HasSkill(entry.Data->SkillId))
 				{
-					button->Units.push_back(unit);
+					buttonUnits.push_back(unit);
 				}
 			}
 		}
 		else
 		{
-			button->Units = castUnits;
+			buttonUnits = castUnits;
 		}
 		button->Panel = &panel;
 		button->GlobalPanel = panel.Global;
 		button->Disabled = false;
-		button->RefreshAvailability();
+		button->RefreshAvailability(buttonUnits);
 		this->RegisterButton(button);
 		panel.Buttons.push_back(button);
 	}
@@ -4832,11 +4819,13 @@ void SkillUIManager::Update()
 void SkillUIManager::OnButtonClick(SkillButton* button)
 {
 
-	if (!button || !button->Button || button->Units.empty())
+	if (!button || !button->Button)
 	{
 		return;
 	}
-	if (!this->Visible && button->Units.empty())
+	const std::vector<TechnoClass*> buttonUnits = this->ButtonUnits(button);
+	const bool castButton = button->Button->Action == CommandAction::CastSkill;
+	if (castButton && buttonUnits.empty())
 	{
 		return;
 	}
@@ -4846,11 +4835,11 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		this->CancelTargeting();
 	}
 
-	const bool overrideUnits = button->GlobalPanel || !button->Units.empty();
+	const bool overrideUnits = button->GlobalPanel || !buttonUnits.empty();
 	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
 	if (overrideUnits)
 	{
-		this->SelectedUnits = button->Units;
+		this->SelectedUnits = buttonUnits;
 	}
 	struct UnitRestore
 	{
@@ -5060,15 +5049,16 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 	{
 		return;
 	}
-	if (!this->Visible && button->Units.empty())
+	const std::vector<TechnoClass*> buttonUnits = this->ButtonUnits(button);
+	if (buttonUnits.empty())
 	{
 		return;
 	}
-	const bool overrideUnits = button->GlobalPanel || !button->Units.empty();
+	const bool overrideUnits = button->GlobalPanel || !buttonUnits.empty();
 	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
 	if (overrideUnits)
 	{
-		this->SelectedUnits = button->Units;
+		this->SelectedUnits = buttonUnits;
 	}
 	struct UnitRestore
 	{

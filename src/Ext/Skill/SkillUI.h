@@ -319,7 +319,7 @@ public:
 	virtual void OnMouseLeave() override;
 	virtual bool Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier) override;
 	const wchar_t* GetTooltipText();
-	void RefreshAvailability();
+	void RefreshAvailability(const std::vector<TechnoClass*>& units);
 	void EnsureIcon();
 	ButtonRuntime* Runtime();
 	bool HasOtherButtonContribution(TechnoClass* unit) const;
@@ -332,7 +332,6 @@ public:
 	CommandButtonData* Button = nullptr;
 	CommandSetData* Set = nullptr;
 	TechnoClass* Subject = nullptr;
-	std::vector<TechnoClass*> Units{};
 	bool IsHovering = false;
 	bool CastDisabled = false;
 	bool GlobalPanel = false;
@@ -378,7 +377,6 @@ struct SkillPanel
 	SkillBar* Bar = nullptr;
 	std::vector<SkillButton*> Buttons{};
 	TechnoClass* Subject = nullptr;
-	std::vector<TechnoClass*> Units{};
 };
 
 // Panel identity is Group only. Global is a candidate attribute,
@@ -574,5 +572,6 @@ private:
 		std::unordered_map<uint64_t, std::vector<SubscriptionRef>>> Subscriptions{};
 	std::vector<SkillButton*> ButtonsForSkill(uint64_t skillId) const;
 	std::vector<SkillButton*> ButtonsForUnit(TechnoClass* unit) const;
+	std::vector<TechnoClass*> ButtonUnits(SkillButton* button) const;
 	uint64_t NextPanelId = 1;
 };
