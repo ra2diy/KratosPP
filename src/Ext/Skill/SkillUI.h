@@ -486,6 +486,8 @@ public:
 	std::map<std::string, GroupPreset> GroupPresets{};
 	std::map<std::string, GroupRuntime> Groups{};
 	std::vector<std::string> GroupCreationOrder{};
+	std::map<UnitKey, uint64_t> UnitCreationOrder{};
+	uint64_t NextUnitCreationOrder = 0;
 	uint64_t GroupInvariantFailures = 0;
 	std::deque<SkillUiEvent> SkillUiEvents{};
 	std::map<UnitKey, std::vector<std::string>> GlobalCarrierIndex{};

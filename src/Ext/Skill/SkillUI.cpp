@@ -8,6 +8,7 @@
 #include <cwchar>
 #include <cmath>
 #include <chrono>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include <Windows.h>
@@ -2222,6 +2223,8 @@ void SkillUIManager::InitClear()
 	this->GroupPresets.clear();
 	this->Groups.clear();
 	this->GroupCreationOrder.clear();
+	this->UnitCreationOrder.clear();
+	this->NextUnitCreationOrder = 0;
 	this->GlobalCarrierIndex.clear();
 	this->PlacedBuildingOwners.clear();
 	this->GlobalIndexInitialized = false;
@@ -2370,6 +2373,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		this->SkillUiEvents.end());
 	// Make the unit untracked first; next global refresh rebuilds Groups.
 	this->GlobalCarrierIndex.erase(MakeUnitKey(unit));
+	this->UnitCreationOrder.erase(MakeUnitKey(unit));
 	this->Cooldowns.EraseUnit(MakeUnitKey(unit));
 	this->GlobalTargetedRefresh = true;
 	this->LocalRefreshRequested = true;
@@ -2803,10 +2807,6 @@ void SkillUIManager::RemoveUnitFromGroup(GroupRuntime& group, const UnitKey& uni
 		if (!groupId.empty())
 		{
 			this->Groups.erase(groupId);
-			this->GroupCreationOrder.erase(
-				std::remove(this->GroupCreationOrder.begin(),
-					this->GroupCreationOrder.end(), groupId),
-				this->GroupCreationOrder.end());
 		}
 	}
 }
@@ -3436,6 +3436,13 @@ void SkillUIManager::RegisterGlobalUnit(TechnoClass* unit)
 	{
 		return;
 	}
+	const UnitKey key = MakeUnitKey(unit);
+	if (SkillUIManager::Instance.UnitCreationOrder.find(key)
+		== SkillUIManager::Instance.UnitCreationOrder.end())
+	{
+		SkillUIManager::Instance.UnitCreationOrder[key] =
+			++SkillUIManager::Instance.NextUnitCreationOrder;
+	}
 	if (SkillUIManager::Instance.GlobalIndexInitialized)
 	{
 		SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(unit);
@@ -3448,7 +3455,9 @@ void SkillUIManager::UnregisterGlobalUnit(TechnoClass* unit)
 	{
 		return;
 	}
-	SkillUIManager::Instance.GlobalCarrierIndex.erase(MakeUnitKey(unit));
+	const UnitKey key = MakeUnitKey(unit);
+	SkillUIManager::Instance.GlobalCarrierIndex.erase(key);
+	SkillUIManager::Instance.UnitCreationOrder.erase(key);
 	SkillUIManager::Instance.GlobalTargetedRefresh = true;
 }
 
@@ -3470,14 +3479,39 @@ void SkillUIManager::UnregisterPlacedBuilding(TechnoClass* building)
 
 std::vector<TechnoClass*> SkillUIManager::GetGlobalCarrierUnits() const
 {
-	std::vector<TechnoClass*> units{};
-	units.reserve(this->GlobalCarrierIndex.size());
+	std::vector<UnitKey> keys{};
+	keys.reserve(this->GlobalCarrierIndex.size());
 	for (const auto& entry : this->GlobalCarrierIndex)
 	{
 		if (entry.first.Ptr)
 		{
-			units.push_back(entry.first.Ptr);
+			keys.push_back(entry.first);
 		}
+	}
+	std::sort(keys.begin(), keys.end(), [this](const UnitKey& a, const UnitKey& b)
+	{
+		const auto aOrder = this->UnitCreationOrder.find(a);
+		const auto bOrder = this->UnitCreationOrder.find(b);
+		if (aOrder != this->UnitCreationOrder.end()
+			&& bOrder != this->UnitCreationOrder.end())
+		{
+			return aOrder->second < bOrder->second;
+		}
+		if (aOrder != this->UnitCreationOrder.end())
+		{
+			return true;
+		}
+		if (bOrder != this->UnitCreationOrder.end())
+		{
+			return false;
+		}
+		return a.UniqueID < b.UniqueID;
+	});
+	std::vector<TechnoClass*> units{};
+	units.reserve(keys.size());
+	for (const UnitKey& key : keys)
+	{
+		units.push_back(key.Ptr);
 	}
 	return units;
 }
@@ -3594,6 +3628,33 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 	this->GlobalTargetedRefresh = true;
 }
 
+static int PanelGroupPriority(const SkillPanel* panel)
+{
+	if (!panel)
+	{
+		return 0;
+	}
+	auto preset = SkillUIManager::Instance.GroupPresets.find(panel->Group);
+	if (preset != SkillUIManager::Instance.GroupPresets.end())
+	{
+		return preset->second.Priority;
+	}
+	return panel->Set ? panel->Set->Priority : 0;
+}
+
+static int PanelGroupCreationOrder(const SkillPanel* panel)
+{
+	if (!panel)
+	{
+		return std::numeric_limits<int>::max();
+	}
+	const auto& order = SkillUIManager::Instance.GroupCreationOrder;
+	auto it = std::find(order.begin(), order.end(), panel->Group);
+	return it == order.end()
+		? std::numeric_limits<int>::max()
+		: static_cast<int>(std::distance(order.begin(), it));
+}
+
 static std::vector<SkillPanel*> FocusPanels()
 {
 	std::vector<SkillPanel*> active{};
@@ -3608,9 +3669,17 @@ static std::vector<SkillPanel*> FocusPanels()
 	std::sort(active.begin(), active.end(),
 		[](const SkillPanel* a, const SkillPanel* b)
 		{
-			if (a->Set->Priority != b->Set->Priority)
+			const int aPriority = PanelGroupPriority(a);
+			const int bPriority = PanelGroupPriority(b);
+			if (aPriority != bPriority)
 			{
-				return a->Set->Priority > b->Set->Priority;
+				return aPriority > bPriority;
+			}
+			const int aOrder = PanelGroupCreationOrder(a);
+			const int bOrder = PanelGroupCreationOrder(b);
+			if (aOrder != bOrder)
+			{
+				return aOrder < bOrder;
 			}
 			return a->Group < b->Group;
 		});
@@ -3712,10 +3781,6 @@ void SkillUIManager::RebuildGroupsForUnits(
 	{
 		if (it->second.Global == global)
 		{
-			this->GroupCreationOrder.erase(
-				std::remove(this->GroupCreationOrder.begin(),
-					this->GroupCreationOrder.end(), it->first),
-				this->GroupCreationOrder.end());
 			it = this->Groups.erase(it);
 		}
 		else
@@ -3961,14 +4026,14 @@ void SkillUIManager::EnsureFocus()
 	{
 		if (panel->Group == this->FocusedGroup)
 		{
-			this->FocusedPriority = panel->Set->Priority;
+			this->FocusedPriority = PanelGroupPriority(panel);
 			return;
 		}
 	}
 	SkillPanel* next = nullptr;
 	for (SkillPanel* panel : active)
 	{
-		if (panel->Set->Priority < this->FocusedPriority)
+		if (PanelGroupPriority(panel) < this->FocusedPriority)
 		{
 			next = panel;
 			break;
@@ -3979,7 +4044,7 @@ void SkillUIManager::EnsureFocus()
 		next = active.front();
 	}
 	this->FocusedGroup = next->Group;
-	this->FocusedPriority = next->Set->Priority;
+	this->FocusedPriority = PanelGroupPriority(next);
 }
 
 void SkillUIManager::CycleFocus()
@@ -4007,7 +4072,7 @@ void SkillUIManager::CycleFocus()
 	}
 	const size_t next = (current + 1) % active.size();
 	this->FocusedGroup = active[next]->Group;
-	this->FocusedPriority = active[next]->Set->Priority;
+	this->FocusedPriority = PanelGroupPriority(active[next]);
 }
 
 void SkillUIManager::RebuildActivePanels()
