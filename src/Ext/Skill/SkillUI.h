@@ -66,27 +66,32 @@ struct SkillAggregate
 	SkillProductionState ProdState = SkillProductionState::Idle;
 };
 
-struct SkillContribution
-{
-	TechnoClass* Unit = nullptr;
-	uint64_t SkillId = 0;
-	bool Visible = false;
-	bool CanCast = false;
-	int Charges = 0;
-	bool Production = false;
-	int Orders = 0;
-	int Active = 0;
-	int Held = 0;
-	int NoFunds = 0;
-	int Ready = 0;
-	int Progress = 0;
-	int ProductionDuration = 0;
-};
-
 struct UnitKey
 {
 	TechnoClass* Ptr = nullptr;
 	DWORD UniqueID = 0;
+
+	UnitKey() = default;
+
+	UnitKey(TechnoClass* ptr)
+		: Ptr(ptr), UniqueID(ptr ? ptr->UniqueID : 0)
+	{
+	}
+
+	UnitKey(TechnoClass* ptr, DWORD uniqueId)
+		: Ptr(ptr), UniqueID(uniqueId)
+	{
+	}
+
+	operator TechnoClass*() const
+	{
+		return Ptr;
+	}
+
+	TechnoClass* operator->() const
+	{
+		return Ptr;
+	}
 
 	bool operator==(const UnitKey& other) const
 	{
@@ -153,6 +158,7 @@ struct GroupPreset
 struct UnitContribution
 {
 	UnitKey Unit{};
+	uint64_t SkillId = 0;
 	bool Visible = false;
 	bool CanCast = false;
 	int Charges = 0;
@@ -167,6 +173,8 @@ struct UnitContribution
 	int Progress = 0;
 	int ProductionDuration = 0;
 };
+
+using SkillContribution = UnitContribution;
 
 struct ButtonRuntime
 {
