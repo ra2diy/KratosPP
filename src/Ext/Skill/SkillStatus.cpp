@@ -2712,19 +2712,6 @@ SkillAvailability SkillStatus::PublishAvailability(const SkillTypeData* data)
 	return result;
 }
 
-void SkillStatus::PublishAllAvailability()
-{
-	for (const auto& [skillId, runtime] : this->Runtimes)
-	{
-		const SkillTypeData* data = runtime.Data
-			? runtime.Data : SkillTypeRegistry::Get(skillId);
-		if (data)
-		{
-			this->PublishAvailability(data);
-		}
-	}
-}
-
 bool SkillStatus::CanCast(uint64_t skillId)
 {
 	if (!this->pTechno || !this->pTechno->IsAlive || this->pTechno->InLimbo)

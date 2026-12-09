@@ -3983,17 +3983,6 @@ void SkillUIManager::Update()
 {
 	++SkillPerf::UIRenderTicks;
 	this->FlushSkillUiEvents();
-	for (const auto& [unit, skills] : this->Subscriptions)
-	{
-		(void)skills;
-		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status)
-		{
-			status->PublishAllAvailability();
-		}
-	}
-	this->FlushSkillUiEvents();
 	if (this->CastAttempt.Active && this->UpdateCastAttempt())
 	{
 		return;
