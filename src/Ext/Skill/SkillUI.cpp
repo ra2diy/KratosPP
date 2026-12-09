@@ -838,6 +838,8 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	contribution.Visible = status->IsVisible(skillId);
 	contribution.CanCast = contribution.Visible && status->CanCast(skillId);
 	contribution.Charges = runtime->ChargeCount;
+	contribution.CooldownRemain = std::max(0, runtime->Cooldown);
+	contribution.ChargeRemain = std::max(0, runtime->RechargeTimer);
 	contribution.Production = data->Type == SkillType::Production;
 	if (contribution.Production)
 	{
@@ -1227,25 +1229,18 @@ SkillClockState SkillButton::ComputeClock(
 	{
 		int liveRemain = -1;
 		int liveDuration = 0;
-		for (TechnoClass* unit : this->Units)
+		for (const auto& [unit, contribution] : this->UnitContributions)
 		{
-			TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
-			if (!unitStatus || !unitStatus->HasSkill(this->Button->SkillId))
+			(void)unit;
+			if (!contribution.Production
+				|| (contribution.Active <= 0 && contribution.Held <= 0
+					&& contribution.NoFunds <= 0 && contribution.Orders <= 0))
 			{
 				continue;
 			}
-			if (!unitStatus->IsProductionActive(this->Button->SkillId)
-				&& !unitStatus->IsProductionHeld(this->Button->SkillId)
-				&& !unitStatus->IsProductionNoFunds(this->Button->SkillId)
-				&& !unitStatus->HasProductionOrder(this->Button->SkillId))
-			{
-				continue;
-			}
-			const int unitDuration = std::max(1, unitStatus->GetProductionDuration(this->Button->SkillId));
+			const int unitDuration = std::max(1, contribution.ProductionDuration);
 			const int progress = std::clamp(
-				unitStatus->GetProductionProgress(this->Button->SkillId),
-				0, unitDuration);
+				contribution.Progress, 0, unitDuration);
 			const int unitRemain = std::clamp(unitDuration - progress, 0, unitDuration);
 			if (liveRemain < 0 || unitRemain < liveRemain)
 			{
@@ -1278,19 +1273,13 @@ SkillClockState SkillButton::ComputeClock(
 			}
 		}
 	}
-	for (TechnoClass* unit : this->Units)
+	for (const auto& [unit, contribution] : this->UnitContributions)
 	{
-		TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-		SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
-		SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(this->Button->SkillId) : nullptr;
-		if (!unitRuntime)
-		{
-			continue;
-		}
+		(void)unit;
 		if (skill->MaxCharges > 0 && skill->ChargeTime > 0
-			&& unitRuntime->ChargeCount < skill->MaxCharges)
+			&& contribution.Charges < skill->MaxCharges)
 		{
-			maxCharge = std::max(maxCharge, std::max(0, unitRuntime->RechargeTimer));
+			maxCharge = std::max(maxCharge, std::max(0, contribution.ChargeRemain));
 		}
 	}
 	if (maxCharge > 0 && maxCooldown > 0)
