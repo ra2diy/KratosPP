@@ -4515,7 +4515,14 @@ void SkillUIManager::FlushSkillUiEvents()
 			}
 			break;
 		case SkillUiEventType::HouseTechChanged:
-			this->LocalRefreshRequested = true;
+			for (auto& [groupId, group] : this->Groups)
+			{
+				(void)groupId;
+				if (!group.Global)
+				{
+					group.Dirty = true;
+				}
+			}
 			for (const auto& [groupId, group] : this->Groups)
 			{
 				if (group.Global)
@@ -4803,11 +4810,6 @@ void SkillUIManager::Update()
 		}
 		return;
 	}
-	if (this->DisplayCycleRequested)
-	{
-		this->LocalRefreshRequested = true;
-	}
-
 	if (localRefresh)
 	{
 		std::vector<TechnoClass*> panelUnits{};
