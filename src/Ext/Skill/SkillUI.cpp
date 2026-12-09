@@ -1138,23 +1138,6 @@ void SkillUIManager::SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId
 		{
 			member->second.Contributions.erase(skillId);
 		}
-		for (ButtonRuntime& button : group.Buttons)
-		{
-			if (button.SkillId != skillId)
-			{
-				continue;
-			}
-			if (value)
-			{
-				button.Contributions[key] = *value;
-			}
-			else
-			{
-				button.Contributions.erase(key);
-			}
-			button.Aggregate = BuildButtonAggregate(button, skillId);
-			button.Dirty = true;
-		}
 	}
 }
 
@@ -1172,9 +1155,8 @@ ButtonRuntime* SkillUIManager::EnsureButtonRuntime(const std::string& groupId,
 	}
 	for (ButtonRuntime& runtime : group->second.Buttons)
 	{
-		if (runtime.SkillId == button->SkillId || runtime.Button == button)
+		if (runtime.Button == button)
 		{
-			runtime.Button = button;
 			return &runtime;
 		}
 	}
@@ -1186,9 +1168,9 @@ ButtonRuntime* SkillUIManager::EnsureButtonRuntime(const std::string& groupId,
 }
 
 const ButtonRuntime* SkillUIManager::FindButtonRuntime(
-	const std::string& groupId, uint64_t skillId) const
+	const std::string& groupId, CommandButtonData* button) const
 {
-	if (groupId.empty() || !skillId)
+	if (groupId.empty() || !button)
 	{
 		return nullptr;
 	}
@@ -1199,7 +1181,7 @@ const ButtonRuntime* SkillUIManager::FindButtonRuntime(
 	}
 	for (const ButtonRuntime& runtime : group->second.Buttons)
 	{
-		if (runtime.SkillId == skillId)
+		if (runtime.Button == button)
 		{
 			return &runtime;
 		}
@@ -1349,7 +1331,7 @@ SkillClockState SkillButton::ComputeClock(
 	static const std::map<UnitKey, UnitContribution> emptyContributions{};
 	const ButtonRuntime* runtimeButton = this->Panel
 		? SkillUIManager::Instance.FindButtonRuntime(this->Panel->Group,
-			this->Button->SkillId)
+			this->Button)
 		: nullptr;
 	const auto& contributions = runtimeButton
 		? runtimeButton->Contributions : emptyContributions;
@@ -1578,7 +1560,7 @@ bool SkillButton::Draw(bool forced)
 	if (cast && this->Panel)
 	{
 		runtimeButton = SkillUIManager::Instance.FindButtonRuntime(
-			this->Panel->Group, skillId);
+			this->Panel->Group, this->Button);
 	}
 
 	if (cast)

@@ -410,7 +410,7 @@ public:
 	ButtonRuntime* EnsureButtonRuntime(const std::string& groupId,
 		CommandButtonData* button);
 	const ButtonRuntime* FindButtonRuntime(const std::string& groupId,
-		uint64_t skillId) const;
+		CommandButtonData* button) const;
 	bool ValidateGroups() const;
 	void RefreshLocalCandidatesForUnit(TechnoClass* unit);
 	void RebuildActivePanels();
