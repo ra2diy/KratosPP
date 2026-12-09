@@ -2317,7 +2317,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	}
 	Debug::Log("[SkillRemove] begin unit=%p\n", unit);
 	SkillStatus::OnObjectRemoved(unit);
-	this->RemoveUnitFromLocalGroups(unit);
+	this->RemoveLocalUnit(unit);
 	auto removeUnit = [&](std::vector<TechnoClass*>& units)
 	{
 		units.erase(std::remove(units.begin(), units.end(), unit), units.end());
@@ -3770,9 +3770,29 @@ void SkillUIManager::RemoveUnitFromGroupScope(TechnoClass* unit, bool global)
 	}
 }
 
-void SkillUIManager::RemoveUnitFromLocalGroups(TechnoClass* unit)
+void SkillUIManager::AddLocalUnit(TechnoClass* unit)
+{
+	if (IsPanelUnit(unit))
+	{
+		this->CollectGroupsForUnits({ unit }, false);
+	}
+}
+
+void SkillUIManager::RemoveLocalUnit(TechnoClass* unit)
 {
 	this->RemoveUnitFromGroupScope(unit, false);
+}
+
+void SkillUIManager::SortLocalGroups()
+{
+	for (auto& [groupId, group] : this->Groups)
+	{
+		(void)groupId;
+		if (!group.Global)
+		{
+			this->SortGroupSets(group);
+		}
+	}
 }
 
 void SkillUIManager::ApplyLocalSelectionDelta(
@@ -3787,24 +3807,17 @@ void SkillUIManager::ApplyLocalSelectionDelta(
 	{
 		if (!contains(current, unit))
 		{
-			this->RemoveUnitFromLocalGroups(unit);
+			this->RemoveLocalUnit(unit);
 		}
 	}
 	for (TechnoClass* unit : current)
 	{
-		if (!contains(previous, unit) && IsPanelUnit(unit))
+		if (!contains(previous, unit))
 		{
-			this->CollectGroupsForUnits({ unit }, false);
+			this->AddLocalUnit(unit);
 		}
 	}
-	for (auto& [groupId, group] : this->Groups)
-	{
-		(void)groupId;
-		if (!group.Global)
-		{
-			this->SortGroupSets(group);
-		}
-	}
+	this->SortLocalGroups();
 	this->LocalApplyRequested = true;
 }
 
@@ -3816,16 +3829,9 @@ void SkillUIManager::RefreshLocalCandidatesForUnit(TechnoClass* unit)
 	{
 		return;
 	}
-	this->RemoveUnitFromLocalGroups(unit);
-	this->CollectGroupsForUnits({ unit }, false);
-	for (auto& [groupId, group] : this->Groups)
-	{
-		(void)groupId;
-		if (!group.Global)
-		{
-			this->SortGroupSets(group);
-		}
-	}
+	this->RemoveLocalUnit(unit);
+	this->AddLocalUnit(unit);
+	this->SortLocalGroups();
 	this->LocalApplyRequested = true;
 }
 

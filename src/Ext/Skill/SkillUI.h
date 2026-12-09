@@ -420,7 +420,9 @@ public:
 	bool GroupHasVisibleButton(const GroupRuntime& group) const;
 	void RefreshLocalCandidatesForUnit(TechnoClass* unit);
 	void RemoveUnitFromGroupScope(TechnoClass* unit, bool global);
-	void RemoveUnitFromLocalGroups(TechnoClass* unit);
+	void AddLocalUnit(TechnoClass* unit);
+	void RemoveLocalUnit(TechnoClass* unit);
+	void SortLocalGroups();
 	void ApplyLocalSelectionDelta(const std::vector<TechnoClass*>& previous,
 		const std::vector<TechnoClass*>& current);
 	void RebuildActivePanels();
