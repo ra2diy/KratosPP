@@ -904,8 +904,8 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 	{
 		if (structural)
 		{
-			SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(unit);
-			SkillUIManager::Instance.RefreshLocalCandidatesForUnit(unit);
+			SkillUIManager::Instance.RefreshGlobalForUnit(unit);
+			SkillUIManager::Instance.RefreshLocalForUnit(unit);
 		}
 		return;
 	}
@@ -951,7 +951,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 		}
 		if (structural)
 		{
-			SkillUIManager::Instance.RefreshLocalCandidatesForUnit(unit);
+			SkillUIManager::Instance.RefreshLocalForUnit(unit);
 		}
 		return;
 	}
@@ -994,7 +994,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 
 	if (structural)
 	{
-		SkillUIManager::Instance.RefreshLocalCandidatesForUnit(unit);
+		SkillUIManager::Instance.RefreshLocalForUnit(unit);
 	}
 	if (SkillUIManager::Instance.Targeting
 		&& SkillUIManager::Instance.TargetingSkill == skillId)
@@ -2255,10 +2255,10 @@ void SkillUIManager::InitClear()
 	this->GlobalCarrierOrderDirty = true;
 	this->DirtyGlobalGroups.clear();
 	this->PlacedBuildingOwners.clear();
-	this->GlobalIndexInitialized = false;
+	this->GlobalIndexReady = false;
 	this->LocalRefreshRequested = false;
 	this->LocalApplyRequested = false;
-	this->GlobalSetsRegistered = false;
+	this->GlobalSetsReady = false;
 	this->DisplayedGroup.clear();
 	this->DisplayCycleRequested = false;
 	this->Visible = false;
@@ -3526,9 +3526,9 @@ void SkillUIManager::RegisterGlobalUnit(TechnoClass* unit)
 		SkillUIManager::Instance.UnitCreationOrder[key] =
 			++SkillUIManager::Instance.NextUnitCreationOrder;
 	}
-	if (SkillUIManager::Instance.GlobalIndexInitialized)
+	if (SkillUIManager::Instance.GlobalIndexReady)
 	{
-		SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(unit);
+		SkillUIManager::Instance.RefreshGlobalForUnit(unit);
 	}
 }
 
@@ -3539,9 +3539,9 @@ void SkillUIManager::UnregisterGlobalUnit(TechnoClass* unit)
 		return;
 	}
 	const UnitKey key = MakeUnitKey(unit);
-	if (SkillUIManager::Instance.GlobalIndexInitialized)
+	if (SkillUIManager::Instance.GlobalIndexReady)
 	{
-		SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(unit);
+		SkillUIManager::Instance.RefreshGlobalForUnit(unit);
 	}
 	else
 	{
@@ -3653,9 +3653,9 @@ void SkillUIManager::RebuildGlobalIndex()
 	}
 }
 
-void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
+void SkillUIManager::RefreshGlobalForUnit(TechnoClass* unit)
 {
-	if (!unit || !this->GlobalIndexInitialized)
+	if (!unit || !this->GlobalIndexReady)
 	{
 		return;
 	}
@@ -3694,7 +3694,7 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 
 void SkillUIManager::EnsureGlobalCarrierIndex()
 {
-	if (!this->GlobalSetsRegistered)
+	if (!this->GlobalSetsReady)
 	{
 		const auto rules = INI::GetRules();
 		if (!rules.empty())
@@ -3716,11 +3716,11 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 				}
 			}
 		}
-		this->GlobalSetsRegistered = true;
+		this->GlobalSetsReady = true;
 		this->RebuildGroupPresets();
 	}
 
-	if (!this->GlobalIndexInitialized)
+	if (!this->GlobalIndexReady)
 	{
 		this->GlobalCarrierIndex.clear();
 		for (auto it = this->Groups.begin(); it != this->Groups.end();)
@@ -3746,7 +3746,7 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 			}
 		}
 		this->RebuildGlobalIndex();
-		this->GlobalIndexInitialized = true;
+		this->GlobalIndexReady = true;
 	}
 	else
 	{
@@ -3922,7 +3922,7 @@ void SkillUIManager::ApplyLocalSelectionDelta(
 	this->LocalApplyRequested = true;
 }
 
-void SkillUIManager::RefreshLocalCandidatesForUnit(TechnoClass* unit)
+void SkillUIManager::RefreshLocalForUnit(TechnoClass* unit)
 {
 	if (!IsPanelUnit(unit)
 		|| std::find(this->SelectedUnits.begin(), this->SelectedUnits.end(), unit)
@@ -4484,7 +4484,7 @@ void SkillUIManager::FlushSkillUiEvents()
 			{
 				this->Cooldowns.EraseUnit(MakeUnitKey(event.Unit));
 			}
-			this->RefreshGlobalCandidatesForUnit(event.Unit);
+			this->RefreshGlobalForUnit(event.Unit);
 			this->LocalRefreshRequested = true;
 			break;
 		case SkillUiEventType::SkillReport:
@@ -4591,7 +4591,7 @@ void SkillUIManager::Update()
 	{
 		return;
 	}
-	const bool fullGlobalRefresh = !this->GlobalIndexInitialized;
+	const bool fullGlobalRefresh = !this->GlobalIndexReady;
 	if (fullGlobalRefresh)
 	{
 		this->EnsureGlobalCarrierIndex();

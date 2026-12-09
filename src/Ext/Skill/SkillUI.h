@@ -398,7 +398,7 @@ public:
 	void SortGroupSets(GroupRuntime& group);
 	static UnitKey MakeUnitKey(TechnoClass* unit);
 	void EnsureGlobalCarrierIndex();
-	void RefreshGlobalCandidatesForUnit(TechnoClass* unit);
+	void RefreshGlobalForUnit(TechnoClass* unit);
 	static void RegisterGlobalUnit(TechnoClass* unit);
 	static void UnregisterGlobalUnit(TechnoClass* unit);
 	static void RegisterPlacedBuilding(TechnoClass* building, TechnoClass* owner);
@@ -419,7 +419,7 @@ public:
 	bool ValidateGroups() const;
 	bool PanelHasVisibleButton(const SkillPanel& panel) const;
 	bool GroupHasVisibleButton(const GroupRuntime& group) const;
-	void RefreshLocalCandidatesForUnit(TechnoClass* unit);
+	void RefreshLocalForUnit(TechnoClass* unit);
 	void RemoveUnitFromGroupScope(TechnoClass* unit, bool global);
 	void AddLocalUnit(TechnoClass* unit);
 	void RemoveLocalUnit(TechnoClass* unit);
@@ -507,8 +507,8 @@ public:
 	CooldownHeap Cooldowns{};
 	std::vector<std::string> ActiveOverrides{};
 	SkillButton* CurrentButton = nullptr;
-	bool GlobalSetsRegistered = false;
-	bool GlobalIndexInitialized = false;
+	bool GlobalSetsReady = false;
+	bool GlobalIndexReady = false;
 	bool LocalRefreshRequested = false;
 	bool LocalApplyRequested = false;
 	bool DisplayCycleRequested = false;

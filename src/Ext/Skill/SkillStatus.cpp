@@ -1789,7 +1789,7 @@ void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 	}
 	if (structural)
 	{
-		SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(this->pTechno);
+		SkillUIManager::Instance.RefreshGlobalForUnit(this->pTechno);
 	}
 	SkillUIManager::EnqueueReport(this->pTechno, skillId,
 		static_cast<uint8_t>(kind), oldValue, newValue, structural, source);
