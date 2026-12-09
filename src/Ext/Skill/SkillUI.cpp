@@ -1383,7 +1383,7 @@ SkillClockState SkillButton::ComputeClock(
 		auto group = SkillUIManager::Instance.Groups.find(this->Panel->Group);
 		if (group != SkillUIManager::Instance.Groups.end())
 		{
-			const CooldownHeapEntry* top =
+			const CooldownEntry* top =
 				group->second.Cooldowns.TopForSkill(this->Button->SkillId);
 			if (top)
 			{
@@ -2815,8 +2815,10 @@ void SkillUIManager::AddUnitToGroup(GroupRuntime& group, TechnoClass* unit)
 		{
 			if (runtime.Cooldown > 0)
 			{
-				group.Cooldowns.Push(skillId, key,
-					static_cast<int>(Unsorted::CurrentFrame.get()) + runtime.Cooldown);
+				const int deadline =
+					static_cast<int>(Unsorted::CurrentFrame.get()) + runtime.Cooldown;
+				this->Cooldowns.Push(skillId, key, deadline);
+				group.Cooldowns.Push(skillId, key, deadline);
 			}
 		}
 	}
