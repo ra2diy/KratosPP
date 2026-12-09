@@ -405,6 +405,8 @@ public:
 	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	void ApplyGroups(bool localDirty, bool globalDirty);
+	void SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
+		const UnitContribution* value);
 	bool ValidateGroups() const;
 	void RefreshLocalCandidatesForUnit(TechnoClass* unit);
 	void RebuildActivePanels();
