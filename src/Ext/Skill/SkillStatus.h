@@ -141,6 +141,8 @@ public:
 	static void OnCounterChanged(TechnoClass* unit, const std::string& mark, double oldValue, double newValue);
 	static void OnObjectRemoved(TechnoClass* unit);
 	static void ClearReportCaches();
+	void RebindPlacedBuildings();
+	static void RebindAllPlacedBuildings();
 	SkillAvailability EvaluateAvailability(const SkillTypeData* data);
 	SkillAvailability EvaluateAvailabilityRaw(const SkillTypeData* data);
 	SkillRuntime* GetRuntime(uint64_t skillId);

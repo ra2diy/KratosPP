@@ -6732,6 +6732,25 @@ void SkillUIManager::OnObjectUnInit(EventSystem* sender, Event e, void* args)
 	}
 }
 
+void SkillUIManager::OnLoadGame(EventSystem* sender, Event e, void* args)
+{
+	(void)sender;
+	(void)e;
+	LoadGameEventArgs* load = static_cast<LoadGameEventArgs*>(args);
+	if (!load)
+	{
+		return;
+	}
+	if (load->IsStart())
+	{
+		SkillUIManager::Instance.InitClear();
+	}
+	else if (load->IsEnd())
+	{
+		SkillStatus::RebindAllPlacedBuildings();
+	}
+}
+
 void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 {
 	if (args == EventArgsLate)

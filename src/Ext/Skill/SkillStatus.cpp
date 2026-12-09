@@ -841,25 +841,61 @@ void SkillStatus::RebuildRuntimes()
 	this->UpdateCostWatchers();
 }
 
-void SkillStatus::RebindAfterLoad()
+static TechnoClass* FindTechnoByUniqueId(int uniqueId)
 {
-	auto findTechno = [](int uniqueId) -> TechnoClass*
+	if (uniqueId < 0 || !TechnoClass::Array)
 	{
-		if (uniqueId < 0)
+		return nullptr;
+	}
+	for (TechnoClass* techno : *TechnoClass::Array)
+	{
+		if (techno && techno->IsAlive
+			&& static_cast<int>(techno->UniqueID) == uniqueId)
 		{
-			return nullptr;
+			return techno;
 		}
-		for (TechnoClass* techno : *TechnoClass::Array)
+	}
+	return nullptr;
+}
+
+void SkillStatus::RebindPlacedBuildings()
+{
+	for (auto& [skillId, prod] : this->Productions)
+	{
+		(void)skillId;
+		prod.PlacedBuildings.clear();
+		for (int uniqueId : prod.PlacedBuildingUniqueIds)
 		{
-			if (techno && techno->IsAlive
-				&& static_cast<int>(techno->UniqueID) == uniqueId)
+			if (BuildingClass* building = abstract_cast<BuildingClass*>(
+				FindTechnoByUniqueId(uniqueId)))
 			{
-				return techno;
+				prod.PlacedBuildings.push_back(building);
+				SkillUIManager::RegisterPlacedBuilding(building, this->pTechno);
 			}
 		}
-		return nullptr;
-	};
+	}
+}
 
+void SkillStatus::RebindAllPlacedBuildings()
+{
+	SkillUIManager::Instance.PlacedBuildingOwners.clear();
+	if (!TechnoClass::Array)
+	{
+		return;
+	}
+	for (TechnoClass* techno : *TechnoClass::Array)
+	{
+		TechnoExt::ExtData* ext = techno ? TechnoExt::ExtMap.Find(techno) : nullptr;
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			status->RebindPlacedBuildings();
+		}
+	}
+}
+
+void SkillStatus::RebindAfterLoad()
+{
 	this->RuntimesInitialized = !this->Runtimes.empty();
 	this->AutoCastEnabledCount = 0;
 	for (auto& [skillId, runtime] : this->Runtimes)
@@ -870,19 +906,7 @@ void SkillStatus::RebindAfterLoad()
 			++this->AutoCastEnabledCount;
 		}
 	}
-	for (auto& [skillId, prod] : this->Productions)
-	{
-		prod.PlacedBuildings.clear();
-		for (int uniqueId : prod.PlacedBuildingUniqueIds)
-		{
-			if (BuildingClass* building = abstract_cast<BuildingClass*>(
-				findTechno(uniqueId)))
-			{
-				prod.PlacedBuildings.push_back(building);
-				SkillUIManager::RegisterPlacedBuilding(building, this->pTechno);
-			}
-		}
-	}
+	this->RebindPlacedBuildings();
 	this->UpdateCostWatchers();
 }
 

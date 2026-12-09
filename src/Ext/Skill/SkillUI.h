@@ -489,6 +489,7 @@ public:
 
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);
 	static void OnObjectUnInit(EventSystem* sender, Event e, void* args);
+	static void OnLoadGame(EventSystem* sender, Event e, void* args);
 
 	std::list<SkillPanel> Panels{};
 	std::vector<SkillPanel*> ActivePanels{};

@@ -89,6 +89,7 @@ public:
 		EventSystems::Render.AddHandler(Events::GScreenRenderEvent, SkillUIManager::OnGScreenRender);
 		EventSystems::General.AddHandler(Events::ObjectUnInitEvent, SkillUIManager::OnObjectUnInit);
 		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, ClearSkillTypes);
+		EventSystems::SaveLoad.AddHandler(Events::LoadGameEvent, SkillUIManager::OnLoadGame);
 	}
 };
 
