@@ -3619,7 +3619,8 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
 		{
 			continue;
 		}
-		const bool dirty = group.Global ? globalDirty : localDirty;
+		const bool dirty = (group.Global ? globalDirty : localDirty)
+			|| group.Dirty;
 		SkillPanel* panel = nullptr;
 		for (SkillPanel& existing : this->Panels)
 		{
@@ -3709,6 +3710,11 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
 		if (this->RefreshPanel(*panel, group.Sets, units))
 		{
 			group.Dormant = false;
+			group.Dirty = false;
+			for (ButtonRuntime& button : group.Buttons)
+			{
+				button.Dirty = false;
+			}
 			active.insert(groupId);
 		}
 		else
