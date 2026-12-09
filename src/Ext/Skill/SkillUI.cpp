@@ -2686,6 +2686,49 @@ static bool IsPanelUnit(TechnoClass* unit)
 		&& unit->IsOwnedByCurrentPlayer;
 }
 
+static bool SetHasVisibleContribution(TechnoClass* unit, CommandSetData* set)
+{
+	if (!unit || !set)
+	{
+		return false;
+	}
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (!status)
+	{
+		return false;
+	}
+	auto visible = [&](const std::string& buttonId)
+	{
+		CommandButtonData* button = CommandSetRegistry::GetButton(buttonId);
+		if (!button || !button->SkillId)
+		{
+			return false;
+		}
+		return status->GetRuntime(button->SkillId)
+			&& status->IsVisible(button->SkillId);
+	};
+	for (const std::string& id : set->Buttons)
+	{
+		if (visible(id))
+		{
+			return true;
+		}
+	}
+	for (const auto& [slot, ids] : set->SlotButtons)
+	{
+		(void)slot;
+		for (const std::string& id : ids)
+		{
+			if (visible(id))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 static std::string NormalizeGroupId(const std::string& value)
 {
 	size_t begin = 0;
@@ -3718,6 +3761,10 @@ bool SkillUIManager::CollectGroupsForUnits(
 				{
 					continue;
 				}
+				if (global && !SetHasVisibleContribution(unit, set))
+				{
+					continue;
+				}
 				GroupRuntime* group = this->FindOrCreateGroup(set->Group);
 				if (!group)
 				{
@@ -3743,6 +3790,10 @@ bool SkillUIManager::CollectGroupsForUnits(
 		{
 			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
 			if (!set || set->IsGlobal != global)
+			{
+				continue;
+			}
+			if (global && !SetHasVisibleContribution(unit, set))
 			{
 				continue;
 			}
