@@ -840,7 +840,6 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	contribution.CanCast = contribution.Visible && status->CanCast(skillId);
 	contribution.AutoCast = status->IsAutoCastEnabled(skillId);
 	contribution.Charges = runtime->ChargeCount;
-	contribution.CooldownRemain = std::max(0, runtime->Cooldown);
 	contribution.ChargeRemain = std::max(0, runtime->RechargeTimer);
 	contribution.Production = data->Type == SkillType::Production;
 	if (contribution.Production)
@@ -1027,10 +1026,6 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 	for (SkillButton* button : buttons)
 	{
 		if (!button || !button->Button || button->Button->SkillId != skillId)
-		{
-			continue;
-		}
-		if (structural && (!button->Panel || !button->Panel->Attached))
 		{
 			continue;
 		}
@@ -2957,7 +2952,6 @@ void SkillUIManager::RebuildGroupPresets()
 			group.AddSets.push_back(set);
 		}
 		group.Priority = std::max(group.Priority, set->Priority);
-		group.IsGlobal = group.IsGlobal || set->IsGlobal;
 
 		for (size_t index = 0; index < set->Buttons.size(); ++index)
 		{
@@ -4030,6 +4024,10 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
 		}
 		const bool dirty = (group.Global ? globalDirty : localDirty)
 			|| group.Dirty;
+		if (group.Dormant && !dirty)
+		{
+			continue;
+		}
 		SkillPanel* panel = nullptr;
 		for (SkillPanel& existing : this->Panels)
 		{
@@ -4064,7 +4062,6 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
 		if (panel)
 		{
 			panel->Global = group.Global;
-			panel->Attached = group.Attached;
 			if (panel->Bar)
 			{
 				panel->Bar->GlobalPanel = panel->Global;
@@ -4348,12 +4345,6 @@ void SkillUIManager::RequestLocalRebuild()
 	SkillUIManager::Instance.LocalRefreshRequested = true;
 }
 
-void SkillUIManager::NotifyGlobalStateChanged()
-{
-	SkillUIManager::Instance.LocalRefreshRequested = true;
-	SkillUIManager::Instance.GlobalTargetedRefresh = true;
-}
-
 void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit)
 {
 	if (type != SkillUiEventType::SelectionChanged && !unit)
@@ -4394,9 +4385,6 @@ void SkillUIManager::FlushSkillUiEvents()
 			this->RefreshGlobalCandidatesForUnit(event.Unit);
 			this->GlobalTargetedRefresh = true;
 			this->LocalRefreshRequested = true;
-			break;
-		case SkillUiEventType::UnitCreated:
-			// GlobalCarrierIndex is introduced in Batch 3.
 			break;
 		case SkillUiEventType::SkillReport:
 			if (event.Structural || ShouldReport(event.Unit, event.SkillId))

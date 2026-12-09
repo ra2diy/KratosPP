@@ -285,7 +285,6 @@ private:
 enum class SkillUiEventType : uint8_t
 {
 	SelectionChanged,
-	UnitCreated,
 	UnitOwnerChanged,
 	UnitLimboChanged,
 	UnitUnInit,
@@ -319,7 +318,6 @@ struct GroupPreset
 {
 	std::string GroupId{};
 	int Priority = 0;
-	bool IsGlobal = false;
 	const CommandSetData* BaseSet = nullptr;
 	std::vector<const CommandSetData*> AddSets{};
 	std::vector<ButtonPreset> Buttons{};
@@ -333,7 +331,6 @@ struct UnitContribution
 	bool CanCast = false;
 	bool AutoCast = false;
 	int Charges = 0;
-	int CooldownRemain = -1;
 	int ChargeRemain = -1;
 	bool Production = false;
 	int Orders = 0;
@@ -367,7 +364,6 @@ struct GroupRuntime
 	GroupPreset* Preset = nullptr;
 	std::vector<CommandSetData*> Sets{};
 	bool Global = false;
-	bool Attached = false;
 	std::map<UnitKey, UnitRuntime> Members{};
 	std::vector<UnitKey> MemberOrder{};
 	UnitKey Focus{};
@@ -442,7 +438,6 @@ struct SkillPanel
 	uint64_t Id = 0;
 	std::string Group{};
 	bool Global = false;
-	bool Attached = false;
 	CommandSetData* Set = nullptr;
 	std::vector<CommandSetData*> Sets{};
 	SkillBar* Bar = nullptr;
@@ -451,7 +446,7 @@ struct SkillPanel
 	std::vector<TechnoClass*> Units{};
 };
 
-// Panel identity is Group only. Global/Attached are candidate attributes,
+// Panel identity is Group only. Global is a candidate attribute,
 // not part of the identity key; one active panel exists per Group.
 class SkillUIManager
 {
@@ -515,7 +510,6 @@ public:
 		uint8_t kind = 0);
 	static void NotifySelectionChanged();
 	static void RequestLocalRebuild();
-	static void NotifyGlobalStateChanged();
 	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit);
 	static void NotifyHouseTechChanged(HouseClass* house);
 	void FlushSkillUiEvents();
