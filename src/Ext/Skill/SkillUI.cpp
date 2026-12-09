@@ -2315,6 +2315,26 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	{
 		return;
 	}
+	const UnitKey removalKey = MakeUnitKey(unit);
+	const bool tracked =
+		this->Subscriptions.find(unit) != this->Subscriptions.end()
+		|| std::find(this->SelectedUnits.begin(), this->SelectedUnits.end(), unit)
+			!= this->SelectedUnits.end()
+		|| std::find(this->TargetingPool.begin(), this->TargetingPool.end(), unit)
+			!= this->TargetingPool.end()
+		|| this->Subject == unit
+		|| this->GlobalCarrierIndex.find(removalKey) != this->GlobalCarrierIndex.end()
+		|| !this->ButtonsForUnit(unit).empty()
+		|| this->PlacedBuildingOwners.find(unit) != this->PlacedBuildingOwners.end()
+		|| std::any_of(this->Groups.begin(), this->Groups.end(),
+			[&](const auto& entry)
+			{
+				return entry.second.Members.find(removalKey) != entry.second.Members.end();
+			});
+	if (!tracked)
+	{
+		return;
+	}
 	Debug::Log("[SkillRemove] begin unit=%p\n", unit);
 	SkillStatus::OnObjectRemoved(unit);
 	this->RemoveLocalUnit(unit);
@@ -4344,6 +4364,16 @@ void SkillUIManager::NotifySelectionChanged()
 {
 	SkillUIManager::EnqueueSkillUiEvent(
 		SkillUiEventType::SelectionChanged, nullptr);
+}
+
+void SkillUIManager::NotifyUnitRemoved(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return;
+	}
+	SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType::UnitUnInit, unit);
+	SkillUIManager::Instance.FlushSkillUiEvents();
 }
 
 void SkillUIManager::RequestLocalRebuild()
@@ -6694,8 +6724,7 @@ void SkillUIManager::OnObjectUnInit(EventSystem* sender, Event e, void* args)
 	TechnoClass* techno = abstract_cast<TechnoClass*>(object);
 	if (techno)
 	{
-		SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType::UnitUnInit, techno);
-		SkillUIManager::Instance.FlushSkillUiEvents();
+		SkillUIManager::NotifyUnitRemoved(techno);
 	}
 }
 

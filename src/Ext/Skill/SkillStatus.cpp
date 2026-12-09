@@ -741,8 +741,7 @@ void SkillStatus::ProcessAutoCast()
 void SkillStatus::OnRemove()
 {
 	SkillUiReport::MoneyWatchers.erase(this->pTechno);
-	SkillUIManager::UnregisterGlobalUnit(this->pTechno);
-	SkillUIManager::NotifySelectionChanged();
+	SkillUIManager::NotifyUnitRemoved(this->pTechno);
 	TechnoScript::OnRemove();
 }
 
