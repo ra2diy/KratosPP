@@ -1864,6 +1864,10 @@ bool SkillStatus::HasAnySkill() const
 void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 	int oldValue, int newValue, const char* source, bool structural)
 {
+	if (!structural && !SkillUIManager::ShouldReport(this->pTechno, skillId))
+	{
+		return;
+	}
 	if (structural)
 	{
 		SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(this->pTechno);
@@ -1876,7 +1880,8 @@ void SkillStatus::RefreshCostAffordability(bool checkMoney, bool checkCounter,
 	bool checkHealth, bool checkAmmo, const std::string& mark,
 	int availableMoney, const char* source)
 {
-	if (!this->pTechno)
+	if (!this->pTechno
+		|| !SkillUIManager::IsUnitReported(this->pTechno))
 	{
 		return;
 	}
@@ -1886,6 +1891,10 @@ void SkillStatus::RefreshCostAffordability(bool checkMoney, bool checkCounter,
 	}
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
+		if (!SkillUIManager::ShouldReport(this->pTechno, skillId))
+		{
+			continue;
+		}
 		SkillTypeData* data = runtime.Data
 			? runtime.Data : SkillTypeRegistry::Get(skillId);
 		if (!data)
@@ -2061,14 +2070,21 @@ void SkillStatus::OnMoneyChanged(HouseClass* house, int oldValue, int newValue)
 void SkillStatus::UpdateCostWatchers()
 {
 	bool needsMoney = false;
-	for (const auto& [skillId, runtime] : this->Runtimes)
+	if (SkillUIManager::IsUnitReported(this->pTechno))
 	{
-		const SkillTypeData* data = runtime.Data
-			? runtime.Data : SkillTypeRegistry::Get(skillId);
-		if (data && data->CostMoney > 0)
+		for (const auto& [skillId, runtime] : this->Runtimes)
 		{
-			needsMoney = true;
-			break;
+			if (!SkillUIManager::ShouldReport(this->pTechno, skillId))
+			{
+				continue;
+			}
+			const SkillTypeData* data = runtime.Data
+				? runtime.Data : SkillTypeRegistry::Get(skillId);
+			if (data && data->CostMoney > 0)
+			{
+				needsMoney = true;
+				break;
+			}
 		}
 	}
 	if (needsMoney)

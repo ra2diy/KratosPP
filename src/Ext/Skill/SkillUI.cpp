@@ -698,6 +698,19 @@ uint64_t SkillUIManager::EnsurePanelId(SkillPanel& panel)
 	return panel.Id;
 }
 
+void SkillUIManager::RefreshCostWatchers(const std::vector<TechnoClass*>& units)
+{
+	for (TechnoClass* unit : units)
+	{
+		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			status->UpdateCostWatchers();
+		}
+	}
+}
+
 void SkillUIManager::RemoveButtonSubscriptions(SkillButton* button)
 {
 	if (!button)
@@ -716,6 +729,7 @@ void SkillUIManager::RemoveButtonSubscriptions(SkillButton* button)
 		}
 		unitIt = unitIt->second.empty() ? this->Subscriptions.erase(unitIt) : std::next(unitIt);
 	}
+	this->RefreshCostWatchers(button->Units);
 }
 
 void SkillUIManager::SyncButtonSubscriptions(SkillButton* button)
@@ -743,6 +757,7 @@ void SkillUIManager::SyncButtonSubscriptions(SkillButton* button)
 			refs.push_back(SubscriptionRef{ panelId, button });
 		}
 	}
+	this->RefreshCostWatchers(button->Units);
 }
 
 void SkillUIManager::RegisterPanelSubscriptions(SkillPanel& panel)
@@ -778,6 +793,33 @@ void SkillUIManager::UnregisterPanelSubscriptions(SkillPanel& panel)
 		}
 		unitIt = unitIt->second.empty() ? this->Subscriptions.erase(unitIt) : std::next(unitIt);
 	}
+	std::vector<TechnoClass*> units{};
+	for (SkillButton* button : panel.Buttons)
+	{
+		if (!button)
+		{
+			continue;
+		}
+		for (TechnoClass* unit : button->Units)
+		{
+			if (std::find(units.begin(), units.end(), unit) == units.end())
+			{
+				units.push_back(unit);
+			}
+		}
+	}
+	this->RefreshCostWatchers(units);
+}
+
+bool SkillUIManager::IsUnitReported(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return false;
+	}
+	auto unitIt = SkillUIManager::Instance.Subscriptions.find(unit);
+	return unitIt != SkillUIManager::Instance.Subscriptions.end()
+		&& !unitIt->second.empty();
 }
 
 bool SkillUIManager::ShouldReport(TechnoClass* unit, uint64_t skillId)

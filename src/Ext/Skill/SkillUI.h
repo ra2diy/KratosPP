@@ -456,6 +456,7 @@ public:
 	void FlushSkillUiEvents();
 	void ApplySelectionFromEngine();
 	void RemoveUnit(TechnoClass* unit);
+	static bool IsUnitReported(TechnoClass* unit);
 	static bool ShouldReport(TechnoClass* unit, uint64_t skillId);
 	static void EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
 		int oldValue, int newValue, bool structural, const char* source);
@@ -562,6 +563,7 @@ private:
 	void UnregisterPanelSubscriptions(SkillPanel& panel);
 	void SyncButtonSubscriptions(SkillButton* button);
 	void RemoveButtonSubscriptions(SkillButton* button);
+	void RefreshCostWatchers(const std::vector<TechnoClass*>& units);
 	SkillAggregate BuildAggregateFromContributions(
 		const std::unordered_map<TechnoClass*, SkillContribution>& contributions,
 		uint64_t skillId) const;
