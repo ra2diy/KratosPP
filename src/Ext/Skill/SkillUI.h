@@ -135,7 +135,7 @@ struct CooldownEntry
 	}
 };
 
-class CooldownHeap
+class CooldownStore
 {
 public:
 	void Push(uint64_t skillId, const UnitKey& unit, int deadline)
@@ -211,75 +211,12 @@ private:
 	std::map<std::pair<UnitKey, uint64_t>, int> Deadlines{};
 };
 
-class CooldownView
+class CooldownHeap : public CooldownStore
 {
-public:
-	void Push(uint64_t skillId, const UnitKey& unit, int deadline)
-	{
-		Erase(skillId, unit);
-		Entries[skillId].insert(CooldownEntry{ unit, deadline });
-		Deadlines[{ unit, skillId }] = deadline;
-	}
+};
 
-	void Erase(uint64_t skillId, const UnitKey& unit)
-	{
-		auto known = Deadlines.find({ unit, skillId });
-		if (known == Deadlines.end())
-		{
-			return;
-		}
-		auto skill = Entries.find(skillId);
-		if (skill != Entries.end())
-		{
-			skill->second.erase(CooldownEntry{ unit, known->second });
-			if (skill->second.empty())
-			{
-				Entries.erase(skill);
-			}
-		}
-		Deadlines.erase(known);
-	}
-
-	const CooldownEntry* TopForSkill(uint64_t skillId) const
-	{
-		auto skill = Entries.find(skillId);
-		return skill == Entries.end() || skill->second.empty()
-			? nullptr : &*skill->second.begin();
-	}
-
-	void EraseUnit(const UnitKey& unit)
-	{
-		for (auto it = Deadlines.begin(); it != Deadlines.end();)
-		{
-			if (it->first.first == unit)
-			{
-				auto skill = Entries.find(it->first.second);
-				if (skill != Entries.end())
-				{
-					skill->second.erase(CooldownEntry{ unit, it->second });
-					if (skill->second.empty())
-					{
-						Entries.erase(skill);
-					}
-				}
-				it = Deadlines.erase(it);
-			}
-			else
-			{
-				++it;
-			}
-		}
-	}
-
-	void Clear()
-	{
-		Entries.clear();
-		Deadlines.clear();
-	}
-
-private:
-	std::map<uint64_t, std::set<CooldownEntry>> Entries{};
-	std::map<std::pair<UnitKey, uint64_t>, int> Deadlines{};
+class CooldownView : public CooldownStore
+{
 };
 
 enum class SkillUiEventType : uint8_t
