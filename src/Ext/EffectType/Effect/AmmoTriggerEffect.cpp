@@ -4,6 +4,7 @@
 #include <Ext/Helper/FLH.h>
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/Status.h>
+#include <Ext/Skill/SkillStatus.h>
 
 bool AmmoTriggerEffect::CanActive(double num, Point2D range)
 {
@@ -95,6 +96,7 @@ void AmmoTriggerEffect::Watch()
 					auto applyAmmo = [&](int target)
 					{
 						target = std::clamp(target, 0, maxAmmo);
+						const int oldAmmo = pTechno->Ammo;
 						if (target < current)
 						{
 							for (int i = current; i > target; --i)
@@ -108,6 +110,11 @@ void AmmoTriggerEffect::Watch()
 							pTechno->Ammo = target;
 						}
 						current = target;
+						if (oldAmmo != pTechno->Ammo)
+						{
+							SkillStatus::OnAmmoChanged(
+								pTechno, oldAmmo, pTechno->Ammo);
+						}
 					};
 
 					AmmoAction action = entity.Action;

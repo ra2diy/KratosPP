@@ -317,6 +317,21 @@ void SkillStatus::OnUpdate()
 			SkillUIManager::NotifySelectionChanged();
 		}
 	}
+	if (this->pTechno
+		&& SkillUIManager::IsUnitReported(this->pTechno))
+	{
+		const int ammo = this->pTechno->Ammo;
+		if (this->LastKnownAmmo == -2)
+		{
+			this->LastKnownAmmo = ammo;
+		}
+		else if (this->LastKnownAmmo != ammo)
+		{
+			const int oldAmmo = this->LastKnownAmmo;
+			this->LastKnownAmmo = ammo;
+			SkillStatus::OnAmmoChanged(this->pTechno, oldAmmo, ammo);
+		}
+	}
 	const auto perfStart = std::chrono::steady_clock::now();
 	auto perfFinish = [&]()
 	{
@@ -2042,6 +2057,7 @@ void SkillStatus::OnAmmoChanged(TechnoClass* unit, int oldValue, int newValue)
 	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 	if (status)
 	{
+		status->LastKnownAmmo = newValue;
 		status->RefreshCostAffordability(true, false, false, true, std::string(), -1, "ammo");
 	}
 }
@@ -2485,7 +2501,8 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 
 	if (data->CostHealth != 0)
 	{
-		int newHealth = this->pTechno->Health - data->CostHealth;
+		const int oldHealth = this->pTechno->Health;
+		int newHealth = oldHealth - data->CostHealth;
 		TechnoTypeClass* type = this->pTechno->GetTechnoType();
 		if (data->CostHealth < 0 && type && newHealth > type->Strength)
 		{
@@ -2496,6 +2513,10 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 			newHealth = 0;
 		}
 		this->pTechno->Health = newHealth;
+		if (oldHealth != newHealth)
+		{
+			SkillStatus::OnHealthChanged(this->pTechno, oldHealth, newHealth);
+		}
 		if (data->CostHealth < 0)
 		{
 			this->ReportUiChange(data->Id, SkillUiChangeKind::CostGrant,
