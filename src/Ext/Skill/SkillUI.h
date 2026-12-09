@@ -414,6 +414,10 @@ public:
 	void ApplyGroups(bool localDirty, bool globalDirty);
 	void SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
 		const UnitContribution* value);
+	ButtonRuntime* EnsureButtonRuntime(const std::string& groupId,
+		CommandButtonData* button);
+	const ButtonRuntime* FindButtonRuntime(const std::string& groupId,
+		uint64_t skillId) const;
 	bool ValidateGroups() const;
 	void RefreshLocalCandidatesForUnit(TechnoClass* unit);
 	void RebuildActivePanels();

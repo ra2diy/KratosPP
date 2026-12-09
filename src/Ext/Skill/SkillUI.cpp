@@ -1158,6 +1158,55 @@ void SkillUIManager::SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId
 	}
 }
 
+ButtonRuntime* SkillUIManager::EnsureButtonRuntime(const std::string& groupId,
+	CommandButtonData* button)
+{
+	if (groupId.empty() || !button)
+	{
+		return nullptr;
+	}
+	auto group = this->Groups.find(groupId);
+	if (group == this->Groups.end())
+	{
+		return nullptr;
+	}
+	for (ButtonRuntime& runtime : group->second.Buttons)
+	{
+		if (runtime.SkillId == button->SkillId || runtime.Button == button)
+		{
+			runtime.Button = button;
+			return &runtime;
+		}
+	}
+	ButtonRuntime created{};
+	created.SkillId = button->SkillId;
+	created.Button = button;
+	group->second.Buttons.push_back(std::move(created));
+	return &group->second.Buttons.back();
+}
+
+const ButtonRuntime* SkillUIManager::FindButtonRuntime(
+	const std::string& groupId, uint64_t skillId) const
+{
+	if (groupId.empty() || !skillId)
+	{
+		return nullptr;
+	}
+	auto group = this->Groups.find(groupId);
+	if (group == this->Groups.end())
+	{
+		return nullptr;
+	}
+	for (const ButtonRuntime& runtime : group->second.Buttons)
+	{
+		if (runtime.SkillId == skillId)
+		{
+			return &runtime;
+		}
+	}
+	return nullptr;
+}
+
 SkillButton::~SkillButton()
 {
 	SkillUIManager::Instance.UnregisterButton(this);
@@ -1337,6 +1386,14 @@ SkillClockState SkillButton::ComputeClock(
 		return clock;
 	}
 
+	static const std::map<UnitKey, UnitContribution> emptyContributions{};
+	const ButtonRuntime* runtimeButton = this->Panel
+		? SkillUIManager::Instance.FindButtonRuntime(this->Panel->Group,
+			this->Button->SkillId)
+		: nullptr;
+	const auto& contributions = runtimeButton
+		? runtimeButton->Contributions : emptyContributions;
+
 	const bool isProduction = skill->Type == SkillType::Production;
 	const SkillProductionState prodState = aggregate
 		? aggregate->ProdState : SkillProductionState::Idle;
@@ -1348,7 +1405,7 @@ SkillClockState SkillButton::ComputeClock(
 	{
 		int liveRemain = -1;
 		int liveDuration = 0;
-		for (const auto& [unit, contribution] : this->UnitContributions)
+		for (const auto& [unit, contribution] : contributions)
 		{
 			(void)unit;
 			if (!contribution.Production
@@ -1392,7 +1449,7 @@ SkillClockState SkillButton::ComputeClock(
 			}
 		}
 	}
-	for (const auto& [unit, contribution] : this->UnitContributions)
+	for (const auto& [unit, contribution] : contributions)
 	{
 		(void)unit;
 		if (skill->MaxCharges > 0 && skill->ChargeTime > 0
@@ -1556,7 +1613,7 @@ bool SkillButton::Draw(bool forced)
 	}
 
 	if ((!SkillUIManager::Instance.Visible && !this->GlobalPanel)
-		|| !this->Button || this->Units.empty())
+		|| !this->Button)
 	{
 		return false;
 	}
@@ -1564,22 +1621,25 @@ bool SkillButton::Draw(bool forced)
 	const bool cast = this->Button->Action == CommandAction::CastSkill;
 	const uint64_t skillId = this->Button->SkillId;
 	SkillTypeData* skill = nullptr;
+	const ButtonRuntime* runtimeButton = nullptr;
+	if (cast && this->Panel)
+	{
+		runtimeButton = SkillUIManager::Instance.FindButtonRuntime(
+			this->Panel->Group, skillId);
+	}
 
 	if (cast)
 	{
 		skill = SkillTypeRegistry::Get(skillId);
-		if (!skill || this->UnitContributions.empty()
-			|| !this->Availability.Visible)
+		if (!skill || !runtimeButton || runtimeButton->Contributions.empty()
+			|| !runtimeButton->Aggregate.Visible)
 		{
 			return false;
 		}
 	}
 
-	const SkillAggregate* aggregate = nullptr;
-	if (cast && this->AvailabilityValid)
-	{
-		aggregate = &this->Availability;
-	}
+	const SkillAggregate* aggregate = runtimeButton
+		? &runtimeButton->Aggregate : nullptr;
 	int totalCharges = aggregate ? aggregate->TotalCharges : 0;
 	const bool noCharges = cast && skill && skill->MaxCharges > 0 && totalCharges <= 0;
 	const bool isProduction = cast && skill && skill->Type == SkillType::Production;
@@ -3160,6 +3220,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 			button->Button = entry.Data;
 		}
 
+		this->EnsureButtonRuntime(panel.Group, entry.Data);
 		button->Slot = entry.Slot;
 		button->Set = entry.Set ? entry.Set : baseSet;
 		button->Subject = nullptr;
