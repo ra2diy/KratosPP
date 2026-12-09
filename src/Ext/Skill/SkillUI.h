@@ -317,12 +317,10 @@ public:
 	const wchar_t* GetTooltipText();
 	void RefreshAvailability();
 	void EnsureIcon();
+	ButtonRuntime* Runtime();
 	bool HasOtherButtonContribution(TechnoClass* unit) const;
 	void ApplyContribution(TechnoClass* unit, const SkillContribution* newValue);
 	void RemoveContribution(TechnoClass* unit);
-	void RebuildAggregate();
-	void AddAggregateContribution(const SkillContribution& contribution, int sign);
-	void RecomputeAggregateFlags();
 	SkillClockState ComputeClock(const SkillAggregate* aggregate,
 		const SkillTypeData* skill) const;
 
@@ -337,11 +335,6 @@ public:
 	bool InGScreen = false;
 	bool LeftPressed = false;
 	SkillPanel* Panel = nullptr;
-	SkillAggregate Availability{};
-	bool AvailabilityValid = false;
-	std::unordered_map<TechnoClass*, SkillContribution> UnitContributions{};
-	int VisibleContributionCount = 0;
-	int CastableContributionCount = 0;
 };
 
 struct SkillPanel;

@@ -1264,20 +1264,36 @@ bool SkillButton::HasOtherButtonContribution(TechnoClass* unit) const
 	return false;
 }
 
+ButtonRuntime* SkillButton::Runtime()
+{
+	if (!this->Panel || !this->Button)
+	{
+		return nullptr;
+	}
+	return SkillUIManager::Instance.EnsureButtonRuntime(
+		this->Panel->Group, this->Button);
+}
+
 void SkillButton::RefreshAvailability()
 {
 	this->EnsureIcon();
-	for (const auto& [unit, contribution] : this->UnitContributions)
+	ButtonRuntime* runtime = this->Runtime();
+	if (!runtime)
+	{
+		this->CastDisabled = false;
+		return;
+	}
+
+	std::vector<UnitKey> oldKeys{};
+	oldKeys.reserve(runtime->Contributions.size());
+	for (const auto& [key, contribution] : runtime->Contributions)
 	{
 		(void)contribution;
-		if (this->Button && !this->HasOtherButtonContribution(unit))
-		{
-			SkillUIManager::Instance.SyncRuntimeContribution(unit,
-				this->Button->SkillId, nullptr);
-		}
+		oldKeys.push_back(key);
 	}
-	this->UnitContributions.clear();
-	if (this->Button && this->Button->Action == CommandAction::CastSkill
+	runtime->Contributions.clear();
+
+	if (this->Button->Action == CommandAction::CastSkill
 		&& this->Button->SkillId && !this->Units.empty())
 	{
 		const SkillTypeData* data = SkillTypeRegistry::Get(this->Button->SkillId);
@@ -1289,92 +1305,36 @@ void SkillButton::RefreshAvailability()
 			}
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			SkillRuntime* runtime = status ? status->GetRuntime(this->Button->SkillId) : nullptr;
-			if (runtime)
+			SkillRuntime* skillRuntime = status ? status->GetRuntime(this->Button->SkillId) : nullptr;
+			if (skillRuntime)
 			{
-				this->UnitContributions[unit] = BuildContribution(
-					unit, status, this->Button->SkillId, runtime, data);
+				runtime->Contributions[SkillUIManager::MakeUnitKey(unit)] = BuildContribution(
+					unit, status, this->Button->SkillId, skillRuntime, data);
 			}
 		}
 	}
-	for (const auto& [unit, contribution] : this->UnitContributions)
-	{
-		SkillUIManager::Instance.SyncRuntimeContribution(unit,
-			this->Button->SkillId, &contribution);
-	}
-	this->RebuildAggregate();
-}
 
-void SkillButton::AddAggregateContribution(
-	const SkillContribution& contribution, int sign)
-{
-	if (sign == 0)
-	{
-		return;
-	}
-	this->VisibleContributionCount += contribution.Visible ? sign : 0;
-	this->CastableContributionCount += contribution.CanCast ? sign : 0;
-	if (contribution.Visible && contribution.Unit
-		&& contribution.Unit->IsAlive && !contribution.Unit->InLimbo)
-	{
-		this->Availability.TotalCharges += contribution.Charges * sign;
-	}
-	const int inFlight = (contribution.Active > 0 || contribution.Held > 0
-		|| contribution.NoFunds > 0) ? 1 : 0;
-	this->Availability.TotalOrders += (contribution.Orders + inFlight) * sign;
-	this->Availability.TotalActive += contribution.Active * sign;
-	this->Availability.TotalHeld += contribution.Held * sign;
-	this->Availability.TotalNoFunds += contribution.NoFunds * sign;
-	this->Availability.TotalReady += contribution.Ready * sign;
-	this->Availability.TotalAutoCast += contribution.AutoCast ? sign : 0;
-}
+	runtime->Aggregate = BuildButtonAggregate(*runtime, this->Button->SkillId);
+	runtime->Dirty = false;
+	this->CastDisabled = !runtime->Aggregate.CanCast;
 
-void SkillButton::RecomputeAggregateFlags()
-{
-	this->Availability.Visible = this->VisibleContributionCount > 0;
-	this->Availability.CanCast = this->CastableContributionCount > 0;
-	if (this->Availability.TotalHeld > 0)
+	for (const UnitKey& key : oldKeys)
 	{
-		this->Availability.ProdState = SkillProductionState::OnHoldManual;
+		if (runtime->Contributions.find(key) == runtime->Contributions.end()
+			&& key.Ptr && !this->HasOtherButtonContribution(key.Ptr))
+		{
+			SkillUIManager::Instance.SyncRuntimeContribution(key.Ptr,
+				this->Button->SkillId, nullptr);
+		}
 	}
-	else if (this->Availability.TotalActive > 0)
+	for (const auto& [key, contribution] : runtime->Contributions)
 	{
-		this->Availability.ProdState = SkillProductionState::Producing;
+		if (key.Ptr)
+		{
+			SkillUIManager::Instance.SyncRuntimeContribution(key.Ptr,
+				this->Button->SkillId, &contribution);
+		}
 	}
-	else if (this->Availability.TotalNoFunds > 0)
-	{
-		this->Availability.ProdState = SkillProductionState::OnHoldNoFunds;
-	}
-	else if (this->Availability.TotalReady > 0)
-	{
-		this->Availability.ProdState = SkillProductionState::Ready;
-	}
-	else
-	{
-		this->Availability.ProdState = SkillProductionState::Idle;
-	}
-	this->AvailabilityValid = true;
-	this->CastDisabled = !this->Availability.CanCast;
-}
-
-void SkillButton::RebuildAggregate()
-{
-	this->VisibleContributionCount = 0;
-	this->CastableContributionCount = 0;
-	this->Availability = SkillAggregate{};
-	if (!this->Button || this->Button->Action != CommandAction::CastSkill
-		|| !this->Button->SkillId || this->Units.empty())
-	{
-		this->AvailabilityValid = false;
-		this->CastDisabled = false;
-		return;
-	}
-	for (const auto& [unit, contribution] : this->UnitContributions)
-	{
-		(void)unit;
-		this->AddAggregateContribution(contribution, 1);
-	}
-	this->RecomputeAggregateFlags();
 }
 
 SkillClockState SkillButton::ComputeClock(
@@ -1497,35 +1457,33 @@ void SkillButton::ApplyContribution(TechnoClass* unit,
 	{
 		return;
 	}
-	auto old = this->UnitContributions.find(unit);
-	if (old != this->UnitContributions.end())
+	ButtonRuntime* runtime = this->Runtime();
+	if (!runtime)
 	{
-		this->AddAggregateContribution(old->second, -1);
-		this->UnitContributions.erase(old);
+		return;
 	}
+	const UnitKey key = SkillUIManager::MakeUnitKey(unit);
 	if (newValue)
 	{
-		this->UnitContributions[unit] = *newValue;
-		this->AddAggregateContribution(*newValue, 1);
-	}
-	if (newValue)
-	{
-		SkillUIManager::Instance.SyncRuntimeContribution(unit, this->Button->SkillId,
-			&this->UnitContributions[unit]);
-	}
-	else if (!this->HasOtherButtonContribution(unit))
-	{
-		SkillUIManager::Instance.SyncRuntimeContribution(unit, this->Button->SkillId,
-			nullptr);
-	}
-	if (this->UnitContributions.empty())
-	{
-		this->AvailabilityValid = false;
-		this->CastDisabled = false;
+		runtime->Contributions[key] = *newValue;
 	}
 	else
 	{
-		this->RecomputeAggregateFlags();
+		runtime->Contributions.erase(key);
+	}
+	runtime->Aggregate = BuildButtonAggregate(*runtime, this->Button->SkillId);
+	runtime->Dirty = false;
+	this->CastDisabled = !runtime->Aggregate.CanCast;
+
+	if (newValue)
+	{
+		SkillUIManager::Instance.SyncRuntimeContribution(unit,
+			this->Button->SkillId, &runtime->Contributions[key]);
+	}
+	else if (!this->HasOtherButtonContribution(unit))
+	{
+		SkillUIManager::Instance.SyncRuntimeContribution(unit,
+			this->Button->SkillId, nullptr);
 	}
 }
 
@@ -1535,25 +1493,20 @@ void SkillButton::RemoveContribution(TechnoClass* unit)
 	{
 		return;
 	}
-	auto old = this->UnitContributions.find(unit);
-	if (old != this->UnitContributions.end())
+	ButtonRuntime* runtime = this->Runtime();
+	if (!runtime)
 	{
-		this->AddAggregateContribution(old->second, -1);
-		this->UnitContributions.erase(old);
+		return;
 	}
+	runtime->Contributions.erase(SkillUIManager::MakeUnitKey(unit));
+	runtime->Aggregate = BuildButtonAggregate(*runtime,
+		this->Button ? this->Button->SkillId : 0);
+	runtime->Dirty = false;
+	this->CastDisabled = !runtime->Aggregate.CanCast;
 	if (this->Button && !this->HasOtherButtonContribution(unit))
 	{
 		SkillUIManager::Instance.SyncRuntimeContribution(unit,
 			this->Button->SkillId, nullptr);
-	}
-	if (this->UnitContributions.empty())
-	{
-		this->AvailabilityValid = false;
-		this->CastDisabled = false;
-	}
-	else
-	{
-		this->RecomputeAggregateFlags();
 	}
 }
 
