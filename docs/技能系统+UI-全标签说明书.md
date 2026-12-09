@@ -9,6 +9,30 @@
 > **作用域图例**
 > `元数据` 只影响名字/说明/分类 ｜ `执行` 只影响判定与效果 ｜ `UI` 只影响按钮/面板/光标/圈 ｜ `两者` 同时影响 ｜ `[补]` 清单未列但已实现 ｜ 默认值一律取自源码字段初值或 `Read*` 的缺省参数。
 
+## 2026-12-09 代码核对（本次新增）
+
+核对源码：
+
+```text
+CommandUI.cpp        UI.*（CommandSet / CommandButton）
+SkillTypeData.cpp    Skill.*（技能本体、阶段、Production、AutoCast）
+SkillUI.cpp          [SkillUI] 全局段
+SkillStatus.cpp      标签的消费路径
+ObjectType/FilterData.h  Skill.Target.* / Skill.AutoCast.* 的共享过滤键
+EffectType/Effect/SkillData.h  AE Skill.*
+```
+
+本次核对新增/修正：
+
+```text
+[补] Skill.<Stage>.OwnerTransfer   TOCASTER / TOTARGET
+[补] Skill.<Stage>.KillOccupying   生成/放置时是否允许压掉已有建筑
+[补] Skill.<Stage>.SpawnOnTerrains DEFAULT / NAVY / EVERYWHERE
+[修] UI.ScreenAnchor 实际支持 7 种，不是只有四角
+[修] UI.Cloak / UI.Darken 的默认值与空值/失败行为
+[修] UI.IsGlobal 是 CommandSetData 字段，不是 GroupPreset 字段
+```
+
 ## 本轮（2026-12-08）相对上一版的变更
 
 | 类型 | 内容 |
@@ -180,7 +204,7 @@ Skill.Windup.SpawnAttachEffects=  ; 附加到本段每个生成物上的 AE（�
 Skill.Windup.SpawnForceMissions=  ; 与 SpawnTypes 对齐的 Mission | 执行
 Skill.Windup.Spawn.ForceMission=None ; 没有逐项 SpawnForceMissions 时的默认 Mission | 执行
 Skill.Windup.GrantTech=           ; 阶段结束时给施法者所属 House 增加的 Tech 列表（只能加） | 执行
-Skill.Windup.BuildingEffect=      ; [新] 阶段结束时对建筑执行：ENGINEER(=CAPTURE) 友军修复/敌军占领；SPY(=INFILTRATE) 渗透；空=None。无视 Skill.Target.*，只接受 BuildingClass | 执行
+Skill.Windup.BuildingEffect=      ; [新] 阶段结束时对建筑执行：ENGINEER / ENGINEERCAPTURE / CAPTURE 友军修复/敌军占领；SPY / SPYINFILTRATE / INFILTRATE 渗透；空=None。无视 Skill.Target.*，只接受 BuildingClass | 执行
 Skill.Windup.TeleportDistance=-1  ; 阶段开始时传送：-1 直接到点击格 / 0 不移动 / 正数最多 N 格（沿连线截断）/ -2 及以下=关闭；不写=不传送 | 执行
 
 Skill.Channel.StartWeapons=       ; 同 Windup | 执行
@@ -220,6 +244,18 @@ Skill.Cast.Spawn.ForceMission=None ; 同上 | 执行
 Skill.Cast.GrantTech=             ; 同上 | 执行
 Skill.Cast.BuildingEffect=        ; [新] 同上；Cast 段的 Interval<=0 生成在 Cast 结束时结算并消耗对应生产技能的 Ready | 执行
 Skill.Cast.TeleportDistance=-1    ; 同上 | 执行
+
+; ---- 三阶段通用（2026-12-09 补） ----
+; <Stage> = Windup / Channel / Cast，三段各读自己的键。
+Skill.Windup.OwnerTransfer=      ; [补] TOCASTER=目标归施法者 / TOTARGET=施法者归目标 / 空=None；有值时该技能只接受对象目标（targetKind=2） | 执行
+Skill.Windup.KillOccupying=No    ; [补] 生成/放置时允许覆盖已有建筑；只影响占地检查，不主动杀单位 | 执行
+Skill.Windup.SpawnOnTerrains=Default ; [补] 生成/放置预览地形：Default 原版规则 / Navy 只允许水面 / Everywhere 任意地形 | 执行
+Skill.Channel.OwnerTransfer=     ; 同上 | 执行
+Skill.Channel.KillOccupying=No   ; 同上 | 执行
+Skill.Channel.SpawnOnTerrains=Default ; 同上 | 执行
+Skill.Cast.OwnerTransfer=        ; 同上 | 执行
+Skill.Cast.KillOccupying=No      ; 同上；Production.Building 放置也读 Cast 的这一项 | 执行
+Skill.Cast.SpawnOnTerrains=Default ; 同上；Production.Building 放置/预览也读 Cast 的这一项 | 执行
 
 ; ---- 旧写法（兼容） ----
 Skill.Cast.SpawnType=             ; 单数旧写法；仅当 Cast.SpawnTypes 为空时生效，等价 Cast.SpawnTypes=该项 + SpawnIntervals=0；点击前的占地预检查也只看它 | 执行
@@ -380,11 +416,11 @@ Skill.Disable.BelowElite=No        ; 同上（当前实现永不命中） | UI
 
 ```ini
 UI.Scope=                    ; 【已移除】旧值 Unit/Global/Inherit 已无对应字段与判断，写了无效；单位面板与全局面板现在只由 UI.Group + UI.IsGlobal 决定 | —
-UI.Group=                    ; [新] 面板分组键。空=默认哨兵组（所有没写 Group 的 Set 并进同一面板）；同组=同一面板；不同组=不同面板（本地只显示焦点组） | UI
-UI.IsGlobal=No               ; Yes=全局面板：从"当前玩家所有己方单位"收集绑定该 Set 的单位，有匹配单位就显示，且不参与焦点切换 | UI
+UI.Group=                    ; [新] 面板分组键。空=默认哨兵组 THISPANELISBLESSEDBYKENOSIS（所有没写 Group 的 Set 并进同一面板）；同组=同一面板；不同组=不同面板（本地只显示焦点组） | UI
+UI.IsGlobal=No               ; Yes=全局面板；字段在 CommandSetData 上，不是 GroupPreset。从"当前玩家所有己方单位"收集绑定该 Set 的单位，有匹配单位就显示，且始终 active、不参与焦点切换 | UI
 UI.Priority=0                ; 组内选基准 Set（大者优先，平手时 Combine=Yes 优先）；多组时也按它排焦点顺序 | UI
 UI.Anchor=Screen             ; Screen 屏幕锚点 / Unit 跟随主体单位（不再支持 Parent） | UI
-UI.ScreenAnchor=BottomRight  ; 只实现 TopLeft/TopRight/BottomLeft/BottomRight；写 Top、TopCenter 等会导致面板不显示并打 not implemented yet | UI
+UI.ScreenAnchor=BottomRight  ; 实际支持 TopLeft/TopRight/BottomLeft/BottomRight/TopCenter/BottomCenter/MiddleLeft(LeftMiddle)；其它值返回 false，面板不显示 | UI
 UI.X=-8                      ; 水平偏移（像素） | UI
 UI.Y=-8                      ; 垂直偏移（像素） | UI
 UI.Layout=Grid               ; Horizontal 单行 / Vertical 单列 / Grid 网格（固定 Columns+Rows 时变固定格位） | UI
@@ -395,8 +431,8 @@ UI.ButtonHeight=48           ; 按钮高（夹到 16..128） | UI
 UI.Spacing=4                 ; 间距（夹到 0..32） | UI
 UI.Background=               ; 面板背景 SHP（第 0 帧）；空=纯色深灰底+灰边 | UI
 UI.Palette=                  ; 背景 SHP 调色板；空=默认 PALETTE.PAL | UI
-UI.Cloak=                    ; [新] 进度时钟遮罩 SHP，默认 gclock2.shp；按 Set 配置，空/加载失败=不画时钟 | UI
-UI.Darken=                   ; [新] 变灰/无充能遮罩 SHP，默认 darken.shp；按 Set 配置，加载失败回落 darken.shp | UI
+UI.Cloak=                    ; [新] 进度时钟遮罩 SHP，未写=gclock2.shp；按 Set 配置，显式留空或加载失败=不画时钟 | UI
+UI.Darken=                   ; [新] 变灰/无充能遮罩 SHP，未写=darken.shp；按 Set 配置，显式留空或加载失败=不画遮罩 | UI
 UI.VisibleSelection=Any      ; 【不生效】仍解析进结构体，但已无任何判断读取它；实际候选单位=选中的单位（默认值已从 Single 改为 Any） | —
 UI.Combine=No                ; 只在"同 Group 内 Priority 相同"时作为平手规则（Combine=Yes 者优先）；不再合并其它兵种面板 | UI
 UI.StackMode=Replace         ; [新] 组内合并方式：Replace 只显示 Priority 最高的一套 / Add 组内所有 Set 依次堆叠 | UI
@@ -542,6 +578,7 @@ UI.FocusKey=0xC0           ; [新] 切换"焦点组"的按键（VK 码，夹到 
 15. **旧文档记过但源码没有的键**：`UI.MaxRows`、`UI.MaxColumns`、`UI.CasterSelection`、按钮 `UI.Palette`、`Skill.<Stage>.Sequence`、`Skill.Production.ForceMission`。
 16. **技能段/面板段/按钮段都有注册探测**：段里只有一条不被探测的键会导致整段不注册（技能段建议永远写 `Skill.Name`）。
 17. **放置预览**：三阶段都没写 `SpawnUnitPreviewSHP` 时不画预览；该路径的空指针已在 2026-12-08 加上保护。
+18. **`OwnerTransfer` / `KillOccupying` / `SpawnOnTerrains`（2026-12-09 补）**：`OwnerTransfer` 会让技能只接受对象目标；`KillOccupying=Yes` 只是允许生成/放置覆盖已有建筑的占地，不会主动击杀单位；`SpawnOnTerrains` 只影响生成/建造放置的占地与预览模式。
 
 ## 附B 未实现 / 预留（不要写进正式配置）
 
@@ -557,10 +594,10 @@ UI.FocusKey=0xC0           ; [新] 切换"焦点组"的按键（VK 码，夹到 
 | `UI.Action=ChannelTogglePause` | 能解析成枚举，无处理分支 | 不可替代 |
 | `UI.Action=ChannelCancel` | 同上 | 不可替代 |
 | AE `Skill.GrantTech` / `Skill.RemoveTech` | 解析但不执行 | 阶段级 `Skill.<Stage>.GrantTech` |
-| `UI.ScreenAnchor=Top` / `TopCenter` | 不支持 | 用四角值 |
+| `UI.ScreenAnchor=Top` / `MiddleRight` / `RightMiddle` | 不支持（TopCenter、MiddleLeft 支持） | 用 TopCenter / MiddleLeft / 四角值 |
 | `UI.Scope`、`UI.Anchor=Parent`、`[SkillUI] UI.GroupSwitchKey` | **已从代码移除**，写了无效 | `UI.Group` + `UI.FocusKey` |
 | `UI.VisibleSelection`、面板级 `UI.Require*` | 仍解析但**不生效** | 按钮级 `UI.Require*` |
 
 ## 附C 回填清单（源码已支持、需要补进正式标签表/INI 的键）
 
-`Skills=`、`UI.CommandSets=`、`Skill.UseOnSelf`、`Skill.Target.AffectTechno`/`AffectBuilding`/`AffectInfantry`/`AffectUnit`/`AffectAircraft`/`AffectBullet`/`AffectMissile`/`AffectTorpedo`/`AffectCannon`/`AffectBomb`/`AffectStand`/`AffectSelf`/`AffectInAir`/`SortBy`/`AuxBuildings`/`NegBuildings`/`OnlyAffectMyBullet`/`OnlyAffectBulletShooter`/`OnlyAffectSpawnOwner`、`Skill.<Stage>.BuildingEffect`、`Skill.<Stage>.SpawnUnitPreviewSHP`/`SpawnUnitPreviewPalette`/`PreviewHigh`/`PreviewLow`/`AnimRate`、`Skill.FailSound`/`Skill.FailEva`、`UI.Group`/`UI.StackMode`/`UI.StackOffset`/`UI.Cloak`/`UI.Darken`、`[SkillUI] UI.ButtonWidth`/`UI.ButtonHeight`/`UI.Spacing`/`UI.FocusKey`、AE `Skill.Cooldown.*`/`Skill.Charge.*` 的 5..63 号索引。
+`Skills=`、`UI.CommandSets=`、`Skill.UseOnSelf`、`Skill.<Stage>.OwnerTransfer`/`KillOccupying`/`SpawnOnTerrains`、`Skill.Target.AffectTechno`/`AffectBuilding`/`AffectInfantry`/`AffectUnit`/`AffectAircraft`/`AffectBullet`/`AffectMissile`/`AffectTorpedo`/`AffectCannon`/`AffectBomb`/`AffectStand`/`AffectSelf`/`AffectInAir`/`SortBy`/`AuxBuildings`/`NegBuildings`/`OnlyAffectMyBullet`/`OnlyAffectBulletShooter`/`OnlyAffectSpawnOwner`、`Skill.<Stage>.BuildingEffect`、`Skill.<Stage>.SpawnUnitPreviewSHP`/`SpawnUnitPreviewPalette`/`PreviewHigh`/`PreviewLow`/`AnimRate`、`Skill.FailSound`/`Skill.FailEva`、`UI.Group`/`UI.StackMode`/`UI.StackOffset`/`UI.Cloak`/`UI.Darken`、`[SkillUI] UI.ButtonWidth`/`UI.ButtonHeight`/`UI.Spacing`/`UI.FocusKey`、AE `Skill.Cooldown.*`/`Skill.Charge.*` 的 5..63 号索引。

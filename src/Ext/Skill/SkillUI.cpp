@@ -1947,6 +1947,11 @@ namespace
 
 	void EnsurePanelAssets(CommandSetData* set)
 	{
+		if (set && !set->Background.empty() && !set->BackgroundLoaded)
+		{
+			set->BackgroundLoaded = true;
+			set->BackgroundSHP = FileSystem::LoadSHPFile(set->Background.c_str());
+		}
 		EnsurePanelCloak(set);
 		EnsurePanelDarken(set);
 		if (set)

@@ -101,10 +101,6 @@ public:
 			|| !KillAffectTypes.empty() || !KillNotAffectTypes.empty()
 			|| !KillAffectMarks.empty() || !KillNotAffectMarks.empty() || KillAll
 			|| !GrantTechs.empty() || !RemoveTechs.empty();
-		Debug::Log("[SkillAE] read enable=%d cooldown=%d charge=%d grant=%d sets=%d remove=%d\n",
-			Enable ? 1 : 0, static_cast<int>(Cooldowns.size()), static_cast<int>(Charges.size()),
-			static_cast<int>(Grants.size()), static_cast<int>(CommandSetGrants.size()),
-			static_cast<int>(Removes.size()));
 	}
 
 	static std::vector<SkillValueOp> ReadValueOps(INIBufferReader* reader, const std::string& base)
