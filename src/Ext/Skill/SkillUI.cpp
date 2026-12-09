@@ -905,8 +905,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 		if (structural)
 		{
 			SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(unit);
-			SkillUIManager::RequestLocalRebuild();
-			SkillUIManager::Instance.GlobalTargetedRefresh = true;
+			SkillUIManager::Instance.RefreshLocalCandidatesForUnit(unit);
 		}
 		return;
 	}
@@ -4440,11 +4439,6 @@ void SkillUIManager::NotifyUnitRemoved(TechnoClass* unit)
 	}
 	SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType::UnitUnInit, unit);
 	SkillUIManager::Instance.FlushSkillUiEvents();
-}
-
-void SkillUIManager::RequestLocalRebuild()
-{
-	SkillUIManager::Instance.LocalRefreshRequested = true;
 }
 
 void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit)

@@ -451,7 +451,6 @@ public:
 		uint8_t kind = 0);
 	static void NotifySelectionChanged();
 	static void NotifyUnitRemoved(TechnoClass* unit);
-	static void RequestLocalRebuild();
 	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit);
 	static void NotifyHouseTechChanged(HouseClass* house);
 	void FlushSkillUiEvents();
