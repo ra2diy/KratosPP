@@ -406,6 +406,8 @@ public:
 	static void RegisterPlacedBuilding(TechnoClass* building, TechnoClass* owner);
 	static void UnregisterPlacedBuilding(TechnoClass* building);
 	std::vector<TechnoClass*> GetGlobalCarrierUnits() const;
+	void RebuildGlobalIndex();
+	void RebuildGlobalIndexForUnit(const UnitKey& key);
 	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	void ApplyGroups(bool localDirty, bool globalDirty);
