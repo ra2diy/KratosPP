@@ -1512,17 +1512,8 @@ void SkillButton::RemoveContribution(TechnoClass* unit)
 	}
 }
 
-static SHPStruct* GetPanelCloak(CommandSetData* set)
+static SHPStruct* PanelCloakFallback()
 {
-	if (set)
-	{
-		if (!set->CloakLoaded)
-		{
-			set->CloakLoaded = true;
-			set->CloakSHP = FileSystem::LoadSHPFile(set->Cloak.c_str());
-		}
-		return set->CloakSHP;
-	}
 	static SHPStruct* fallback = nullptr;
 	static bool loaded = false;
 	if (!loaded)
@@ -1533,17 +1524,8 @@ static SHPStruct* GetPanelCloak(CommandSetData* set)
 	return fallback;
 }
 
-static SHPStruct* GetPanelDarken(CommandSetData* set)
+static SHPStruct* PanelDarkenFallback()
 {
-	if (set)
-	{
-		if (!set->DarkenLoaded)
-		{
-			set->DarkenLoaded = true;
-			set->DarkenSHP = FileSystem::LoadSHPFile(set->Darken.c_str());
-		}
-		return set->DarkenSHP;
-	}
 	static SHPStruct* fallback = nullptr;
 	static bool loaded = false;
 	if (!loaded)
@@ -1552,6 +1534,44 @@ static SHPStruct* GetPanelDarken(CommandSetData* set)
 		fallback = FileSystem::LoadSHPFile("darken.shp");
 	}
 	return fallback;
+}
+
+static SHPStruct* EnsurePanelCloak(CommandSetData* set)
+{
+	if (!set)
+	{
+		return PanelCloakFallback();
+	}
+	if (!set->CloakLoaded)
+	{
+		set->CloakLoaded = true;
+		set->CloakSHP = FileSystem::LoadSHPFile(set->Cloak.c_str());
+	}
+	return set->CloakSHP;
+}
+
+static SHPStruct* EnsurePanelDarken(CommandSetData* set)
+{
+	if (!set)
+	{
+		return PanelDarkenFallback();
+	}
+	if (!set->DarkenLoaded)
+	{
+		set->DarkenLoaded = true;
+		set->DarkenSHP = FileSystem::LoadSHPFile(set->Darken.c_str());
+	}
+	return set->DarkenSHP;
+}
+
+static SHPStruct* LoadedPanelCloak(CommandSetData* set)
+{
+	return set ? set->CloakSHP : PanelCloakFallback();
+}
+
+static SHPStruct* LoadedPanelDarken(CommandSetData* set)
+{
+	return set ? set->DarkenSHP : PanelDarkenFallback();
 }
 
 bool SkillButton::Draw(bool forced)
@@ -1637,7 +1657,7 @@ bool SkillButton::Draw(bool forced)
 	if (noCharges || castBlocked)
 	{
 		CommandSetData* panelSet = this->Panel ? this->Panel->Set : nullptr;
-		SHPStruct* darken = GetPanelDarken(panelSet);
+		SHPStruct* darken = LoadedPanelDarken(panelSet);
 		if (darken)
 		{
 			Point2D location{ this->X, this->Y };
@@ -1653,7 +1673,7 @@ bool SkillButton::Draw(bool forced)
 	if (clock.Remain > 0 || (clock.Production && clock.Remain >= 0))
 	{
 		CommandSetData* panelSet = this->Panel ? this->Panel->Set : nullptr;
-		SHPStruct* clockSHP = GetPanelCloak(panelSet);
+		SHPStruct* clockSHP = LoadedPanelCloak(panelSet);
 		if (clockSHP && clockSHP->Frames > 1)
 		{
 			static bool clockLogged = false;
@@ -1882,13 +1902,30 @@ SkillBar::SkillBar(int x, int y, int width, int height)
 
 namespace
 {
+	std::map<std::string, ConvertClass*>& PanelPaletteCache()
+	{
+		static std::map<std::string, ConvertClass*> cache{};
+		return cache;
+	}
+
+	ConvertClass* LookupPanelPalette(const std::string& name)
+	{
+		if (name.empty())
+		{
+			return FileSystem::PALETTE_PAL;
+		}
+		auto it = PanelPaletteCache().find(name);
+		return it == PanelPaletteCache().end()
+			? FileSystem::PALETTE_PAL : it->second;
+	}
+
 	ConvertClass* GetPanelPalette(const std::string& name)
 	{
 		if (name.empty())
 		{
 			return FileSystem::PALETTE_PAL;
 		}
-		static std::map<std::string, ConvertClass*> cache{};
+		auto& cache = PanelPaletteCache();
 		auto it = cache.find(name);
 		if (it != cache.end())
 		{
@@ -1903,11 +1940,31 @@ namespace
 		}
 		if (!convert)
 		{
-
 			convert = FileSystem::PALETTE_PAL;
 		}
 		cache[name] = convert;
 		return convert;
+	}
+
+	void EnsurePanelAssets(CommandSetData* set)
+	{
+		EnsurePanelCloak(set);
+		EnsurePanelDarken(set);
+		if (set)
+		{
+			GetPanelPalette(set->Palette);
+		}
+		EnsurePanelCloak(nullptr);
+		EnsurePanelDarken(nullptr);
+	}
+
+	void EnsurePanelAssets(const std::vector<CommandSetData*>& sets)
+	{
+		for (CommandSetData* set : sets)
+		{
+			EnsurePanelAssets(set);
+		}
+		EnsurePanelAssets(nullptr);
 	}
 }
 
@@ -1933,26 +1990,14 @@ bool SkillBar::Draw(bool forced)
 	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
 	CommandSetData* set = this->Panel ? this->Panel->Set : nullptr;
 	bool drewBackground = false;
-	if (set && !set->Background.empty())
+	if (set && set->BackgroundSHP)
 	{
-		if (!set->BackgroundLoaded)
-		{
-			set->BackgroundLoaded = true;
-			set->BackgroundSHP = FileSystem::LoadSHPFile(set->Background.c_str());
-			if (!set->BackgroundSHP)
-			{
-
-			}
-		}
-		if (set->BackgroundSHP)
-		{
-			Point2D location{ this->X, this->Y };
-			RectangleStruct bounds = surface->GetRect();
-			surface->DrawSHP(GetPanelPalette(set->Palette), set->BackgroundSHP, 0,
-				&location, &bounds, BlitterFlags::bf_400, 0, 0,
-				ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
-			drewBackground = true;
-		}
+		Point2D location{ this->X, this->Y };
+		RectangleStruct bounds = surface->GetRect();
+		surface->DrawSHP(LookupPanelPalette(set->Palette), set->BackgroundSHP, 0,
+			&location, &bounds, BlitterFlags::bf_400, 0, 0,
+			ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+		drewBackground = true;
 	}
 	if (!drewBackground)
 	{
@@ -2996,6 +3041,7 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 	{
 		return false;
 	}
+	EnsurePanelAssets(sets);
 	const GroupPreset* preset = nullptr;
 	auto presetIt = this->GroupPresets.find(panel.Group);
 	if (presetIt != this->GroupPresets.end())
@@ -4764,7 +4810,7 @@ void SkillUIManager::Update()
 		this->RebuildGroupsForUnits(panelUnits, false);
 	}
 
-	this->ApplyGroups(localRefresh || localApply, globalRefresh);
+	this->ApplyGroups(localRefresh, globalRefresh);
 }
 
 void SkillUIManager::OnButtonClick(SkillButton* button)
