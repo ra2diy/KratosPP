@@ -3663,6 +3663,12 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 		return;
 	}
 	const UnitKey key = MakeUnitKey(unit);
+	const bool indexed = this->GlobalCarrierIndex.find(key)
+		!= this->GlobalCarrierIndex.end();
+	if (!indexed && !IsPanelUnit(unit))
+	{
+		return;
+	}
 	this->GlobalCarrierIndex.erase(key);
 
 	this->RemoveUnitFromGroupScope(unit, true);
