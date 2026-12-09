@@ -380,16 +380,6 @@ struct SkillPanel
 
 // Panel identity is Group only. Global/Attached are candidate attributes,
 // not part of the identity key; one active panel exists per Group.
-struct PanelCandidate
-{
-	std::string Group{};
-	CommandSetData* Set = nullptr;
-	std::vector<CommandSetData*> Sets{};
-	std::vector<TechnoClass*> Units{};
-	bool Global = false;
-	bool Attached = false;
-};
-
 class SkillUIManager
 {
 public:
@@ -407,10 +397,6 @@ public:
 	static UnitKey MakeUnitKey(TechnoClass* unit);
 	void EnsureGlobalCarrierIndex();
 	void RefreshGlobalCandidatesForUnit(TechnoClass* unit);
-	void AddCandidate(std::vector<PanelCandidate>& candidates,
-		CommandSetData* set, const std::vector<TechnoClass*>& units, bool attached);
-	void CollectCandidates(const std::vector<TechnoClass*>& units, bool global,
-		std::vector<PanelCandidate>& candidates);
 	static void RegisterGlobalUnit(TechnoClass* unit);
 	static void UnregisterGlobalUnit(TechnoClass* unit);
 	static void RegisterPlacedBuilding(TechnoClass* building, TechnoClass* owner);

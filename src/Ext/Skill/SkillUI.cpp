@@ -3208,81 +3208,6 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 	panel.Bar->Disabled = false;
 }
 
-void SkillUIManager::AddCandidate(std::vector<PanelCandidate>& candidates,
-	CommandSetData* set, const std::vector<TechnoClass*>& units, bool attached)
-{
-	if (!set || units.empty())
-	{
-		return;
-	}
-	const std::string groupId = NormalizeGroupId(set->Group);
-	auto found = std::find_if(candidates.begin(), candidates.end(),
-		[&](const PanelCandidate& candidate)
-		{
-			return candidate.Group == groupId && candidate.Set == set;
-		});
-	if (found == candidates.end())
-	{
-		PanelCandidate candidate{};
-		candidate.Group = groupId;
-		candidate.Set = set;
-		candidate.Sets.push_back(set);
-		candidate.Units = units;
-		candidate.Global = set->IsGlobal;
-		candidate.Attached = attached;
-		candidates.push_back(candidate);
-		return;
-	}
-	found->Attached = found->Attached || attached;
-	for (TechnoClass* unit : units)
-	{
-		if (unit && std::find(found->Units.begin(), found->Units.end(), unit)
-			== found->Units.end())
-		{
-			found->Units.push_back(unit);
-		}
-	}
-}
-
-void SkillUIManager::CollectCandidates(const std::vector<TechnoClass*>& units,
-	bool global, std::vector<PanelCandidate>& candidates)
-{
-	for (TechnoClass* unit : units)
-	{
-		if (!IsPanelUnit(unit))
-		{
-			continue;
-		}
-		TechnoTypeExt::TypeData* typeData =
-			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
-		if (typeData)
-		{
-			for (const std::string& id : typeData->CommandSets)
-			{
-				CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
-				if (set && set->IsGlobal == global)
-				{
-					this->AddCandidate(candidates, set, { unit }, false);
-				}
-			}
-		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status)
-		{
-			continue;
-		}
-		for (const std::string& id : status->GetGrantedCommandSets())
-		{
-			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
-			if (set && set->IsGlobal == global)
-			{
-				this->AddCandidate(candidates, set, { unit }, true);
-			}
-		}
-	}
-}
-
 void SkillUIManager::RegisterGlobalUnit(TechnoClass* unit)
 {
 	if (!unit)
@@ -3342,28 +3267,24 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 		return;
 	}
 	const UnitKey key = MakeUnitKey(unit);
-	std::vector<PanelCandidate> fresh{};
+	this->GlobalCarrierIndex.erase(key);
 	if (IsPanelUnit(unit))
 	{
-		this->CollectCandidates({ unit }, true, fresh);
-	}
-	if (fresh.empty())
-	{
-		this->GlobalCarrierIndex.erase(key);
-	}
-	else
-	{
-		std::vector<std::string>& groups = this->GlobalCarrierIndex[key];
-		groups.clear();
-		for (const PanelCandidate& candidate : fresh)
+		this->CollectGroupsForUnits({ unit }, true);
+		std::vector<std::string> groups{};
+		for (const auto& [groupId, group] : this->Groups)
 		{
-			if (candidate.Set && std::find(groups.begin(), groups.end(),
-				candidate.Group) == groups.end())
+			if (group.Global && group.Members.find(key) != group.Members.end())
 			{
-				groups.push_back(candidate.Group);
+				groups.push_back(groupId);
 			}
 		}
+		if (!groups.empty())
+		{
+			this->GlobalCarrierIndex[key] = std::move(groups);
+		}
 	}
+	this->RebuildGroupsForUnits(this->GetGlobalCarrierUnits(), true);
 	this->GlobalTargetedRefresh = true;
 }
 
@@ -3398,31 +3319,37 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 	if (!this->GlobalIndexInitialized)
 	{
 		this->GlobalCarrierIndex.clear();
+		for (auto it = this->Groups.begin(); it != this->Groups.end();)
+		{
+			if (it->second.Global)
+			{
+				it = this->Groups.erase(it);
+			}
+			else
+			{
+				++it;
+			}
+		}
 		if (TechnoClass::Array)
 		{
 			for (int i = 0; i < TechnoClass::Array->Count; ++i)
 			{
 				TechnoClass* unit = TechnoClass::Array->GetItem(i);
-				if (!IsPanelUnit(unit))
+				if (IsPanelUnit(unit))
 				{
-					continue;
+					this->CollectGroupsForUnits({ unit }, true);
 				}
-				std::vector<PanelCandidate> fresh{};
-				this->CollectCandidates({ unit }, true, fresh);
-				if (fresh.empty())
-				{
-					continue;
-				}
-				std::vector<std::string>& groups =
-					this->GlobalCarrierIndex[MakeUnitKey(unit)];
-				for (const PanelCandidate& candidate : fresh)
-				{
-					if (candidate.Set && std::find(groups.begin(), groups.end(),
-						candidate.Group) == groups.end())
-					{
-						groups.push_back(candidate.Group);
-					}
-				}
+			}
+		}
+		for (const auto& [groupId, group] : this->Groups)
+		{
+			if (!group.Global)
+			{
+				continue;
+			}
+			for (const auto& member : group.Members)
+			{
+				this->GlobalCarrierIndex[member.first].push_back(groupId);
 			}
 		}
 		this->GlobalIndexInitialized = true;
@@ -3432,29 +3359,14 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 		for (auto it = this->GlobalCarrierIndex.begin();
 			it != this->GlobalCarrierIndex.end();)
 		{
-			TechnoClass* unit = it->first.Ptr;
-			if (!IsPanelUnit(unit))
+			if (!IsPanelUnit(it->first.Ptr))
 			{
 				it = this->GlobalCarrierIndex.erase(it);
-				continue;
 			}
-			std::vector<PanelCandidate> fresh{};
-			this->CollectCandidates({ unit }, true, fresh);
-			if (fresh.empty())
+			else
 			{
-				it = this->GlobalCarrierIndex.erase(it);
-				continue;
+				++it;
 			}
-			it->second.clear();
-			for (const PanelCandidate& candidate : fresh)
-			{
-				if (candidate.Set && std::find(it->second.begin(), it->second.end(),
-					candidate.Group) == it->second.end())
-				{
-					it->second.push_back(candidate.Group);
-				}
-			}
-			++it;
 		}
 	}
 	this->GlobalTargetedRefresh = true;
