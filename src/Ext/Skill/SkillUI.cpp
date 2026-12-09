@@ -1111,7 +1111,7 @@ static SkillAggregate BuildButtonAggregate(
 }
 
 void SkillUIManager::SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
-	const UnitContribution* value)
+	const UnitContribution* value, bool markDirty)
 {
 	if (!unit || !skillId)
 	{
@@ -1134,7 +1134,10 @@ void SkillUIManager::SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId
 		{
 			member->second.Contributions.erase(skillId);
 		}
-		group.Dirty = true;
+		if (markDirty)
+		{
+			group.Dirty = true;
+		}
 	}
 }
 
@@ -1302,7 +1305,7 @@ void SkillButton::RefreshAvailability()
 			&& key.Ptr && !this->HasOtherButtonContribution(key.Ptr))
 		{
 			SkillUIManager::Instance.SyncRuntimeContribution(key.Ptr,
-				this->Button->SkillId, nullptr);
+				this->Button->SkillId, nullptr, false);
 		}
 	}
 	for (const auto& [key, contribution] : runtime->Contributions)
@@ -1310,7 +1313,7 @@ void SkillButton::RefreshAvailability()
 		if (key.Ptr)
 		{
 			SkillUIManager::Instance.SyncRuntimeContribution(key.Ptr,
-				this->Button->SkillId, &contribution);
+				this->Button->SkillId, &contribution, false);
 		}
 	}
 }

@@ -412,7 +412,7 @@ public:
 	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	void ApplyGroups(bool localDirty, bool globalDirty);
 	void SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
-		const UnitContribution* value);
+		const UnitContribution* value, bool markDirty = true);
 	ButtonRuntime* EnsureButtonRuntime(const std::string& groupId,
 		CommandButtonData* button);
 	const ButtonRuntime* FindButtonRuntime(const std::string& groupId,
