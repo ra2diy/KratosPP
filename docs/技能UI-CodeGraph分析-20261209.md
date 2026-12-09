@@ -130,54 +130,33 @@ OnAmmoChanged
 
 ## 五、当前可继续优化的点
 
-### P1 IsUnitReported 每 tick 调用
+### P1 IsUnitReported 每 tick（已优化）
+
+`SkillStatus` 增加本地 `Reported` 标志：
 
 ```text
-SkillStatus::OnUpdate
-  -> IsUnitReported(unit)
+UpdateCostWatchers 根据 Subscriptions 更新 Reported
+OnUpdate 只读 Reported，不再每 tick 查 map
 ```
 
-每个 SkillStatus 每 tick 做一次 `Subscriptions` map 查找。当前只在已订阅单位上继续，
-但单位数量大时仍是固定成本。
+`Subscriptions` 仍是唯一所有权；`Reported` 只是缓存的布尔结果，不参与订阅判断。
 
-可选方案：
+### P1 ChooseCasterFromPool 逐候选中日志（已删除）
+
+所有技能/UI 调试日志已删除，包含该 `[SkillPool]` 逐候选日志。
+
+### P2 GetGlobalCarrierUnits 每次排序（已缓存）
 
 ```text
-SkillStatus 增加 Reported 计数/布尔
-由 Register/UnregisterPanelSubscriptions 维护
-OnUpdate 只读本地标志
+GlobalCarrierOrder + GlobalCarrierOrderDirty
 ```
 
-需要避免再引入第二套订阅状态；如果做，必须让 `Subscriptions` 仍是唯一所有权。
+`GlobalCarrierIndex` 的每次变更都会调用 `InvalidateGlobalCarrierOrder`；
+`GetGlobalCarrierUnits` 只在 Dirty 时重建并排序，之后直接返回缓存。
 
-### P1 ChooseCasterFromPool 的逐候选中日志
+### P2 LastKnownBalance（已删除）
 
-```text
-SkillUI.cpp:553  [SkillPool] unit=...
-```
-
-每个候选单位打一条 `Debug::Log`。这是施法选人路径，不是每帧，但候选多时会明显放大 IO。
-E4 只删了 `[Perf]` / `[PanelDraw]`，这一条仍保留。
-
-### P2 GetGlobalCarrierUnits 每次排序
-
-```text
-GlobalCarrierIndex -> keys -> sort(UnitCreationOrder)
-```
-
-`GetGlobalCarrierUnits` 每次调用都构造并排序；如果 Global 面板刷新频繁，可以缓存
-`MemberOrder` 或只在 Dirty 时重排。
-
-### P2 LastKnownBalance 仍无使用
-
-源码中只有初始化：
-
-```text
-SkillStatus.cpp:794  this->LastKnownBalance = -1;
-```
-
-`LastKnownAmmo` 已用于装填检测；`LastKnownBalance` 可删除，或后续用于金钱变化的
-兜底检测。当前没有消费者。
+无消费者的 `LastKnownBalance` 字段已移除。
 
 ## 六、结论
 
@@ -186,7 +165,10 @@ SkillStatus.cpp:794  this->LastKnownBalance = -1;
 [√] 弹药/HP 报告 fan-in 已覆盖主要修改入口
 [√] 金钱确认只有 Give/Take 集中入口
 [√] 报告生产者/消费者过滤链清晰
-[~] 每 tick 订阅查询、逐候选日志、Global 排序仍是可优化点
+[√] 每 tick 订阅查询 -> 本地 Reported 标志
+[√] 逐候选/全部技能 UI 日志 -> 已删除
+[√] GlobalCarrier 排序 -> Dirty 缓存
+[√] LastKnownBalance -> 已删除
 ```
 
 ## 七、工具环境

@@ -406,6 +406,7 @@ public:
 	static void RegisterPlacedBuilding(TechnoClass* building, TechnoClass* owner);
 	static void UnregisterPlacedBuilding(TechnoClass* building);
 	std::vector<TechnoClass*> GetGlobalCarrierUnits() const;
+	void InvalidateGlobalCarrierOrder();
 	void RebuildGlobalIndex();
 	void RebuildGlobalIndexForUnit(const UnitKey& key);
 	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
@@ -502,6 +503,8 @@ public:
 	uint64_t GroupInvariantFailures = 0;
 	std::deque<SkillUiEvent> SkillUiEvents{};
 	std::map<UnitKey, std::vector<std::string>> GlobalCarrierIndex{};
+	mutable std::vector<TechnoClass*> GlobalCarrierOrder{};
+	mutable bool GlobalCarrierOrderDirty = true;
 	std::unordered_map<TechnoClass*, TechnoClass*> PlacedBuildingOwners{};
 	CooldownHeap Cooldowns{};
 	std::vector<std::string> ActiveOverrides{};

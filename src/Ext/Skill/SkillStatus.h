@@ -190,7 +190,6 @@ public:
 	void CancelQueuedProduction(uint64_t skillId);
 	void CancelProductionOrder(uint64_t skillId);
 	void CancelProductionReady(uint64_t skillId);
-	void LogProductionState(const char* tag, uint64_t skillId);
 	bool PlaceProductionAt(uint64_t skillId, const CellStruct& cell);
 	bool RequestPlaceProduction(uint64_t skillId, const CellStruct& cell);
 	uint64_t TakeReadyNextSkill(uint64_t productionSkillId);
@@ -343,8 +342,8 @@ public:
 	int ActionLoopTimer = 0;
 	int ActionLoopInterval = 0;
 
-	int LastKnownBalance = -1;
 	int LastKnownAmmo = -2;
+	bool Reported = false;
 	int AutoCastEnabledCount = 0;
 	bool LastLimbo = false;
 	std::map<uint64_t, SkillRuntime> Runtimes{};

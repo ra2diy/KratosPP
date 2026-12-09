@@ -203,12 +203,7 @@ void SkillStatus::Awake()
 	this->LastLimbo = this->pTechno ? this->pTechno->InLimbo : false;
 	SkillUIManager::RegisterGlobalUnit(this->pTechno);
 
-	Debug::Log("[SkillUnit] type=%s unique=%d health=%d ammo=%d\n",
-		this->pTechno && this->pTechno->GetTechnoType()
-			? this->pTechno->GetTechnoType()->ID : "none",
-		this->pTechno ? this->pTechno->UniqueID : -1,
-		this->pTechno ? this->pTechno->Health : -1,
-		this->pTechno ? this->pTechno->Ammo : -1);
+
 	RebuildRuntimes();
 }
 
@@ -317,8 +312,7 @@ void SkillStatus::OnUpdate()
 			SkillUIManager::NotifySelectionChanged();
 		}
 	}
-	if (this->pTechno
-		&& SkillUIManager::IsUnitReported(this->pTechno))
+	if (this->pTechno && this->Reported)
 	{
 		const int ammo = this->pTechno->Ammo;
 		if (this->LastKnownAmmo == -2)
@@ -468,8 +462,7 @@ void SkillStatus::QueueNext(const SkillTypeData* data, uint8_t targetKind,
 	this->ChainCell = cell;
 	this->ChainTarget = target;
 
-	Debug::Log("[SkillNext] [%s] -> [%s] remaining=%d delay=%d\n",
-		data->ID.c_str(), next->ID.c_str(), remaining, this->ChainDelay);
+
 }
 
 void SkillStatus::ProcessNext()
@@ -535,20 +528,8 @@ void SkillStatus::ProcessNext()
 		{
 			return;
 		}
-		auto rtIt = this->Runtimes.find(nextId);
-		const int cooldown = rtIt != this->Runtimes.end() ? rtIt->second.Cooldown : -1;
-		const int charges = rtIt != this->Runtimes.end() ? rtIt->second.ChargeCount : -1;
-		Debug::Log("[SkillNext] execute [%s] kind=%d canCast=%d runtime=%d cooldown=%d charges=%d pre=%d pay=%d target=%p cell=%d,%d\n",
-			next->ID.c_str(), static_cast<int>(targetKind),
-			this->CanCast(nextId) ? 1 : 0, rtIt != this->Runtimes.end() ? 1 : 0,
-			cooldown, charges,
-			this->CheckPreconditions(next) ? 1 : 0,
-			this->CanPay(next) ? 1 : 0,
-			const_cast<TargetClass&>(target).As_Object(), cell.X, cell.Y);
 		this->RequestCast(nextId, targetKind, cell, target, true);
-		Debug::Log("[SkillNext] after [%s] pending=%d mission=%d\n",
-			next->ID.c_str(), this->Pending.Active ? 1 : 0,
-			static_cast<int>(this->pTechno->CurrentMission));
+
 	}
 }
 void SkillStatus::ProcessAutoCast()
@@ -806,8 +787,8 @@ void SkillStatus::Clean()
 	this->ActionLoopTimer = 0;
 	this->ActionLoopInterval = 0;
 
-	this->LastKnownBalance = -1;
 	this->LastKnownAmmo = -2;
+	this->Reported = false;
 	this->AutoCastEnabledCount = 0;
 	this->LastLimbo = false;
 }
@@ -838,8 +819,7 @@ void SkillStatus::RebuildRuntimes()
 		SkillTypeData* data = SkillTypeRegistry::GetOrRegister(id);
 		if (!data)
 		{
-			Debug::Log("[Skill] unit type [%s] references unknown skill [%s]\n",
-				this->pTechno->GetTechnoType()->ID, id.c_str());
+
 			continue;
 		}
 
@@ -1081,9 +1061,7 @@ void SkillStatus::StartNextInQueue(const std::string& queueName)
 	}
 	const uint64_t nextProduction = it->second.front();
 	it->second.pop_front();
-	Debug::Log("[SkillProduction] queue [%s] start next=%llu remaining=%d\n",
-		queueName.c_str(), static_cast<unsigned long long>(nextProduction),
-		static_cast<int>(it->second.size()));
+
 	this->StartProduction(nextProduction);
 }
 int SkillStatus::GetProductionOrderCount(uint64_t skillId) const
@@ -1155,8 +1133,7 @@ static int GetGlobalBuildingBuildTime(BuildingTypeClass* type, HouseClass* owner
 	const int64_t denominator = 1000LL
 		* static_cast<int64_t>(FixedScale) * static_cast<int64_t>(FixedScale);
 	const int frames = static_cast<int>((numerator + denominator / 2) / denominator);
-	Debug::Log("[SkillProduction] global build time type=%s cost=%d buildTime=%.3f buildSpeed=%.3f frames=%d\n",
-		type->ID, type->Cost, buildTime, buildSpeed, frames);
+
 
 	return std::max(1, frames);
 }
@@ -1245,10 +1222,7 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionStart,
 		0, 1, "start-production", true);
 	this->PlayEVA("EVA_Building");
-	Debug::Log("[SkillProduction] [%s] start totalSteps=%d global=%d mult=%.2f cost=%d\n",
-		data->ID.c_str(), prod.TotalSteps,
-		data->ProductionDurationGlobal ? 1 : 0,
-		data->ProductionBuildTimeMultiplier, data->CostMoney);
+
 }
 
 void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
@@ -1274,10 +1248,7 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 		const int outstanding = this->GetProductionReadyCount(skillId)
 			+ this->GetProductionOrderCount(skillId)
 			+ (this->IsProductionActive(skillId) ? 1 : 0);
-		Debug::Log("[SkillProduction] cap charge=%d outstanding=%d ready=%d queue=%d active=%d\\n",
-			runtime ? runtime->ChargeCount : -1, outstanding,
-			this->GetProductionReadyCount(skillId), this->GetProductionOrderCount(skillId),
-			this->IsProductionActive(skillId) ? 1 : 0);
+
 		if (!runtime || runtime->ChargeCount <= 0
 			|| outstanding >= runtime->ChargeCount)
 		{
@@ -1296,9 +1267,7 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 		queue.push_back(skillId);
 		this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange,
 			0, 1, "queue-active");
-		Debug::Log("[SkillProduction] [%s] queued behind active queue [%s] size=%d\n",
-			data->ID.c_str(), data->QueueName.c_str(),
-			static_cast<int>(queue.size()));
+
 		return;
 	}
 auto it = this->Productions.find(skillId);
@@ -1318,25 +1287,8 @@ auto it = this->Productions.find(skillId);
 	this->ProductionQueues[data->QueueName].push_back(skillId);
 	this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange,
 		0, 1, "queue");
-	Debug::Log("[SkillProduction] [%s] queued in [%s] size=%d\n",
-		data->ID.c_str(), data->QueueName.c_str(),
-		static_cast<int>(this->ProductionQueues[data->QueueName].size()));
-}
-void SkillStatus::LogProductionState(const char* tag, uint64_t skillId)
-{
-	auto it = this->Productions.find(skillId);
-	if (it == this->Productions.end())
-	{
-		return;
-	}
-	const auto& prod = it->second;
-	Debug::Log("[SkillProdState] [%s] %s state=%d ready=%d next=%llu active=%d pending=%d progress=%d\n",
-		this->pTechno && this->pTechno->GetTechnoType() ? this->pTechno->GetTechnoType()->ID : "none",
-		tag, static_cast<int>(prod.State), prod.ReadyCount,
-		static_cast<unsigned long long>(prod.ReadyNextSkill),
-		prod.ProducingActive ? 1 : 0, this->HasPendingCast() ? 1 : 0, prod.Progress);
-}
 
+}
 void SkillStatus::SuspendProduction(uint64_t skillId, bool manual)
 {
 	auto it = this->Productions.find(skillId);
@@ -1345,7 +1297,6 @@ void SkillStatus::SuspendProduction(uint64_t skillId, bool manual)
 		return;
 	}
 	auto& prod = it->second;
-	this->LogProductionState("suspend", skillId);
 	if (prod.State == SkillProductionState::Producing || prod.ProducingActive)
 	{
 		prod.ProducingActive = false;
@@ -1371,7 +1322,6 @@ void SkillStatus::ResumeProduction(uint64_t skillId)
 	{
 		return;
 	}
-	this->LogProductionState("resume", skillId);
 	if (it->second.State == SkillProductionState::OnHoldManual
 		|| it->second.State == SkillProductionState::OnHoldNoFunds)
 	{
@@ -1400,9 +1350,7 @@ void SkillStatus::CancelQueuedProduction(uint64_t skillId)
 		return;
 	}
 	queueIt->second.erase(std::next(queued).base());
-	Debug::Log("[SkillProduction] [%s] cancel queued in [%s] remaining=%d\n",
-		data->ID.c_str(), data->QueueName.c_str(),
-		static_cast<int>(queueIt->second.size()));
+
 	this->PlayEVA("EVA_Canceled");
 	this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange,
 		1, 0, "cancel-queued");
@@ -1420,7 +1368,6 @@ void SkillStatus::CancelProductionOrder(uint64_t skillId)
 		return;
 	}
 	auto& prod = it->second;
-	this->LogProductionState("cancel-order", skillId);
 	if (prod.Paid > 0 && this->pTechno && this->pTechno->Owner)
 	{
 		this->pTechno->Owner->GiveMoney(prod.Paid);
@@ -1438,7 +1385,6 @@ void SkillStatus::CancelProductionOrder(uint64_t skillId)
 
 void SkillStatus::CancelProductionReady(uint64_t skillId)
 {
-	this->LogProductionState("cancel-ready-enter", skillId);
 	auto it = this->Productions.find(skillId);
 	if (it == this->Productions.end() || it->second.ReadyCount <= 0)
 	{
@@ -1461,11 +1407,9 @@ void SkillStatus::CancelProductionReady(uint64_t skillId)
 		}
 	}
 	this->PlayEVA("EVA_Canceled");
-	this->LogProductionState("cancel-ready-after", skillId);
 }
 bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cell)
 {
-	this->LogProductionState("request-place", skillId);
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	auto it = this->Productions.find(skillId);
 	if (!data || it == this->Productions.end()
@@ -1485,15 +1429,13 @@ bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cel
 	{
 		it->second.PendingPlace = false;
 		it->second.PendingPlaceCell = {};
-		Debug::Log("[SkillProduction] [%s] placement out of range and caster cannot move\n",
-			data->ID.c_str());
+
 		return false;
 	}
 	it->second.PendingPlaceCell = cell;
 	it->second.PendingPlace = true;
 	this->MoveToRange(cell, data->Range);
-	Debug::Log("[SkillProduction] [%s] approach placement %d,%d (range %d)\n",
-		data->ID.c_str(), cell.X, cell.Y, data->Range);
+
 	return false;
 }
 uint64_t SkillStatus::TakeReadyNextSkill(uint64_t productionSkillId)
@@ -1516,7 +1458,7 @@ void SkillStatus::SetPendingReadyProduction(uint64_t productionSkillId)
 
 void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 {
-	Debug::Log("[SkillCharge] consume next=%llu owner=%llu\\n", static_cast<unsigned long long>(nextSkillId), static_cast<unsigned long long>(this->PendingReadyProduction));
+
 
 	const uint64_t owner = this->PendingReadyProduction;
 	bool consumed = false;
@@ -1552,7 +1494,6 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 			{
 				prod.State = SkillProductionState::Idle;
 			}
-			this->LogProductionState("consume-ready", productionId);
 			consumed = true;
 			break;
 		}
@@ -1615,15 +1556,11 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	if (!pCell)
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[SkillProduction] [%s] no cell at %d,%d\n",
-			data->ID.c_str(), cell.X, cell.Y);
+
 		return false;
 	}
 
-	Debug::Log("[SkillProduction] place type=%s click=%d,%d anchor=%d,%d pcell=%d,%d owner=%s\n",
-		type->ID, cell.X, cell.Y, placementCell.X, placementCell.Y,
-		pCell->MapCoords.X, pCell->MapCoords.Y,
-		this->pTechno->Owner->get_ID());
+
 	const bool killOccupying = data->Cast.KillOccupying;
 	FoundationPreview preview{};
 	if (!PlacementManager::PreviewFoundation(
@@ -1631,18 +1568,14 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		data->Cast.SpawnOnTerrains))
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[SkillPlacement] no foundation for %s at %d,%d\n",
-			type->ID, pCell->MapCoords.X, pCell->MapCoords.Y);
+
 		return false;
 	}
 	if (!preview.TerrainOrOverlayCells.empty()
 		|| (!killOccupying && !preview.BuildingCells.empty()))
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[SkillPlacement] foundation blocked type=%s at %d,%d terrainOverlay=%d buildings=%d\n",
-			type->ID, pCell->MapCoords.X, pCell->MapCoords.Y,
-			static_cast<int>(preview.TerrainOrOverlayCells.size()),
-			static_cast<int>(preview.BuildingCells.size()));
+
 		return false;
 	}
 
@@ -1651,44 +1584,19 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	TechnoClass* created = CreateAndPutTechno(
 		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell,
 		false, killOccupying, nullptr, nullptr, &previewAnchor);
-	Debug::Log("[PlacementTrace] create-return created=%p building=%p\n",
-		created, abstract_cast<BuildingClass*>(created));
+
 	BuildingClass* building = abstract_cast<BuildingClass*>(created);
 	if (building)
 	{
-		Debug::Log("[PlacementTrace] skill-created type=%s requested=%d,%d map=%d,%d coords=%d,%d\n",
-			building->Type->ID, cell.X, cell.Y,
-			building->GetMapCoords().X, building->GetMapCoords().Y,
-			building->Location.X, building->Location.Y);
+
 	}
 	if (!building)
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[SkillProduction] [%s] TryPutTechno failed at %d,%d\n",
-			data->ID.c_str(), pCell->MapCoords.X, pCell->MapCoords.Y);
+
 		return false;
 	}
 
-	{
-		auto timer = reinterpret_cast<TransitionTimer*>(
-			reinterpret_cast<BYTE*>(building) + 0x350);
-		Debug::Log("[SkillProduction] placed type=%s ready=%d bstate=%d mission=%d timer=%d%d hasBuildUp=%d\n",
-			building->Type->ID, building->IsReadyToCommence ? 1 : 0,
-			static_cast<int>(building->BState),
-			static_cast<int>(building->CurrentMission),
-			timer->State1 ? 1 : 0, timer->State2 ? 1 : 0,
-			building->HasBuildUp ? 1 : 0);
-	}
-
-	{
-		auto timer = reinterpret_cast<TransitionTimer*>(
-			reinterpret_cast<BYTE*>(building) + 0x350);
-		Debug::Log("[SkillProduction] forced type=%s ready=%d bstate=%d qbstate=%d mission=%d timer=%d%d\n",
-			building->Type->ID, building->IsReadyToCommence ? 1 : 0,
-			static_cast<int>(building->BState), static_cast<int>(building->QueueBState),
-			static_cast<int>(building->CurrentMission),
-			timer->State1 ? 1 : 0, timer->State2 ? 1 : 0);
-	}
 	it->second.PlacedBuildings.push_back(building);
 	SkillUIManager::RegisterPlacedBuilding(building, this->pTechno);
 	if (!data->ProductionAttachEffects.empty())
@@ -1719,11 +1627,9 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	it->second.Progress = 0;
 	it->second.Paid = 0;
 	it->second.Balance = it->second.TotalCost;
-	this->LogProductionState("placed", skillId);
 	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionPlace,
 		1, 0, "place");
-	Debug::Log("[SkillProduction] [%s] gift-placed at %d,%d\n",
-		data->ID.c_str(), pCell->MapCoords.X, pCell->MapCoords.Y);
+
 	return true;
 }
 void SkillStatus::UpdateProductions()
@@ -1828,10 +1734,8 @@ void SkillStatus::UpdateProductions()
 				++prod.ReadyCount;
 				this->ReportUiChange(skillId, SkillUiChangeKind::ProductionReady,
 					oldReady, prod.ReadyCount, "ready");
-				this->LogProductionState("ready", skillId);
-				this->PlayEVA("EVA_ConstructionComplete");
-				Debug::Log("[SkillProduction] [%s] ready next [%s] count=%d\n",
-					data->ID.c_str(), next->ID.c_str(), prod.ReadyCount);
+							this->PlayEVA("EVA_ConstructionComplete");
+
 								this->StartNextInQueue(data->QueueName);
 				continue;
 			}
@@ -1842,7 +1746,7 @@ void SkillStatus::UpdateProductions()
 			this->QueueNext(data, 0,
 				CellClass::Coord2Cell(this->pTechno->GetCoords()),
 				TargetClass(this->pTechno));
-			Debug::Log("[SkillProduction] [%s] completed -> next\n", data->ID.c_str());
+
 						this->StartNextInQueue(data->QueueName);
 			continue;
 		}
@@ -1851,7 +1755,7 @@ void SkillStatus::UpdateProductions()
 			prod.ProducingActive = false;
 			prod.State = SkillProductionState::Ready;
 			this->PlayEVA("EVA_ConstructionComplete");
-			Debug::Log("[SkillProduction] [%s] ready to place\n", data->ID.c_str());
+
 					this->StartNextInQueue(data->QueueName);
 		}
 		else
@@ -1861,7 +1765,7 @@ void SkillStatus::UpdateProductions()
 			this->PlayEVA("EVA_ConstructionComplete");
 			this->StartCast(data, 0, this->Pending.Cell,
 				TargetClass(this->pTechno), false);
-			Debug::Log("[SkillProduction] [%s] completed\n", data->ID.c_str());
+
 			this->StartNextInQueue(data->QueueName);
 		}
 	}
@@ -1966,8 +1870,7 @@ void SkillStatus::CheckCostReports(int availableMoney)
 void SkillStatus::OnCounterChanged(TechnoClass* unit, const std::string& mark,
 	double oldValue, double newValue)
 {
-	Debug::Log("[CounterHandler] unit=%p mark=%s old=%.2f new=%.2f\n",
-		unit, mark.c_str(), oldValue, newValue);
+
 	if (!unit || mark.empty())
 	{
 		return;
@@ -2086,7 +1989,8 @@ void SkillStatus::OnMoneyChanged(HouseClass* house, int oldValue, int newValue)
 void SkillStatus::UpdateCostWatchers()
 {
 	bool needsMoney = false;
-	if (SkillUIManager::IsUnitReported(this->pTechno))
+	this->Reported = SkillUIManager::IsUnitReported(this->pTechno);
+	if (this->Reported)
 	{
 		for (const auto& [skillId, runtime] : this->Runtimes)
 		{
@@ -2415,9 +2319,7 @@ bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney, int avail
 			const double actual = it != ae->Counters.end() && it->second
 				? it->second->CountNum : -1.0;
 			const bool ok = Quantize(actual) >= static_cast<int64_t>(need) * FixedScale;
-			Debug::Log("[SkillCost] skill=%s mark=%s need=%d actual=%.2f ok=%d gate=%d\n",
-				data->ID.c_str(), mark.c_str(), need, actual, ok ? 1 : 0,
-				data->CostCounterOr ? 1 : 0);
+
 			any = any || ok;
 			all = all && ok;
 		}
@@ -2872,7 +2774,7 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 			pFireTarget = this->pTechno->Target;
 			if (!pFireTarget)
 			{
-				Debug::Log("[Skill] [%s] FireToTarget but caster has no target\n", data->ID.c_str());
+
 				canFire = false;
 			}
 		}
@@ -2948,7 +2850,7 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 	const std::vector<std::string>& attachEffects, CellStruct cell, bool consumeReady,
 	Mission forceMission, bool killOccupying, FoundationTerrainMode terrainMode)
 {
-	Debug::Log("[SkillSpawn] try type=%s cell=%d,%d consume=%d\\n", spawnType.c_str(), cell.X, cell.Y, consumeReady ? 1 : 0);
+
 	if (!data || spawnType.empty() || !this->pTechno || !this->pTechno->Owner)
 	{
 		return;
@@ -2993,10 +2895,7 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 			|| (!killOccupying && !preview.BuildingCells.empty()))
 		{
 			this->PlayEVA("EVA_CannotDeployHere");
-			Debug::Log("[SkillSpawn] foundation blocked type=%s at %d,%d terrainOverlay=%d buildings=%d\n",
-				type->ID, pCell->MapCoords.X, pCell->MapCoords.Y,
-				static_cast<int>(preview.TerrainOrOverlayCells.size()),
-				static_cast<int>(preview.BuildingCells.size()));
+
 			return;
 		}
 	}
@@ -3006,8 +2905,7 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 		false, killOccupying, nullptr, nullptr, &placementCell);
 	if (!spawned)
 	{
-		Debug::Log("[Skill] [%s] SpawnType %s failed at %d,%d\n",
-			data->ID.c_str(), spawnType.c_str(), cell.X, cell.Y);
+
 		return;
 	}
 
@@ -3030,8 +2928,7 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 		this->MarkReadyNextConsumed(data->Id);
 	}
 
-	Debug::Log("[Skill] [%s] spawned %s at %d,%d\n",
-		data->ID.c_str(), spawnType.c_str(), cell.X, cell.Y);
+
 }
 
 void SkillStatus::InitSpawnTimers(const std::vector<SkillSpawnData>& spawns, std::vector<int>& timers)
@@ -3072,7 +2969,7 @@ void SkillStatus::ApplyRemoveEffect(const std::string& effect)
 	if (AttachEffect* ae = this->GetAE())
 	{
 		ae->DetachByName({ effect }, false);
-		Debug::Log("[Skill] removed AE [%s]\n", effect.c_str());
+
 	}
 }
 
@@ -3123,15 +3020,7 @@ void SkillStatus::ApplyBuildingEffect(const SkillTypeData* data, const SkillStag
 		return;
 	}
 
-	TechnoClass* incoming = abstract_cast<TechnoClass*>(target.As_Object());
-	Debug::Log("[SkillBuildingEffect] enter skill=%s effect=%d caster=%s owner=%s targetObj=%p targetType=%s targetOwner=%s cell=%d,%d\n",
-		data->ID.c_str(), static_cast<int>(stage.BuildingEffect),
-		this->pTechno->GetTechnoType() ? this->pTechno->GetTechnoType()->ID : "none",
-		this->pTechno->Owner->get_ID(),
-		static_cast<void*>(target.As_Object()),
-		incoming && incoming->GetTechnoType() ? incoming->GetTechnoType()->ID : "none",
-		incoming && incoming->Owner ? incoming->Owner->get_ID() : "none",
-		cell.X, cell.Y);
+
 
 	BuildingClass* building = abstract_cast<BuildingClass*>(target.As_Object());
 	if (!building)
@@ -3143,18 +3032,12 @@ void SkillStatus::ApplyBuildingEffect(const SkillTypeData* data, const SkillStag
 	}
 	if (!building || !building->Type || !building->Owner)
 	{
-		Debug::Log("[SkillBuildingEffect] no building target obj=%p cell=%d,%d\n",
-			static_cast<void*>(target.As_Object()), cell.X, cell.Y);
+
 		return;
 	}
 
 	HouseClass* casterOwner = this->pTechno->Owner;
-	Debug::Log("[SkillBuildingEffect] building=%s owner=%s capturable=%d needsEngineer=%d spyable=%d casterOwner=%s\n",
-		building->Type->ID, building->Owner->get_ID(),
-		building->Type->Capturable ? 1 : 0,
-		building->Type->NeedsEngineer ? 1 : 0,
-		building->Type->Spyable ? 1 : 0,
-		casterOwner->get_ID());
+
 	switch (stage.BuildingEffect)
 	{
 	case SkillBuildingEffect::EngineerCapture:
@@ -3164,8 +3047,7 @@ void SkillStatus::ApplyBuildingEffect(const SkillTypeData* data, const SkillStag
 	case SkillBuildingEffect::SpyInfiltrate:
 		if (!building->Type->Spyable)
 		{
-			Debug::Log("[SkillBuildingEffect] spy infiltrate rejected type=%s owner=%s\n",
-				building->Type->ID, building->Owner->get_ID());
+
 			return;
 		}
 	{
@@ -3173,8 +3055,7 @@ void SkillStatus::ApplyBuildingEffect(const SkillTypeData* data, const SkillStag
 		static const auto infiltratedBy =
 			reinterpret_cast<InfiltratedByFn>(0x4571E0);
 		infiltratedBy(building, casterOwner);
-		Debug::Log("[SkillBuildingEffect] spy infiltrate type=%s newOwner=%s\n",
-			building->Type->ID, casterOwner->get_ID());
+
 	}
 		break;
 
@@ -3187,10 +3068,7 @@ void SkillStatus::ApplyEngineerBuildingEffect(BuildingClass* building, HouseClas
 {
 	if (!building || !building->Type || !building->Owner || !newOwner)
 	{
-		Debug::Log("[SkillEngineer] invalid building=%p type=%p owner=%p newOwner=%p\n",
-			static_cast<void*>(building), building ? static_cast<void*>(building->Type) : nullptr,
-			building ? static_cast<void*>(building->Owner) : nullptr,
-			static_cast<void*>(newOwner));
+
 		return;
 	}
 
@@ -3198,11 +3076,7 @@ void SkillStatus::ApplyEngineerBuildingEffect(BuildingClass* building, HouseClas
 	const bool friendly = !neutral
 		&& (building->Owner == newOwner
 			|| building->Owner->IsAlliedWith(newOwner));
-	Debug::Log("[SkillEngineer] enter building=%s owner=%s newOwner=%s friendly=%d neutral=%d capturable=%d needsEngineer=%d\n",
-		building->Type->ID, building->Owner->get_ID(), newOwner->get_ID(),
-		friendly ? 1 : 0, neutral ? 1 : 0,
-		building->Type->Capturable ? 1 : 0,
-		building->Type->NeedsEngineer ? 1 : 0);
+
 
 	auto repairBuilding = [&]()
 	{
@@ -3215,9 +3089,7 @@ void SkillStatus::ApplyEngineerBuildingEffect(BuildingClass* building, HouseClas
 		{
 			return;
 		}
-		Debug::Log("[SkillEngineer] repair before type=%s owner=%s health=%d/%d\n",
-			building->Type->ID, building->Owner->get_ID(),
-			building->Health, building->Type->Strength);
+
 		repair(building);
 		building->ToggleDamagedAnims(building->Health < building->Type->Strength);
 		if (building->Health >= building->Type->Strength)
@@ -3272,10 +3144,7 @@ void SkillStatus::ApplyEngineerBuildingEffect(BuildingClass* building, HouseClas
 				}
 			}
 		}
-		Debug::Log("[SkillEngineer] repair after type=%s owner=%s health=%d/%d damaged=%d\n",
-			building->Type->ID, building->Owner->get_ID(),
-			building->Health, building->Type->Strength,
-			building->IsDamaged ? 1 : 0);
+
 	};
 
 	// Friendly and neutral non-capturable buildings are repair targets.
@@ -3289,55 +3158,32 @@ void SkillStatus::ApplyEngineerBuildingEffect(BuildingClass* building, HouseClas
 
 	if (!building->Type->Capturable)
 	{
-		Debug::Log("[SkillEngineer] capture rejected type=%s owner=%s reason=notCapturable needsEngineer=%d\n",
-			building->Type->ID, building->Owner->get_ID(),
-			building->Type->NeedsEngineer ? 1 : 0);
 		return;
 	}
 
-	const bool captured = building->SetOwningHouse(newOwner, false);
-	Debug::Log("[SkillEngineer] capture type=%s oldOwner=%s newOwner=%s result=%d health=%d/%d capturedFlag=%d\n",
-		building->Type->ID, building->Owner->get_ID(), newOwner->get_ID(),
-		captured ? 1 : 0, building->Health, building->Type->Strength,
-		building->HasBeenCaptured ? 1 : 0);
+	building->SetOwningHouse(newOwner, false);
 }
 
 void SkillStatus::ApplyOwnershipTransfer(TechnoClass* subject, HouseClass* newOwner)
 {
 	if (!subject || !subject->Owner || !newOwner || subject->Owner == newOwner)
 	{
-		Debug::Log("[SkillOwnerTransfer] transfer skipped subject=%p owner=%p newOwner=%p sameOwner=%d\n",
-			static_cast<void*>(subject),
-			subject ? static_cast<void*>(subject->Owner) : nullptr,
-			static_cast<void*>(newOwner),
-			subject && newOwner && subject->Owner == newOwner ? 1 : 0);
 		return;
 	}
-
-	Debug::Log("[SkillOwnerTransfer] transfer subject=%s subjectOwner=%s newOwner=%s isBuilding=%d\n",
-		subject->GetTechnoType() ? subject->GetTechnoType()->ID : "none",
-		subject->Owner->get_ID(), newOwner->get_ID(),
-		abstract_cast<BuildingClass*>(subject) ? 1 : 0);
 
 	// Buildings keep the engineer semantics: repair friendly, capture enemy.
 	if (BuildingClass* building = abstract_cast<BuildingClass*>(subject))
 	{
-		Debug::Log("[SkillOwnerTransfer] building route -> ApplyEngineerBuildingEffect type=%s\n",
-			building->Type ? building->Type->ID : "none");
+
 		this->ApplyEngineerBuildingEffect(building, newOwner);
 		return;
 	}
 
 	// Unit/infantry/aircraft: engine ownership transfer, then clear old orders
 	// so the new owner does not inherit a stale attack/move command.
-	HouseClass* oldOwner = subject->Owner;
-	const bool result = subject->SetOwningHouse(newOwner, true);
+	subject->SetOwningHouse(newOwner, true);
 	subject->SetTarget(nullptr);
 	subject->SetDestination(nullptr, false);
-	Debug::Log("[SkillOwnerTransfer] unit transfer subject=%s oldOwner=%s newOwner=%s result=%d\n",
-		subject->GetTechnoType() ? subject->GetTechnoType()->ID : "none",
-		oldOwner ? oldOwner->get_ID() : "none",
-		newOwner->get_ID(), result ? 1 : 0);
 }
 
 void SkillStatus::ApplyOwnerTransfer(const SkillTypeData* data, const SkillStageData& stage,
@@ -3349,15 +3195,7 @@ void SkillStatus::ApplyOwnerTransfer(const SkillTypeData* data, const SkillStage
 		return;
 	}
 
-	TechnoClass* incoming = abstract_cast<TechnoClass*>(target.As_Object());
-	Debug::Log("[SkillOwnerTransfer] enter skill=%s direction=%d caster=%s casterOwner=%s targetObj=%p targetType=%s targetOwner=%s cell=%d,%d\n",
-		data->ID.c_str(), static_cast<int>(stage.OwnerTransfer),
-		this->pTechno->GetTechnoType() ? this->pTechno->GetTechnoType()->ID : "none",
-		this->pTechno->Owner->get_ID(),
-		static_cast<void*>(target.As_Object()),
-		incoming && incoming->GetTechnoType() ? incoming->GetTechnoType()->ID : "none",
-		incoming && incoming->Owner ? incoming->Owner->get_ID() : "none",
-		cell.X, cell.Y);
+
 
 	AbstractClass* targetObject = target.As_Object();
 	if (!targetObject)
@@ -3370,18 +3208,11 @@ void SkillStatus::ApplyOwnerTransfer(const SkillTypeData* data, const SkillStage
 	TechnoClass* targetTechno = abstract_cast<TechnoClass*>(targetObject);
 	if (!targetTechno || !targetTechno->Owner || targetTechno == this->pTechno)
 	{
-		Debug::Log("[SkillOwnerTransfer] no target techno obj=%p cellContent=%p sameCaster=%d owner=%p\n",
-			static_cast<void*>(targetObject), static_cast<void*>(targetObject),
-			targetTechno == this->pTechno ? 1 : 0,
-			targetTechno ? static_cast<void*>(targetTechno->Owner) : nullptr);
+
 		return;
 	}
 
-	Debug::Log("[SkillOwnerTransfer] resolved target=%s targetOwner=%s casterOwner=%s direction=%d\n",
-		targetTechno->GetTechnoType() ? targetTechno->GetTechnoType()->ID : "none",
-		targetTechno->Owner->get_ID(),
-		this->pTechno->Owner->get_ID(),
-		static_cast<int>(stage.OwnerTransfer));
+
 
 	if (stage.OwnerTransfer == SkillOwnerTransfer::ToCaster)
 	{
@@ -3505,7 +3336,7 @@ void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector
 		aeTarget = abstract_cast<TechnoClass*>(pTarget);
 		if (!aeTarget)
 		{
-			Debug::Log("[Skill] [%s] AttachEffects is ignored for ground target\n", data->ID.c_str());
+
 		}
 	}
 
@@ -3542,7 +3373,7 @@ void SkillStatus::ApplyStageHooks(const SkillTypeData* data, const SkillStageHoo
 }
 void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast)
 {
-	Debug::Log("[SkillCast] enter cell=%d,%d kind=%d pendingSpawn=%d\\n", cell.X, cell.Y, static_cast<int>(targetKind), 0);
+
 
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (!data)
@@ -3553,14 +3384,12 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		&& (targetKind != 2
 			|| !abstract_cast<BuildingClass*>(target.As_Object())))
 	{
-		Debug::Log("[Skill] [%s] cast ignored: BuildingEffect requires a building target\n",
-			data->ID.c_str());
+
 		return;
 	}
 	if (data->HasOwnerTransfer() && targetKind != 2)
 	{
-		Debug::Log("[Skill] [%s] cast ignored: OwnerTransfer requires an object target\n",
-			data->ID.c_str());
+
 		return;
 	}
 	const bool kindOk =
@@ -3571,14 +3400,13 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 				|| (data->UseOnSelf && targetKind == 0)));
 	if (!kindOk)
 	{
-		Debug::Log("[Skill] [%s] cast ignored: target kind %d does not match TargetType\n",
-			data->ID.c_str(), static_cast<int>(targetKind));
+
 		return;
 	}
 
 	if (data->Type == SkillType::Target && targetKind == 2 && !this->IsValidTarget(skillId, target.As_Object()))
 	{
-		Debug::Log("[Skill] [%s] cast ignored: target is not valid\n", data->ID.c_str());
+
 		return;
 	}
 
@@ -3588,9 +3416,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		{
 			return;
 		}
-		Debug::Log("[SkillAim] pending skill=%s canCast=%d pending=%d kind=%d\n",
-			data->ID.c_str(), this->CanCast(skillId) ? 1 : 0,
-			this->HasPendingCast() ? 1 : 0, static_cast<int>(targetKind));
+
 		if (!this->Pending.Aiming)
 		{
 			if (this->Pending.Active)
@@ -3618,8 +3444,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	if (!this->CanCast(skillId))
 	{
-		Debug::Log("[SkillAim] cancast false skill=%s pending=%d\n",
-			data->ID.c_str(), this->HasPendingCast() ? 1 : 0);
+
 		return;
 	}
 
@@ -3654,8 +3479,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	if (!this->CanSpawnAt(data, cell))
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[SkillPlacement] no cell for spawn [%s] at %d,%d\n",
-			data->ID.c_str(), cell.X, cell.Y);
+
 		return;
 	}
 
@@ -3663,12 +3487,11 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		&& this->IsReadyNextBlocked(data->Id))
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
-		Debug::Log("[SkillPlacement] spawn blocked by ready link [%s] at %d,%d\n",
-			data->ID.c_str(), cell.X, cell.Y);
+
 		return;
 	}
 
-		Debug::Log("[SkillCast] before pay skill=%llu money=%d cost=%d\\n", static_cast<unsigned long long>(skillId), this->pTechno && this->pTechno->Owner ? this->pTechno->Owner->Balance : -1, data->CostMoney);
+
 if (!this->Pay(data))
 	{
 		return;
@@ -3676,24 +3499,18 @@ if (!this->Pay(data))
 
 	this->StartChannel(data, targetKind, cell, target, autoCast);
 
-	Debug::Log("[Skill] [%s] cast by [%s]\n", data->ID.c_str(), this->pTechno->GetTechnoType()->ID);
+
 }
 
 void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast)
 {
-	Debug::Log("[SkillCast] RequestCast cell=%d,%d kind=%d\\n", cell.X, cell.Y, static_cast<int>(targetKind));
+
 
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	const bool canCast = data && this->pTechno && this->CanCast(skillId);
 	if (data && data->CostHealth > 0)
 	{
-		Debug::Log("[SkillCostDbg] RequestCast skill=%s id=%llu caster=%s unique=%d health=%d costHealth=%d canCast=%d\n",
-			data->ID.c_str(), static_cast<unsigned long long>(skillId),
-			this->pTechno && this->pTechno->GetTechnoType()
-				? this->pTechno->GetTechnoType()->ID : "none",
-			this->pTechno ? this->pTechno->UniqueID : -1,
-			this->pTechno ? this->pTechno->Health : -1,
-			data->CostHealth, canCast ? 1 : 0);
+
 	}
 	if (!data || !this->pTechno || !canCast)
 	{
@@ -3704,14 +3521,12 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		&& (targetKind != 2
 			|| !abstract_cast<BuildingClass*>(target.As_Object())))
 	{
-		Debug::Log("[Skill] [%s] request ignored: BuildingEffect requires a building target\n",
-			data->ID.c_str());
+
 		return;
 	}
 	if (data->HasOwnerTransfer() && targetKind != 2)
 	{
-		Debug::Log("[Skill] [%s] request ignored: OwnerTransfer requires an object target\n",
-			data->ID.c_str());
+
 		return;
 	}
 
@@ -3733,7 +3548,7 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	if (data->Type == SkillType::Target && targetKind == 2 && !this->IsValidTarget(skillId, target.As_Object()))
 	{
-		Debug::Log("[Skill] [%s] cast request ignored: target is not valid\n", data->ID.c_str());
+
 		return;
 	}
 
@@ -3747,7 +3562,7 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	{
 		if (!abstract_cast<FootClass*>(this->pTechno))
 		{
-			Debug::Log("[Skill] [%s] out of range and caster cannot move\n", data->ID.c_str());
+
 			return;
 		}
 		if (this->Pending.Active)
@@ -3778,7 +3593,7 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			if (!approachTarget || !this->StartEngineApproach(approachTarget))
 			{
 				this->CancelPendingCast();
-				Debug::Log("[Skill] [%s] no engine ApproachTarget entry\n", data->ID.c_str());
+
 			}
 			return;
 		}
@@ -3805,7 +3620,7 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		if (!issued)
 		{
 			this->CancelPendingCast();
-			Debug::Log("[Skill] [%s] no engine attack move\n", data->ID.c_str());
+
 		}
 		return;
 	}
@@ -3924,9 +3739,7 @@ void SkillStatus::CancelPendingCast(bool report)
 {
 	if (this->Pending.Active)
 	{
-		Debug::Log("[SkillPending] cancel pending skill=%llu kind=%d issuing=%d\n",
-			static_cast<unsigned long long>(this->Pending.SkillId),
-			static_cast<int>(this->Pending.Kind), this->Pending.IssuingCommand ? 1 : 0);
+
 	}
 	this->StopActionAnim();
 	const uint64_t pendingSkill = this->Pending.SkillId;
@@ -3959,8 +3772,7 @@ bool SkillStatus::KillChanneling(const SkillChannelingFilter& filter)
 	}
 	if (filter.KillAll)
 	{
-		Debug::Log("[SkillAE] kill all channeling skill=%llu\n",
-			static_cast<unsigned long long>(this->Pending.SkillId));
+
 		this->CancelPendingCast();
 		return true;
 	}
@@ -4010,7 +3822,7 @@ bool SkillStatus::KillChanneling(const SkillChannelingFilter& filter)
 		return false;
 	}
 
-	Debug::Log("[SkillAE] kill channeling skill=%s\n", data->ID.c_str());
+
 	this->CancelPendingCast();
 	return true;
 }
@@ -4019,9 +3831,7 @@ void SkillStatus::OnNewOrder()
 {
 	if (this->Pending.Active && !this->Pending.IssuingCommand)
 	{
-		Debug::Log("[SkillPending] player order cancels pending skill=%llu kind=%d\n",
-			static_cast<unsigned long long>(this->Pending.SkillId),
-			static_cast<int>(this->Pending.Kind));
+
 		this->CancelPendingCast();
 	}
 	for (auto& [skillId, prod] : this->Productions)
@@ -4029,8 +3839,7 @@ void SkillStatus::OnNewOrder()
 		if (prod.PendingPlace)
 		{
 			prod.PendingPlace = false;
-			Debug::Log("[SkillPending] player order cancels placement approach skill=%llu\n",
-				static_cast<unsigned long long>(skillId));
+
 		}
 	}
 }
@@ -4114,10 +3923,8 @@ void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
 	if (pTargetCell)
 	{
 		this->Pending.IssuingCommand = true;
-		const bool ok = this->pTechno->ClickedMission(Mission::Move, nullptr, pTargetCell, nullptr);
+		this->pTechno->ClickedMission(Mission::Move, nullptr, pTargetCell, nullptr);
 		this->Pending.IssuingCommand = false;
-		Debug::Log("[SkillMove] ClickedMission target=%d,%d result=%d mission=%d\n",
-			targetCell.X, targetCell.Y, ok ? 1 : 0, static_cast<int>(this->pTechno->CurrentMission));
 	}
 }
 bool SkillStatus::IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target)
@@ -4246,11 +4053,7 @@ void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnl
 
 void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData& stage, CellStruct cell)
 {
-	Debug::Log("[SkillTeleport] apply [%s] enabled=%d distance=%d from=%d,%d cell=%d,%d\n",
-		data ? data->ID.c_str() : "none", stage.TeleportEnabled ? 1 : 0, stage.TeleportDistance,
-		this->pTechno ? CellClass::Coord2Cell(this->pTechno->GetCoords()).X : -1,
-		this->pTechno ? CellClass::Coord2Cell(this->pTechno->GetCoords()).Y : -1,
-		cell.X, cell.Y);
+
 	if (!data || !this->pTechno || !stage.TeleportEnabled
 		|| stage.TeleportDistance < -1)
 	{
@@ -4349,8 +4152,7 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 			building->Place(false);
 			--Unsorted::ScenarioInit;
 			landing = from;
-			Debug::Log("[SkillTeleport] [%s] building placement failed, restored to %d,%d\n",
-				data->ID.c_str(), from.X, from.Y);
+
 		}
 
 		building->InLimbo = false;
@@ -4366,16 +4168,14 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 			building->Owner->RecheckPower = true;
 			building->Owner->RecheckTechTree = true;
 		}
-		Debug::Log("[SkillTeleport] [%s] building from=%d,%d to=%d,%d\n",
-			data->ID.c_str(), from.X, from.Y, landing.X, landing.Y);
+
 		return;
 	}
 
 	CoordStruct landingPos{};
 	if (!TryGetLandingPoint(this->pTechno, CellClass::Cell2Coord(dest), landingPos, false, true))
 	{
-		Debug::Log("[SkillTeleport] [%s] no legal landing near %d,%d\n",
-			data->ID.c_str(), dest.X, dest.Y);
+
 		return;
 	}
 
@@ -4392,8 +4192,7 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 	}
 	if (!TryPutTechno(this->pTechno, landingPos))
 	{
-		Debug::Log("[SkillTeleport] [%s] put failed at %d,%d\n",
-			data->ID.c_str(), dest.X, dest.Y);
+
 		TryPutTechno(this->pTechno, sourcePos);
 	}
 	else
@@ -4405,8 +4204,7 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 			this->pTechno->SecondaryFacing.SetCurrent(travelDir);
 		}
 	}
-	Debug::Log("[SkillTeleport] [%s] from=%d,%d to=%d,%d\n",
-		data->ID.c_str(), from.X, from.Y, dest.X, dest.Y);
+
 }
 
 void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& stage,
@@ -4505,7 +4303,7 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 	CellStruct cell, TargetClass target, bool autoCast)
 {
-	Debug::Log("[SkillCast] StartChannel skill=%s cell=%d,%d\\n", data ? data->ID.c_str() : "none", cell.X, cell.Y);
+
 	if (!data || !this->pTechno)
 	{
 		return;
@@ -4633,8 +4431,7 @@ bool SkillStatus::StartEngineApproach(AbstractClass* target)
 	// ApproachTarget needs unit->Target to choose the firing point, but the
 	// skill must not turn this into the unit's own weapon target.
 	this->pTechno->Target = oldTarget;
-	Debug::Log("[SkillApproach] engine ApproachTarget called for [%s]\n",
-		this->pTechno->GetTechnoType()->ID);
+
 	return true;
 }
 void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int desiredRange)
@@ -4689,7 +4486,7 @@ void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int desiredRa
 
 	if (!found)
 	{
-		Debug::Log("[SkillMove] no standable cell at minrange+1 (%d)\n", radius);
+
 		this->CancelPendingCast();
 		return;
 	}
@@ -4703,8 +4500,7 @@ void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int desiredRa
 		this->pTechno->ClickedMission(Mission::Move, nullptr, pTargetCell, nullptr);
 		this->Pending.IssuingCommand = false;
 	}
-	Debug::Log("[SkillMove] retreat to %d,%d (radius %d, from %d,%d)\n",
-		bestCell.X, bestCell.Y, radius, myCell.X, myCell.Y);
+
 }
 void SkillStatus::ProcessPendingCast()
 {
@@ -4780,7 +4576,7 @@ void SkillStatus::ProcessPendingCast()
 			return;
 		}
 		this->StartChannel(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
-		Debug::Log("[Skill] [%s] windup finished\n", data->ID.c_str());
+
 		return;
 	}
 

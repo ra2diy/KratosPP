@@ -110,7 +110,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 			&& !linked->GetUnparsed("UI.Slot1", probe)
 			&& !linked->GetUnparsed("UI.Layout", probe)))
 	{
-		Debug::Log("[CommandSet] [%s] section not found, skipped\n", id.c_str());
+
 		return nullptr;
 	}
 
@@ -164,9 +164,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 		return nullptr;
 	}
 
-	Debug::Log("[CommandSet] auto-registered [%s] buttons=%d slots=%d\n",
-		inserted->second.ID.c_str(), static_cast<int>(inserted->second.Buttons.size()),
-		static_cast<int>(inserted->second.SlotButtons.size()));
+
 	return &inserted->second;
 }
 
@@ -205,7 +203,7 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 		&& !reader->TryGet<std::string>("UI.UIName", probe)
 		&& !reader->TryGet<std::string>("UI.Text", probe))
 	{
-		Debug::Log("[CommandButton] [%s] section not found, skipped\n", id.c_str());
+
 		return nullptr;
 	}
 
@@ -238,8 +236,7 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 		}
 		else
 		{
-			Debug::Log("[CommandButton] [%s] references unknown skill [%s]\n",
-				section.c_str(), data.Skill.c_str());
+
 		}
 	}
 
@@ -249,8 +246,7 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 		return nullptr;
 	}
 
-	Debug::Log("[CommandButton] auto-registered [%s] skill=%s\n",
-		inserted->second.ID.c_str(), inserted->second.Skill.c_str());
+
 	return &inserted->second;
 }
 

@@ -49,9 +49,7 @@ void SkillEffect::OnStart()
 	RemovedTechs.clear();
 
 	SkillStatus* status = GetStatus(pObject);
-	Debug::Log("[SkillAE] start object=%p status=%p grants=%d sets=%d removes=%d\n",
-		pObject, status, static_cast<int>(Data->Grants.size()),
-		static_cast<int>(Data->CommandSetGrants.size()), static_cast<int>(Data->Removes.size()));
+
 	if (!status)
 	{
 		return;
@@ -115,7 +113,7 @@ void SkillEffect::OnStart()
 			snapshot.Runtime = *runtime;
 		}
 		GrantSnapshots.push_back(snapshot);
-		Debug::Log("[SkillAE] grant skill=%s existed=%d\n", skill.c_str(), snapshot.Existed ? 1 : 0);
+
 		status->GrantSkill(skill);
 	}
 	for (const std::string& commandSet : Data->CommandSetGrants)
@@ -123,7 +121,7 @@ void SkillEffect::OnStart()
 		const std::vector<std::string> before = status->GetGrantedCommandSets();
 		if (std::find(before.begin(), before.end(), commandSet) == before.end())
 		{
-			Debug::Log("[SkillAE] grant set=%s\n", commandSet.c_str());
+
 			status->GrantCommandSet(commandSet);
 			AddedCommandSets.push_back(commandSet);
 		}
@@ -167,7 +165,7 @@ void SkillEffect::OnStart()
 		}
 		RemoveSnapshots.push_back(snapshot);
 
-		Debug::Log("[SkillAE] remove skill=%s existed=%d\n", name.c_str(), snapshot.Existed ? 1 : 0);
+
 		status->RevokeSkill(data->Id);
 	}
 }
@@ -227,9 +225,7 @@ void SkillEffect::Revert()
 
 void SkillEffect::Clean()
 {
-	Debug::Log("[SkillAE] clean started=%d grants=%d sets=%d removes=%d\n",
-		_started ? 1 : 0, static_cast<int>(GrantSnapshots.size()),
-		static_cast<int>(AddedCommandSets.size()), static_cast<int>(RemoveSnapshots.size()));
+
 	if (_started)
 	{
 		Revert();

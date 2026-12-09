@@ -1,4 +1,4 @@
-﻿#include "EffectScript.h"
+#include "EffectScript.h"
 
 #include <Ext/Helper/Status.h>
 
@@ -14,11 +14,6 @@ AttachEffectScript* EffectScript::GetAE()
 void EffectScript::Start()
 {
 	_started = true;
-	EffectData* data = GetData();
-	if (data && data->GetEffectScriptName() == "SkillEffect")
-	{
-		Debug::Log("[SkillAE] EffectScript::Start name=%s pObject=%p\n", Name.c_str(), pObject);
-	}
 	OnStart();
 }
 

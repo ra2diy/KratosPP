@@ -93,8 +93,7 @@ namespace SkillCastEvent
 			SkillStatus* status = ext->GetScript<SkillStatus>();
 			if (!status)
 			{
-				Debug::Log("[Skill] cast event: caster [%s] has no SkillStatus\n",
-					caster->GetTechnoType()->ID);
+
 				continue;
 			}
 			status->RequestCast(data->SkillId, data->Kind, data->Cell, data->Target);

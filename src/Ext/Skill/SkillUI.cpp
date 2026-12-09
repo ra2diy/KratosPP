@@ -199,22 +199,22 @@ namespace
 	{
 		if (!data)
 		{
-			Debug::Log("[SkillFail] no data\n");
+
 			return;
 		}
 		if (!data->FailEva.empty())
 		{
-			Debug::Log("[SkillFail] eva=%s\n", data->FailEva.c_str());
+
 			VoxClass::Play(data->FailEva.c_str());
 			return;
 		}
 		if (data->FailSound.empty())
 		{
-			Debug::Log("[SkillFail] no fail sound\n");
+
 			return;
 		}
 		const int index = VocClass::FindIndex(data->FailSound.c_str());
-		Debug::Log("[SkillFail] sound=%s index=%d\n", data->FailSound.c_str(), index);
+
 		if (index >= 0)
 		{
 			VocClass::PlayGlobal(index, 0x2000, 1.0f);
@@ -522,9 +522,7 @@ static bool RetargetPendingCasters(const SkillTypeData* data,
 		RetargetPendingCaster(pending.front(), data, kind, cell, target);
 		retargeted = 1;
 	}
-	Debug::Log("[SkillRetarget] skill=%s mode=%d pending=%d retargeted=%d cell=%d,%d\n",
-		data->ID.c_str(), static_cast<int>(data->SelectCaster),
-		static_cast<int>(pending.size()), retargeted, cell.X, cell.Y);
+
 	return retargeted > 0;
 }
 
@@ -544,16 +542,6 @@ static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 		{
 			continue;
 		}
-		const bool hasSkill = status->HasSkill(skill->Id);
-		const bool canCast = status->CanCast(skill->Id);
-		const bool readyNext = status->CanExecuteReadyNext(skill->Id);
-		const bool pending = status->HasPendingCast();
-		const int prodState = static_cast<int>(status->GetProductionState(skill->Id));
-		const int readyCount = status->GetProductionReadyCount(skill->Id);
-		Debug::Log("[SkillPool] unit=%s skill=%llu has=%d cast=%d ready=%d pending=%d state=%d count=%d\n",
-			unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
-			static_cast<unsigned long long>(skill->Id), hasSkill ? 1 : 0, canCast ? 1 : 0,
-			readyNext ? 1 : 0, pending ? 1 : 0, prodState, readyCount);
 		if (IsEligibleCaster(status, skill->Id))
 		{
 			candidates.push_back(unit);
@@ -907,8 +895,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 			SkillUIManager::Instance.CastAttempt.Casters.end(), unit)
 			!= SkillUIManager::Instance.CastAttempt.Casters.end())
 	{
-		Debug::Log("[SkillTarget] attempt success via PendingStart skill=%llu unit=%p\n",
-			static_cast<unsigned long long>(skillId), static_cast<void*>(unit));
+
 		SkillUIManager::Instance.CastAttempt.Active = false;
 		SkillUIManager::Instance.EndTargeting();
 		return;
@@ -1022,9 +1009,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 		const bool stillHasSkill = status && status->HasSkill(skillId);
 		if (!stillHasSkill && it != pool.end())
 		{
-			Debug::Log("[SkillPool] remove lost-skill unit=%s skill=%llu\n",
-				unit && unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
-				static_cast<unsigned long long>(skillId));
+
 			pool.erase(it);
 		}
 		else if (usable && it == pool.end())
@@ -1675,10 +1660,7 @@ bool SkillButton::Draw(bool forced)
 			if (!clockLogged)
 			{
 				clockLogged = true;
-				Debug::Log("[GClock] shp=%dx%d button=%dx%d x=%d y=%d\n",
-					static_cast<int>(clockSHP->Width),
-					static_cast<int>(clockSHP->Height),
-					this->Width, this->Height, this->X, this->Y);
+
 			}
 			const int duration = std::max(1, clock.Duration);
 			const int remain = std::clamp(clock.Remain < 0 ? 0 : clock.Remain, 0, duration);
@@ -1875,10 +1857,7 @@ bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 	{
 		return false;
 	}
-	Debug::Log("[SkillInput] Action button=%s skill=%llu castDisabled=%d flags=%d\n",
-		this->Button ? this->Button->ID.c_str() : "none",
-		this->Button ? static_cast<unsigned long long>(this->Button->SkillId) : 0ULL,
-		this->CastDisabled ? 1 : 0, static_cast<int>(flags));
+
 	if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::LeftPress))
 	{
 		SkillUIManager::Instance.OnButtonClick(this);
@@ -1924,7 +1903,7 @@ namespace
 		}
 		if (!convert)
 		{
-			Debug::Log("[CommandSet] palette [%s] not found, using default\n", name.c_str());
+
 			convert = FileSystem::PALETTE_PAL;
 		}
 		cache[name] = convert;
@@ -1962,7 +1941,7 @@ bool SkillBar::Draw(bool forced)
 			set->BackgroundSHP = FileSystem::LoadSHPFile(set->Background.c_str());
 			if (!set->BackgroundSHP)
 			{
-				Debug::Log("[CommandSet] background [%s] not found\n", set->Background.c_str());
+
 			}
 		}
 		if (set->BackgroundSHP)
@@ -2030,9 +2009,7 @@ void SkillUIManager::BeginCastAttempt(uint64_t skillId, uint8_t kind, CellStruct
 	this->CastAttempt.EnqueuedAt = static_cast<int>(Unsorted::CurrentFrame.get());
 	this->TargetingWaitRelease = true;
 	this->SuppressNextClick = true;
-	Debug::Log("[SkillTarget] attempt begin skill=%llu casters=%d frame=%d\n",
-		static_cast<unsigned long long>(skillId),
-		static_cast<int>(casters.size()), this->CastAttempt.EnqueuedAt);
+
 }
 
 bool SkillUIManager::UpdateCastAttempt()
@@ -2063,9 +2040,7 @@ bool SkillUIManager::UpdateCastAttempt()
 	}
 	if (anyPending)
 	{
-		Debug::Log("[SkillTarget] attempt success skill=%llu casters=%d\n",
-			static_cast<unsigned long long>(this->CastAttempt.SkillId),
-			static_cast<int>(this->CastAttempt.Casters.size()));
+
 		this->CastAttempt.Active = false;
 		this->EndTargeting();
 		return true;
@@ -2082,9 +2057,7 @@ bool SkillUIManager::UpdateCastAttempt()
 
 void SkillUIManager::FailCastAttempt(const char* reason)
 {
-	Debug::Log("[SkillTarget] attempt failed skill=%llu reason=%s\n",
-		static_cast<unsigned long long>(this->CastAttempt.SkillId),
-		reason ? reason : "unknown");
+
 	const SkillTypeData* data = SkillTypeRegistry::Get(this->CastAttempt.SkillId);
 	PlaySkillFailSound(data);
 	this->CastAttempt.Active = false;
@@ -2102,9 +2075,7 @@ void SkillUIManager::BeginPlacementAttempt(uint64_t skillId,
 	this->PlacementAttempt.EnqueuedAt = static_cast<int>(Unsorted::CurrentFrame.get());
 	this->TargetingWaitRelease = true;
 	this->SuppressNextClick = true;
-	Debug::Log("[SkillPlacement] attempt begin skill=%llu casters=%d frame=%d\n",
-		static_cast<unsigned long long>(skillId), static_cast<int>(casters.size()),
-		this->PlacementAttempt.EnqueuedAt);
+
 }
 
 bool SkillUIManager::UpdatePlacementAttempt()
@@ -2239,6 +2210,8 @@ void SkillUIManager::InitClear()
 	this->UnitCreationOrder.clear();
 	this->NextUnitCreationOrder = 0;
 	this->GlobalCarrierIndex.clear();
+	this->GlobalCarrierOrder.clear();
+	this->GlobalCarrierOrderDirty = true;
 	this->PlacedBuildingOwners.clear();
 	this->GlobalIndexInitialized = false;
 	this->GlobalTargetedRefresh = false;
@@ -2355,7 +2328,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	{
 		return;
 	}
-	Debug::Log("[SkillRemove] begin unit=%p\n", unit);
+
 	SkillStatus::OnObjectRemoved(unit);
 	this->RemoveLocalUnit(unit);
 	auto removeUnit = [&](std::vector<TechnoClass*>& units)
@@ -2394,7 +2367,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 			this->ClearPanel(*panel);
 		}
 	}
-	Debug::Log("[SkillRemove] panels done unit=%p\n", unit);
+
 	this->Subscriptions.erase(unit);
 	this->SkillUiEvents.erase(
 		std::remove_if(this->SkillUiEvents.begin(), this->SkillUiEvents.end(),
@@ -2422,7 +2395,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	{
 		this->Subject = nullptr;
 	}
-	Debug::Log("[SkillRemove] done unit=%p\n", unit);
+
 }
 
 void SkillUIManager::Hide()
@@ -3536,6 +3509,7 @@ void SkillUIManager::UnregisterGlobalUnit(TechnoClass* unit)
 	else
 	{
 		SkillUIManager::Instance.GlobalCarrierIndex.erase(key);
+		SkillUIManager::Instance.InvalidateGlobalCarrierOrder();
 	}
 	SkillUIManager::Instance.UnitCreationOrder.erase(key);
 	SkillUIManager::Instance.GlobalTargetedRefresh = true;
@@ -3559,6 +3533,10 @@ void SkillUIManager::UnregisterPlacedBuilding(TechnoClass* building)
 
 std::vector<TechnoClass*> SkillUIManager::GetGlobalCarrierUnits() const
 {
+	if (!this->GlobalCarrierOrderDirty)
+	{
+		return this->GlobalCarrierOrder;
+	}
 	std::vector<UnitKey> keys{};
 	keys.reserve(this->GlobalCarrierIndex.size());
 	for (const auto& entry : this->GlobalCarrierIndex)
@@ -3593,11 +3571,19 @@ std::vector<TechnoClass*> SkillUIManager::GetGlobalCarrierUnits() const
 	{
 		units.push_back(key.Ptr);
 	}
-	return units;
+	this->GlobalCarrierOrder = std::move(units);
+	this->GlobalCarrierOrderDirty = false;
+	return this->GlobalCarrierOrder;
+}
+
+void SkillUIManager::InvalidateGlobalCarrierOrder()
+{
+	this->GlobalCarrierOrderDirty = true;
 }
 
 void SkillUIManager::RebuildGlobalIndexForUnit(const UnitKey& key)
 {
+	this->InvalidateGlobalCarrierOrder();
 	this->GlobalCarrierIndex.erase(key);
 	std::vector<std::string> groups{};
 	for (const auto& [groupId, group] : this->Groups)
@@ -3615,6 +3601,7 @@ void SkillUIManager::RebuildGlobalIndexForUnit(const UnitKey& key)
 
 void SkillUIManager::RebuildGlobalIndex()
 {
+	this->InvalidateGlobalCarrierOrder();
 	this->GlobalCarrierIndex.clear();
 	for (const auto& [groupId, group] : this->Groups)
 	{
@@ -3644,6 +3631,7 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 		return;
 	}
 	this->GlobalCarrierIndex.erase(key);
+	this->InvalidateGlobalCarrierOrder();
 
 	this->RemoveUnitFromGroupScope(unit, true);
 
@@ -3713,17 +3701,23 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 	}
 	else
 	{
+		bool pruned = false;
 		for (auto it = this->GlobalCarrierIndex.begin();
 			it != this->GlobalCarrierIndex.end();)
 		{
 			if (!IsPanelUnit(it->first.Ptr))
 			{
 				it = this->GlobalCarrierIndex.erase(it);
+				pruned = true;
 			}
 			else
 			{
 				++it;
 			}
+		}
+		if (pruned)
+		{
+			this->InvalidateGlobalCarrierOrder();
 		}
 	}
 	this->GlobalTargetedRefresh = true;
@@ -4558,7 +4552,7 @@ void SkillUIManager::Update()
 	const bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 	if (shiftDown != lastShiftDown)
 	{
-		Debug::Log("[SkillPlacement] shift %s\n", shiftDown ? "down" : "up");
+
 		lastShiftDown = shiftDown;
 	}
 
@@ -4616,9 +4610,7 @@ void SkillUIManager::Update()
 			static bool lastCanPlace = true;
 			if (canPlace != lastCanPlace)
 			{
-				Debug::Log("[SkillPlacement] cursor %s cell=%d,%d type=%s\n",
-					canPlace ? "can-place" : "cannot-place",
-					cell.X, cell.Y, buildingType.c_str());
+
 				lastCanPlace = canPlace;
 			}
 		}
@@ -4777,12 +4769,7 @@ void SkillUIManager::Update()
 
 void SkillUIManager::OnButtonClick(SkillButton* button)
 {
-	Debug::Log("[SkillInput] OnButtonClick button=%s skill=%llu visible=%d units=%d selected=%d\n",
-		button && button->Button ? button->Button->ID.c_str() : "none",
-		button && button->Button ? static_cast<unsigned long long>(button->Button->SkillId) : 0ULL,
-		this->Visible ? 1 : 0,
-		button ? static_cast<int>(button->Units.size()) : 0,
-		static_cast<int>(this->SelectedUnits.size()));
+
 	if (!button || !button->Button || button->Units.empty())
 	{
 		return;
@@ -4864,32 +4851,16 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		}
 		if (statuses.empty())
 		{
-			Debug::Log("[SkillClick] production skill=%llu units=%d statuses=0\n",
-				static_cast<unsigned long long>(button->Button->SkillId),
-				static_cast<int>(prodUnits.size()));
 			return;
 		}
-		Debug::Log("[SkillClick] production skill=%llu units=%d statuses=%d\n",
-			static_cast<unsigned long long>(button->Button->SkillId),
-			static_cast<int>(prodUnits.size()), static_cast<int>(statuses.size()));
-		for (SkillStatus* status : statuses)
-		{
-			Debug::Log("[SkillClick] caster=%s state=%d ready=%d next=%llu pending=%d\n",
-				status->pTechno && status->pTechno->GetTechnoType() ? status->pTechno->GetTechnoType()->ID : "none",
-				static_cast<int>(status->GetProductionState(button->Button->SkillId)),
-				status->GetProductionReadyCount(button->Button->SkillId),
-				static_cast<unsigned long long>(status->TakeReadyNextSkill(button->Button->SkillId)),
-				status->HasPendingCast() ? 1 : 0);
-		}
 
-				// Left click on a held production resumes every held caster.
+		// Left click on a held production resumes every held caster.
 		std::vector<TechnoClass*> resumedCasters{};
 		for (SkillStatus* status : statuses)
 		{
 			if (status->IsProductionHeld(button->Button->SkillId))
 			{
-				Debug::Log("[SkillHold] left resume skill=%llu\n",
-					static_cast<unsigned long long>(button->Button->SkillId));
+
 				resumedCasters.push_back(status->pTechno);
 			}
 		}
@@ -5022,12 +4993,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 
 void SkillUIManager::OnButtonRightClick(SkillButton* button)
 {
-	Debug::Log("[SkillInput] OnRightClick button=%s skill=%llu visible=%d units=%d selected=%d\n",
-		button && button->Button ? button->Button->ID.c_str() : "none",
-		button && button->Button ? static_cast<unsigned long long>(button->Button->SkillId) : 0ULL,
-		this->Visible ? 1 : 0,
-		button ? static_cast<int>(button->Units.size()) : 0,
-		static_cast<int>(this->SelectedUnits.size()));
+
 	if (!button || !button->Button || button->Button->Action != CommandAction::CastSkill)
 	{
 		return;
@@ -5101,14 +5067,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 		for (SkillStatus* status : statuses)
 		{
 			const bool activeFlag = status->IsProductionActive(button->Button->SkillId);
-			Debug::Log("[SkillHold] unit=%s queue=%d ready=%d active=%d held=%d nofunds=%d\n",
-				status->pTechno && status->pTechno->GetTechnoType()
-					? status->pTechno->GetTechnoType()->ID : "none",
-				status->GetProductionOrderCount(button->Button->SkillId),
-				status->GetProductionReadyCount(button->Button->SkillId),
-				activeFlag ? 1 : 0,
-				status->IsProductionHeld(button->Button->SkillId) ? 1 : 0,
-				status->IsProductionNoFunds(button->Button->SkillId) ? 1 : 0);
+
 			if (status->IsProductionHeld(button->Button->SkillId))
 			{
 				hasHold = true;
@@ -5124,9 +5083,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 				hasExecuting = true;
 			}
 		}
-		Debug::Log("[SkillHold] aggregate exec=%d active=%d hold=%d holdCount=%d ready=%d\n",
-			hasExecuting ? 1 : 0, hasActive ? 1 : 0, hasHold ? 1 : 0,
-			holdCount, hasReady ? 1 : 0);
+
 
 		if (hasExecuting)
 		{
@@ -5141,20 +5098,20 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			}
 			SkillCommandEvent::EnqueueBatch(suspendCasters, button->Button->SkillId,
 				SkillCommandEvent::Command::ProductionSuspend);
-			Debug::Log("[SkillHold] suspend all producing\n");
+
 			return;
 		}
 
 		if (hasActive && !hasHold)
 		{
-			Debug::Log("[SkillHold] production without hold, cancel refused\n");
+
 			return;
 		}
 		for (SkillStatus* status : statuses)
 		{
 			if (status->GetProductionOrderCount(button->Button->SkillId) > 0)
 			{
-				Debug::Log("[SkillHold] cancel one queued\n");
+
 				SkillCommandEvent::Raise(status->pTechno, button->Button->SkillId,
 					SkillCommandEvent::Command::ProductionCancelQueue);
 				return;
@@ -5166,7 +5123,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			{
 				if (status->IsProductionHeld(button->Button->SkillId))
 				{
-					Debug::Log("[SkillHold] cancel one held\n");
+
 					SkillCommandEvent::Raise(status->pTechno, button->Button->SkillId,
 						SkillCommandEvent::Command::ProductionCancelOrder);
 					return;
@@ -5179,14 +5136,14 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			{
 				if (status->GetProductionReadyCount(button->Button->SkillId) > 0)
 				{
-					Debug::Log("[SkillHold] cancel one ready\n");
+
 					SkillCommandEvent::Raise(status->pTechno, button->Button->SkillId,
 						SkillCommandEvent::Command::ProductionCancelReady);
 					return;
 				}
 			}
 		}
-		Debug::Log("[SkillHold] nothing to hold or cancel\n");
+
 		return;
 	}
 
@@ -5257,8 +5214,7 @@ void SkillUIManager::OpenSet(const std::string& id)
 	{
 		this->ActiveOverrides.push_back(id);
 	}
-	Debug::Log("[SkillSet] open id=%s overrides=%d\n",
-		id.c_str(), static_cast<int>(this->ActiveOverrides.size()));
+
 	this->LocalRefreshRequested = true;
 }
 
@@ -5286,24 +5242,6 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 	const std::vector<TechnoClass*>& candidates = this->SelectedUnits;
 	for (TechnoClass* unit : candidates)
 	{
-		if (!unit)
-		{
-			continue;
-		}
-		{
-			TechnoExt::ExtData* logExt = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* logStatus = logExt ? logExt->GetScript<SkillStatus>() : nullptr;
-			SkillRuntime* logRuntime = logStatus ? logStatus->GetRuntime(skillId) : nullptr;
-			Debug::Log("[SkillTarget] candidate unit=%s unique=%d health=%d costHealth=%d skill=%llu canCast=%d pending=%d cd=%d charge=%d ready=%d\n",
-				unit->GetTechnoType() ? unit->GetTechnoType()->ID : "none",
-				unit->UniqueID, unit->Health, data ? data->CostHealth : 0,
-				static_cast<unsigned long long>(skillId),
-				logStatus && logStatus->CanCast(skillId) ? 1 : 0,
-				logStatus && logStatus->HasPendingCast() ? 1 : 0,
-				logRuntime ? logRuntime->Cooldown : -1,
-				logRuntime ? logRuntime->ChargeCount : -1,
-				logStatus ? logStatus->GetProductionReadyCount(skillId) : -1);
-		}
 		if (!unit)
 		{
 			continue;
@@ -5437,8 +5375,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 	this->SuppressNextClick = false;
 	this->TargetClickCellValid = false;
 	this->Visible = true;
-	Debug::Log("[SkillUI] BeginPlacement skill=%llu units=%d\n",
-		static_cast<unsigned long long>(skillId), static_cast<int>(this->TargetingPool.size()));
+
 	this->PlacementMode = true;
 	this->PlacementSkill = skillId;
 	if (MouseClass* mouse = MouseClass::Instance)
@@ -5459,17 +5396,13 @@ void SkillUIManager::EndPlacement(bool cancelPending)
 }
 void SkillUIManager::CancelTargeting()
 {
-	Debug::Log("[SkillTarget] CancelTargeting skill=%llu pool=%d\n",
-		static_cast<unsigned long long>(this->TargetingSkill),
-		static_cast<int>(this->TargetingPool.size()));
+
 	this->ResetTargetingState();
 }
 
 void SkillUIManager::EndTargeting()
 {
-	Debug::Log("[SkillTarget] EndTargeting skill=%llu pool=%d\n",
-		static_cast<unsigned long long>(this->TargetingSkill),
-		static_cast<int>(this->TargetingPool.size()));
+
 	this->ResetTargetingState();
 }
 
@@ -5555,10 +5488,7 @@ void SkillUIManager::ProcessTargetingInput()
 			}
 			if (haveCell)
 			{
-				Debug::Log("[SkillPlacement] click release skill=%llu cell=%d,%d casters=%d shift=%d\n",
-					static_cast<unsigned long long>(this->PlacementSkill),
-					cell.X, cell.Y, static_cast<int>(this->TargetingPool.size()),
-					(GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 ? 1 : 0);
+
 				const SkillTypeData* placementSkill =
 					SkillTypeRegistry::Get(this->PlacementSkill);
 				std::vector<TechnoClass*> casters = this->TargetingPool;
@@ -5641,7 +5571,7 @@ void SkillUIManager::ProcessTargetingInput()
 				int point[2] = { current.X - camera->X, current.Y - camera->Y };
 				reinterpret_cast<void(__thiscall*)(void*, int*)>(0x00693440)(
 					MouseClass::Instance, point);
-				Debug::Log("[SkillDrag] call 693440 point=%d,%d\n", point[0], point[1]);
+
 			}
 		}
 		return;
@@ -5716,7 +5646,7 @@ void SkillUIManager::ProcessTargetingInput()
 				}
 				else
 				{
-					Debug::Log("[SkillUI] non-techno target not allowed on ground\n");
+
 					leftWasDown = leftDown;
 					return;
 				}
@@ -5766,7 +5696,7 @@ void SkillUIManager::ProcessTargetingInput()
 					SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
 					if (!casterStatus || !casterStatus->IsValidTarget(this->TargetingSkill, object))
 					{
-						Debug::Log("[SkillUI] invalid target for skill\n");
+
 						leftWasDown = leftDown;
 						return;
 					}
@@ -5793,11 +5723,7 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 
 		std::vector<TechnoClass*> casters{};
-		Debug::Log("[SkillTarget] click skill=%llu single=%d pool=%d units=%d\n",
-			static_cast<unsigned long long>(this->TargetingSkill),
-			this->TargetingSingle ? 1 : 0,
-			static_cast<int>(this->TargetingPool.size()),
-			static_cast<int>(this->TargetingPool.size()));
+
 		if (this->TargetingSingle)
 		{
 			TechnoClass* chosen = ChooseCasterFromPool(data, this->TargetingPool, cell, nullptr);
@@ -5824,7 +5750,7 @@ void SkillUIManager::ProcessTargetingInput()
 				FilterCasterUnits(data, casters, cell);
 			}
 		}
-		Debug::Log("[SkillTarget] casters=%d\n", static_cast<int>(casters.size()));
+
 			if (casters.empty())
 			{
 				if (RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
@@ -5862,10 +5788,7 @@ void SkillUIManager::ProcessTargetingInput()
 			leftWasDown = leftDown;
 			return;
 		}
-		Debug::Log("[SkillPlacement] target click skill=%llu cell=%d,%d kind=%d casters=%d shift=%d\n",
-			static_cast<unsigned long long>(this->TargetingSkill), cell.X, cell.Y,
-			static_cast<int>(kind), static_cast<int>(casters.size()),
-			(GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 ? 1 : 0);
+
 		bool raised = false;
 		std::vector<TechnoClass*> commonCasters{};
 		AbstractClass* commonTarget = kind == 2
@@ -5894,11 +5817,7 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 		raised = SkillCastEvent::EnqueueBatch(commonCasters, this->TargetingSkill,
 			static_cast<SkillCastEvent::TargetKind>(kind), cell, commonTarget) || raised;
-		Debug::Log("[SkillTarget] after raise raised=%d skill=%llu pool=%d targeting=%d\n",
-			raised ? 1 : 0,
-			static_cast<unsigned long long>(this->TargetingSkill),
-			static_cast<int>(this->TargetingPool.size()),
-			this->Targeting ? 1 : 0);
+
 		if (!raised)
 		{
 			if (RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
@@ -5944,8 +5863,7 @@ void SkillUIManager::Back()
 		this->LocalRefreshRequested = true;
 		return;
 	}
-	Debug::Log("[SkillSet] back overrides=%d\n",
-		static_cast<int>(this->ActiveOverrides.size()));
+
 	this->ActiveOverrides.pop_back();
 	this->LocalRefreshRequested = true;
 }
@@ -6117,16 +6035,7 @@ static CellStruct ResolveClickCellFromMouse()
 }
 
 void SkillUIManager::DrawPlacementPreview()
-{	static uint64_t previewLogSkill = 0;
-	const uint64_t previewSkillNow = this->PlacementMode ? this->PlacementSkill : this->TargetingSkill;
-	if (previewSkillNow != previewLogSkill)
-	{
-		previewLogSkill = previewSkillNow;
-		// Debug::Log("[SkillPreview] enter placement=%d targeting=%d skill=%llu\n",
-		//	this->PlacementMode ? 1 : 0, this->Targeting ? 1 : 0,
-		//	static_cast<unsigned long long>(previewSkillNow));
-	}
-	if (!this->PlacementMode && !this->Targeting)
+{	if (!this->PlacementMode && !this->Targeting)
 	{
 		return;
 	}
@@ -6778,14 +6687,14 @@ void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 				std::chrono::steady_clock::now() - uiStart).count());
 		SkillUIManager::Instance.ProcessHotkeys();
 	}
-	catch (const std::exception& ex)
+	catch (const std::exception&)
 	{
-		Debug::Log("[SkillUI] Update exception: %s\n", ex.what());
+
 		SkillUIManager::Instance.Hide();
 	}
 	catch (...)
 	{
-		Debug::Log("[SkillUI] Update unknown exception\n");
+
 		SkillUIManager::Instance.Hide();
 	}
 }

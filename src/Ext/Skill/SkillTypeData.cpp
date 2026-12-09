@@ -94,7 +94,7 @@ namespace
 			}
 			else
 			{
-				Debug::Log("[Skill] stage weapon [%s] not found\n", weaponIds[i].c_str());
+
 			}
 		}
 
@@ -167,8 +167,7 @@ namespace
 		}
 		if (!buildingEffect.empty() || !ownerTransfer.empty())
 		{
-			Debug::Log("[SkillParser] stage=%s buildingEffect=%s ownerTransfer=%s\n",
-				stage.c_str(), buildingEffect.c_str(), ownerTransfer.c_str());
+
 		}
 		int teleportDistance = -1;
 		out.TeleportEnabled = reader->TryGet(prefix + "TeleportDistance", teleportDistance);
@@ -176,8 +175,7 @@ namespace
 		{
 			out.TeleportDistance = teleportDistance;
 		}
-		Debug::Log("[SkillTeleport] stage=%s enabled=%d distance=%d\n",
-			stage.c_str(), out.TeleportEnabled ? 1 : 0, out.TeleportDistance);
+
 	}
 	void ParseOwnedTypeCounts(INIBufferReader* reader, const std::string& typesKey,
 		const std::string& numsKey, std::vector<SkillOwnedTypeCount>& out)
@@ -198,7 +196,7 @@ namespace
 			TechnoTypeClass* type = TechnoTypeClass::Find(typeId.c_str());
 			if (!type)
 			{
-				Debug::Log("[Skill] unknown owned type [%s] in [%s]\n", typeId.c_str(), typesKey.c_str());
+
 				continue;
 			}
 			out.push_back(SkillOwnedTypeCount{ typeId, minimum, type });
@@ -271,7 +269,7 @@ namespace
 		INIBufferReader* reader = INI::GetSection(INI::Rules, section.c_str());
 		if (!reader)
 		{
-			Debug::Log("[Skill] [%s] section reader is null, skipped\n", id.c_str());
+
 			return false;
 		}
 
@@ -283,7 +281,7 @@ namespace
 			&& !reader->TryGet<std::string>("Skill.Cast.Weapon", probe)
 			&& !reader->TryGet<std::string>("Skill.Type", probe))
 		{
-			Debug::Log("[Skill] [%s] section not found, skipped\n", id.c_str());
+
 			return false;
 		}
 
@@ -493,8 +491,7 @@ SkillTypeData* SkillTypeRegistry::GetOrRegister(const std::string& id)
 	auto collision = _skills.find(skillId);
 	if (collision != _skills.end())
 	{
-		Debug::Log("[Skill] hash collision: [%s] and [%s] -> %016llX, skipped\n",
-			collision->second.ID.c_str(), id.c_str(), static_cast<unsigned long long>(skillId));
+
 		return nullptr;
 	}
 
@@ -511,8 +508,7 @@ SkillTypeData* SkillTypeRegistry::GetOrRegister(const std::string& id)
 	}
 
 	_ids[canonical] = skillId;
-	Debug::Log("[Skill] auto-registered [%s] id=%016llX\n",
-		inserted->second.ID.c_str(), static_cast<unsigned long long>(skillId));
+
 	return &inserted->second;
 }
 

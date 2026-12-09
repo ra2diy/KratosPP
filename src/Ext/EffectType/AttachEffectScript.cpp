@@ -1,4 +1,4 @@
-﻿#include "AttachEffectScript.h"
+#include "AttachEffectScript.h"
 
 #include <Ext/Helper/Status.h>
 #include <Ext/Common/PrintTextManager.h>
@@ -537,11 +537,6 @@ bool AttachEffectScript::InDelayToEnable()
 void AttachEffectScript::EnableEffects()
 {
 	_started = true;
-	if (AEData.Name == "TestSkillAE" || AEData.Skill.Enable)
-	{
-		Debug::Log("[SkillAE] AE EnableEffects name=%s children=%d pTechno=%p\n",
-			AEData.Name.c_str(), static_cast<int>(_children.size()), pTechno);
-	}
 #ifdef DEBUG_AE
 	Debug::Log("  - [%s]%d 上的 AE[%s]%d 激活持有的%d个效果器\n", pObject->GetType()->ID, pObject, AEData.Name.c_str(), this, _children.size());
 #endif // DEBUG_AE
