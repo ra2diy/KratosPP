@@ -2024,10 +2024,7 @@ void SkillUIManager::InitClear()
 	this->GroupPresets.clear();
 	this->Groups.clear();
 	this->GroupCreationOrder.clear();
-	this->GlobalCandidates.clear();
-	this->LocalCandidates.clear();
 	this->GlobalUnits.clear();
-	this->GlobalUnitCandidates.clear();
 	this->GlobalIndexInitialized = false;
 	this->GlobalRefreshRequested = false;
 	this->GlobalTargetedRefresh = false;
@@ -2173,10 +2170,9 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 					&& event.Unit == unit;
 			}),
 		this->SkillUiEvents.end());
-	// Make the unit untracked first, then remove its old groups.
+	// Make the unit untracked first; next global refresh rebuilds Groups.
 	removeUnit(this->GlobalUnits);
-	this->RefreshGlobalCandidatesForUnit(unit);
-	this->GlobalUnitCandidates.erase(unit);
+	this->GlobalTargetedRefresh = true;
 	this->LocalRefreshRequested = true;
 	removeUnit(this->SelectedUnits);
 	const bool hadTargetState = this->Targeting || this->PlacementMode;
@@ -3223,34 +3219,18 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 	{
 		return;
 	}
-
-	// Remove only this unit's contribution from each merged candidate. The
-	// other casters stay in candidate.Units, so a group does not blink out
-	// merely because one E2 was transferred or killed.
-	for (auto it = this->GlobalCandidates.begin();
-		it != this->GlobalCandidates.end();)
+	auto& units = this->GlobalUnits;
+	auto found = std::find(units.begin(), units.end(), unit);
+	if (IsPanelUnit(unit))
 	{
-		it->Units.erase(std::remove(it->Units.begin(), it->Units.end(), unit),
-			it->Units.end());
-		it = it->Units.empty() ? this->GlobalCandidates.erase(it) : std::next(it);
-	}
-
-	const bool tracked = std::find(this->GlobalUnits.begin(), this->GlobalUnits.end(), unit)
-		!= this->GlobalUnits.end();
-	if (tracked && IsPanelUnit(unit))
-	{
-		std::vector<PanelCandidate> fresh{};
-		this->CollectCandidates({ unit }, true, fresh);
-		for (const PanelCandidate& candidate : fresh)
+		if (found == units.end())
 		{
-			this->AddCandidate(this->GlobalCandidates, candidate.Set,
-				candidate.Units, candidate.Attached);
+			units.push_back(unit);
 		}
-		this->GlobalUnitCandidates[unit] = fresh;
 	}
-	else
+	else if (found != units.end())
 	{
-		this->GlobalUnitCandidates.erase(unit);
+		units.erase(found);
 	}
 	this->GlobalTargetedRefresh = true;
 }
@@ -3283,8 +3263,6 @@ void SkillUIManager::RefreshGlobalCandidates()
 		}
 	}
 
-	this->GlobalCandidates.clear();
-	this->GlobalUnitCandidates.clear();
 	if (!this->GlobalIndexInitialized)
 	{
 		this->GlobalUnits.clear();
@@ -3306,21 +3284,11 @@ void SkillUIManager::RefreshGlobalCandidates()
 		scanArray(TechnoClass::Array.get());
 		this->GlobalIndexInitialized = true;
 	}
-	for (TechnoClass* unit : this->GlobalUnits)
-	{
-		if (!IsPanelUnit(unit))
-		{
-			continue;
-		}
-		std::vector<PanelCandidate> candidates{};
-		this->CollectCandidates({ unit }, true, candidates);
-		this->GlobalUnitCandidates[unit] = candidates;
-		for (const PanelCandidate& candidate : candidates)
-		{
-			this->AddCandidate(this->GlobalCandidates, candidate.Set,
-				candidate.Units, candidate.Attached);
-		}
-	}
+	this->GlobalUnits.erase(
+		std::remove_if(this->GlobalUnits.begin(), this->GlobalUnits.end(),
+			[](TechnoClass* unit) { return !IsPanelUnit(unit); }),
+		this->GlobalUnits.end());
+	this->GlobalTargetedRefresh = true;
 }
 
 static std::vector<SkillPanel*> FocusPanels()
@@ -3681,276 +3649,6 @@ void SkillUIManager::RebuildActivePanels()
 		activate(panel);
 		this->ActivePanels.push_back(&panel);
 	}
-}
-
-void SkillUIManager::ApplyCandidates(const std::vector<PanelCandidate>& candidates,
-	bool localDirty, bool globalDirty)
-{
-	std::unordered_set<std::string> active{};
-	bool anyLocal = false;
-
-	struct GroupBuild
-	{
-		std::string Group{};
-		CommandSetData* Base = nullptr;
-		std::vector<CommandSetData*> AddSets{};
-		std::vector<TechnoClass*> Units{};
-		bool Global = false;
-		bool Attached = false;
-	};
-
-	auto higherPriority = [](CommandSetData* candidate, CommandSetData* current)
-	{
-		return candidate->Priority > current->Priority
-			|| (candidate->Priority == current->Priority
-				&& candidate->Combine && !current->Combine);
-	};
-
-	std::vector<GroupBuild> groups{};
-	for (const PanelCandidate& candidate : candidates)
-	{
-		if (!candidate.Set || candidate.Units.empty())
-		{
-			continue;
-		}
-		auto found = std::find_if(groups.begin(), groups.end(),
-			[&](const GroupBuild& current)
-			{
-				return current.Group == candidate.Group;
-			});
-		if (found == groups.end())
-		{
-			groups.push_back(GroupBuild{
-				candidate.Group, nullptr, {}, {}, candidate.Global, candidate.Attached });
-			found = groups.end() - 1;
-		}
-		for (TechnoClass* unit : candidate.Units)
-		{
-			if (unit && std::find(found->Units.begin(), found->Units.end(), unit)
-				== found->Units.end())
-			{
-				found->Units.push_back(unit);
-			}
-		}
-		found->Attached = found->Attached || candidate.Attached;
-
-		if (candidate.Set->StackMode == CommandStackMode::Replace)
-		{
-			if (!found->Base || higherPriority(candidate.Set, found->Base))
-			{
-				found->Base = candidate.Set;
-			}
-		}
-		else if (std::find(found->AddSets.begin(), found->AddSets.end(), candidate.Set)
-			== found->AddSets.end())
-		{
-			found->AddSets.push_back(candidate.Set);
-		}
-	}
-
-	std::vector<PanelCandidate> winners{};
-	for (GroupBuild& group : groups)
-	{
-		if (!group.Base)
-		{
-			if (group.AddSets.empty())
-			{
-				continue;
-			}
-			group.Base = group.AddSets.front();
-			group.AddSets.erase(group.AddSets.begin());
-		}
-		if (!group.Base || group.Units.empty())
-		{
-			continue;
-		}
-
-		// Every set is Add: the first candidate is only the layout seed,
-		// not a Priority winner. Add order is the candidate/config order.
-		// Replace keeps the old behavior: only the winning set's units feed
-		// the panel. Add groups intentionally use the union of all stacks.
-		if (group.AddSets.empty())
-		{
-			std::vector<TechnoClass*> baseUnits{};
-			for (const PanelCandidate& candidate : candidates)
-			{
-				if (candidate.Group != group.Group || candidate.Set != group.Base)
-				{
-					continue;
-				}
-				for (TechnoClass* unit : candidate.Units)
-				{
-					if (unit && std::find(baseUnits.begin(), baseUnits.end(), unit)
-						== baseUnits.end())
-					{
-						baseUnits.push_back(unit);
-					}
-				}
-			}
-			if (!baseUnits.empty())
-			{
-				group.Units = baseUnits;
-			}
-		}
-
-		PanelCandidate winner{};
-		winner.Group = group.Group;
-		winner.Set = group.Base;
-		winner.Sets.push_back(group.Base);
-		for (CommandSetData* set : group.AddSets)
-		{
-			winner.Sets.push_back(set);
-		}
-		winner.Units = group.Units;
-		winner.Global = group.Global;
-		winner.Attached = group.Attached;
-		winners.push_back(winner);
-	}
-
-	for (const PanelCandidate& candidate : winners)
-	{
-		if (!candidate.Set || candidate.Units.empty())
-		{
-			continue;
-		}
-		const bool dirty = candidate.Global ? globalDirty : localDirty;
-		if (!candidate.Global)
-		{
-			anyLocal = true;
-		}
-		SkillPanel* panel = nullptr;
-		for (SkillPanel& existing : this->Panels)
-		{
-			if (existing.Group == candidate.Group)
-			{
-				panel = &existing;
-				break;
-			}
-		}
-		if (!panel && dirty)
-		{
-			for (SkillPanel& existing : this->Panels)
-			{
-				if (!existing.Set && existing.Buttons.empty())
-				{
-					panel = &existing;
-					break;
-				}
-			}
-		}
-		if (!panel && dirty)
-		{
-			const int usedPanels = static_cast<int>(std::count_if(
-				this->Panels.begin(), this->Panels.end(),
-				[](const SkillPanel& panel) { return panel.Set != nullptr; }));
-			if (usedPanels < 32)
-			{
-				this->Panels.emplace_back();
-				panel = &this->Panels.back();
-			}
-		}
-		if (panel && panel->Group != candidate.Group)
-		{
-			panel->Group = candidate.Group;
-			this->EnsureDynamicPanel(*panel);
-		}
-		if (!panel)
-		{
-			continue;
-		}
-		active.insert(candidate.Group);
-		if (!dirty)
-		{
-			continue;
-		}
-		if (!panel->Bar)
-		{
-			this->EnsureDynamicPanel(*panel);
-		}
-		panel->Global = candidate.Global;
-		panel->Attached = candidate.Attached;
-		if (panel->Bar)
-		{
-			panel->Bar->GlobalPanel = panel->Global;
-		}
-		std::vector<CommandSetData*> sets = candidate.Sets;
-		if (sets.empty() && candidate.Set)
-		{
-			sets.push_back(candidate.Set);
-		}
-		this->RefreshPanel(*panel, sets, candidate.Units);
-	}
-
-	for (SkillPanel& panel : this->Panels)
-	{
-		const bool dirty = panel.Global ? globalDirty : localDirty;
-		if (dirty && active.find(panel.Group) == active.end())
-		{
-			this->ClearPanel(panel);
-		}
-	}
-	if (localDirty)
-	{
-		if (this->FocusCycleRequested)
-		{
-			this->FocusCycleRequested = false;
-			this->CycleFocus();
-		}
-		else
-		{
-			this->EnsureFocus();
-		}
-		for (const SkillPanel& panel : this->Panels)
-		{
-			if (panel.Group == this->FocusedGroup && panel.Subject)
-			{
-				this->Subject = panel.Subject;
-				break;
-			}
-		}
-	}
-
-	if (localDirty)
-	{
-		const RectangleStruct& view = DSurface::ViewBounds.get();
-		SkillPanel* basePanel = nullptr;
-		for (SkillPanel& panel : this->Panels)
-		{
-			if (!panel.Global && panel.Bar && !panel.Bar->Disabled && panel.Set)
-			{
-				basePanel = &panel;
-				break;
-			}
-		}
-		int stackBottom = basePanel ? basePanel->Bar->Y : view.Y + view.Height - 8;
-		for (SkillPanel& panel : this->Panels)
-		{
-			if (panel.Global || !panel.Bar || panel.Bar->Disabled || !panel.Set)
-			{
-				continue;
-			}
-			if (&panel == basePanel)
-			{
-				continue;
-			}
-			const int targetY = std::max(view.Y, stackBottom - panel.Bar->Height - this->Spacing);
-			const int dy = targetY - panel.Bar->Y;
-			if (dy != 0)
-			{
-				panel.Bar->SetPosition(panel.Bar->X, targetY);
-				for (SkillButton* button : panel.Buttons)
-				{
-					if (button)
-					{
-						button->SetPosition(button->X, button->Y + dy);
-					}
-				}
-			}
-			stackBottom = targetY;
-		}
-	}
-	this->Visible = anyLocal;
-	this->RebuildActivePanels();
 }
 
 void SkillUIManager::NotifySelectionChanged()
