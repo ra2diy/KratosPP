@@ -166,6 +166,23 @@ public:
 		return Entries.empty() ? nullptr : &*Entries.begin();
 	}
 
+	void EraseUnit(const UnitKey& unit)
+	{
+		for (auto it = Deadlines.begin(); it != Deadlines.end();)
+		{
+			if (it->first.first == unit)
+			{
+				Entries.erase(CooldownHeapEntry{
+					it->first.second, unit, it->second });
+				it = Deadlines.erase(it);
+			}
+			else
+			{
+				++it;
+			}
+		}
+	}
+
 	void Clear()
 	{
 		Entries.clear();

@@ -939,6 +939,17 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 	}
 	SkillContribution contribution = BuildContribution(unit, status, skillId, runtime, data);
 
+	const UnitKey unitKey = MakeUnitKey(unit);
+	if (runtime->Cooldown > 0)
+	{
+		SkillUIManager::Instance.Cooldowns.Push(skillId, unitKey,
+			static_cast<int>(Unsorted::CurrentFrame.get()) + runtime->Cooldown);
+	}
+	else
+	{
+		SkillUIManager::Instance.Cooldowns.Erase(skillId, unitKey);
+	}
+
 	if (structural)
 	{
 		SkillUIManager::Instance.RefreshLocalCandidatesForUnit(unit);
@@ -2256,6 +2267,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		this->SkillUiEvents.end());
 	// Make the unit untracked first; next global refresh rebuilds Groups.
 	this->GlobalCarrierIndex.erase(MakeUnitKey(unit));
+	this->Cooldowns.EraseUnit(MakeUnitKey(unit));
 	this->GlobalTargetedRefresh = true;
 	this->LocalRefreshRequested = true;
 	removeUnit(this->SelectedUnits);
@@ -3843,6 +3855,10 @@ void SkillUIManager::FlushSkillUiEvents()
 			break;
 		case SkillUiEventType::UnitOwnerChanged:
 		case SkillUiEventType::UnitLimboChanged:
+			if (!IsPanelUnit(event.Unit))
+			{
+				this->Cooldowns.EraseUnit(MakeUnitKey(event.Unit));
+			}
 			this->RefreshGlobalCandidatesForUnit(event.Unit);
 			this->GlobalTargetedRefresh = true;
 			this->LocalRefreshRequested = true;
