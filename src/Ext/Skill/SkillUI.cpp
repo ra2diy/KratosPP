@@ -2676,6 +2676,7 @@ void SkillUIManager::AddUnitToGroup(GroupRuntime& group, TechnoClass* unit)
 void SkillUIManager::RemoveUnitFromGroup(GroupRuntime& group, const UnitKey& unit)
 {
 	group.Members.erase(unit);
+	group.Cooldowns.EraseUnit(unit);
 	group.MemberOrder.erase(
 		std::remove(group.MemberOrder.begin(), group.MemberOrder.end(), unit),
 		group.MemberOrder.end());

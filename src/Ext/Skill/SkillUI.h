@@ -275,6 +275,7 @@ struct GroupRuntime
 	std::map<UnitKey, UnitContribution> Members{};
 	std::vector<UnitKey> MemberOrder{};
 	UnitKey Focus{};
+	CooldownHeap Cooldowns{};
 	std::vector<ButtonRuntime> Buttons{};
 	bool Dirty = true;
 	bool Dormant = false;
