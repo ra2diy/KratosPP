@@ -2768,8 +2768,10 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 		return false;
 	}
 	CommandSetData* base = sets.front();
+	const std::vector<TechnoClass*> carrierUnits =
+		panel.Global ? this->GetGlobalCarrierUnits() : std::vector<TechnoClass*>{};
 	const std::vector<TechnoClass*>& sourceUnits =
-		panel.Global ? this->GlobalUnits : units;
+		panel.Global ? carrierUnits : units;
 	std::vector<PanelSlotEntry> entries{};
 	int slot = 0;
 	std::vector<SkillStatus*> ownerStatuses{};
@@ -2958,8 +2960,10 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 	panel.Set = baseSet;
 	panel.Sets = sets;
 	panel.Subject = units.front();
+	const std::vector<TechnoClass*> carrierUnits =
+		panel.Global ? this->GetGlobalCarrierUnits() : std::vector<TechnoClass*>{};
 	const std::vector<TechnoClass*>& castUnits =
-		panel.Global ? this->GlobalUnits : units;
+		panel.Global ? carrierUnits : units;
 	if (panel.Global)
 	{
 		panel.Units.clear();
@@ -4200,7 +4204,7 @@ void SkillUIManager::Update()
 
 	if (globalRefresh)
 	{
-		this->RebuildGroupsForUnits(this->GlobalUnits, true);
+		this->RebuildGroupsForUnits(this->GetGlobalCarrierUnits(), true);
 	}
 	this->ApplyGroups(localRefresh || localApply, globalRefresh);
 }
