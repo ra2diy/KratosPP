@@ -5,6 +5,7 @@
 #include <vector>
 #include <list>
 #include <map>
+#include <set>
 #include <deque>
 #include <algorithm>
 #include <iterator>
@@ -117,6 +118,70 @@ struct UnitKey
 		return Ptr != nullptr;
 	}
 };
+
+struct CooldownHeapEntry
+{
+	uint64_t SkillId = 0;
+	UnitKey Unit{};
+	int Deadline = 0;
+
+	bool operator<(const CooldownHeapEntry& other) const
+	{
+		if (Deadline != other.Deadline)
+		{
+			return Deadline < other.Deadline;
+		}
+		if (SkillId != other.SkillId)
+		{
+			return SkillId < other.SkillId;
+		}
+		return Unit < other.Unit;
+	}
+};
+
+class CooldownHeap
+{
+public:
+	void Push(uint64_t skillId, const UnitKey& unit, int deadline)
+	{
+		Erase(skillId, unit);
+		CooldownHeapEntry entry{ skillId, unit, deadline };
+		Entries.insert(entry);
+		Deadlines[{ unit, skillId }] = deadline;
+	}
+
+	void Erase(uint64_t skillId, const UnitKey& unit)
+	{
+		auto known = Deadlines.find({ unit, skillId });
+		if (known == Deadlines.end())
+		{
+			return;
+		}
+		Entries.erase(CooldownHeapEntry{ skillId, unit, known->second });
+		Deadlines.erase(known);
+	}
+
+	const CooldownHeapEntry* Top() const
+	{
+		return Entries.empty() ? nullptr : &*Entries.begin();
+	}
+
+	void Clear()
+	{
+		Entries.clear();
+		Deadlines.clear();
+	}
+
+	bool Empty() const
+	{
+		return Entries.empty();
+	}
+
+private:
+	std::set<CooldownHeapEntry> Entries{};
+	std::map<std::pair<UnitKey, uint64_t>, int> Deadlines{};
+};
+
 
 enum class SkillUiEventType : uint8_t
 {
@@ -389,6 +454,7 @@ public:
 	std::deque<SkillUiEvent> SkillUiEvents{};
 	std::map<UnitKey, std::vector<std::string>> GlobalCarrierIndex{};
 	std::unordered_map<TechnoClass*, TechnoClass*> PlacedBuildingOwners{};
+	CooldownHeap Cooldowns{};
 	std::vector<std::string> ActiveOverrides{};
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsRegistered = false;
