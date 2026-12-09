@@ -2317,6 +2317,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	}
 	Debug::Log("[SkillRemove] begin unit=%p\n", unit);
 	SkillStatus::OnObjectRemoved(unit);
+	this->RemoveUnitFromLocalGroups(unit);
 	auto removeUnit = [&](std::vector<TechnoClass*>& units)
 	{
 		units.erase(std::remove(units.begin(), units.end(), unit), units.end());
@@ -2363,12 +2364,9 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 					&& event.Unit == unit;
 			}),
 		this->SkillUiEvents.end());
-	// Make the unit untracked first; next global refresh rebuilds Groups.
-	this->GlobalCarrierIndex.erase(MakeUnitKey(unit));
-	this->UnitCreationOrder.erase(MakeUnitKey(unit));
+	SkillUIManager::UnregisterGlobalUnit(unit);
 	this->Cooldowns.EraseUnit(MakeUnitKey(unit));
-	this->GlobalTargetedRefresh = true;
-	this->LocalRefreshRequested = true;
+	this->LocalApplyRequested = true;
 	removeUnit(this->SelectedUnits);
 	const bool hadTargetState = this->Targeting || this->PlacementMode;
 	removeUnit(this->TargetingPool);
@@ -4745,10 +4743,6 @@ void SkillUIManager::Update()
 		this->RebuildGroupsForUnits(panelUnits, false);
 	}
 
-	if (globalRefresh)
-	{
-		this->RebuildGroupsForUnits(this->GetGlobalCarrierUnits(), true);
-	}
 	this->ApplyGroups(localRefresh || localApply, globalRefresh);
 }
 
