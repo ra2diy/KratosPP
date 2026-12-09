@@ -1,4 +1,5 @@
-#include "AmmoTriggerEffect.h"`r`n#include <algorithm>
+#include "AmmoTriggerEffect.h"
+#include <algorithm>
 
 #include <Ext/Helper/Finder.h>
 #include <Ext/Helper/FLH.h>
