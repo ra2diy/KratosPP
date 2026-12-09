@@ -306,6 +306,7 @@ public:
 	virtual bool Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier) override;
 	const wchar_t* GetTooltipText();
 	void RefreshAvailability();
+	void EnsureIcon();
 	void ApplyContribution(TechnoClass* unit, const SkillContribution* newValue);
 	void RemoveContribution(TechnoClass* unit);
 	void RebuildAggregate();

@@ -1112,8 +1112,31 @@ SkillButton::SkillButton(int slot, int x, int y, int width, int height)
 	InstallSkillGadgetVtable(this, false);
 }
 
+void SkillButton::EnsureIcon()
+{
+	if (!this->Button)
+	{
+		return;
+	}
+	if (!this->Button->Icon.empty())
+	{
+		if (!this->Button->IconSHPLoaded)
+		{
+			this->Button->IconSHPLoaded = true;
+			this->Button->IconSHP = FileSystem::LoadSHPFile(this->Button->Icon.c_str());
+		}
+	}
+	else if (!this->Button->IconPCX.empty() && !this->Button->IconLoaded)
+	{
+		this->Button->IconLoaded = true;
+		PCX::Instance->LoadFile(this->Button->IconPCX.c_str());
+		this->Button->IconSurface = PCX::Instance->GetSurface(this->Button->IconPCX.c_str());
+	}
+}
+
 void SkillButton::RefreshAvailability()
 {
+	this->EnsureIcon();
 	this->UnitContributions.clear();
 	if (this->Button && this->Button->Action == CommandAction::CastSkill
 		&& this->Button->SkillId && !this->Units.empty())
@@ -1484,11 +1507,6 @@ bool SkillButton::Draw(bool forced)
 	surface->FillRect(&rect, Drawing::RGB_To_Int(32, 32, 32));
 	if (!this->Button->Icon.empty())
 	{
-		if (!this->Button->IconSHPLoaded)
-		{
-			this->Button->IconSHPLoaded = true;
-			this->Button->IconSHP = FileSystem::LoadSHPFile(this->Button->Icon.c_str());
-		}
 		if (this->Button->IconSHP)
 		{
 			Point2D location{ this->X, this->Y };
@@ -1501,12 +1519,6 @@ bool SkillButton::Draw(bool forced)
 	}
 	else if (!this->Button->IconPCX.empty())
 	{
-		if (!this->Button->IconLoaded)
-		{
-			this->Button->IconLoaded = true;
-			PCX::Instance->LoadFile(this->Button->IconPCX.c_str());
-			this->Button->IconSurface = PCX::Instance->GetSurface(this->Button->IconPCX.c_str());
-		}
 		if (this->Button->IconSurface)
 		{
 			RectangleStruct iconRect{ this->X, this->Y, this->Width, this->Height };
