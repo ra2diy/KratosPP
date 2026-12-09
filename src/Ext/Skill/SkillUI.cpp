@@ -837,6 +837,7 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	contribution.SkillId = skillId;
 	contribution.Visible = status->IsVisible(skillId);
 	contribution.CanCast = contribution.Visible && status->CanCast(skillId);
+	contribution.AutoCast = status->IsAutoCastEnabled(skillId);
 	contribution.Charges = runtime->ChargeCount;
 	contribution.CooldownRemain = std::max(0, runtime->Cooldown);
 	contribution.ChargeRemain = std::max(0, runtime->RechargeTimer);
@@ -1182,6 +1183,7 @@ void SkillButton::AddAggregateContribution(
 	this->Availability.TotalHeld += contribution.Held * sign;
 	this->Availability.TotalNoFunds += contribution.NoFunds * sign;
 	this->Availability.TotalReady += contribution.Ready * sign;
+	this->Availability.TotalAutoCast += contribution.AutoCast ? sign : 0;
 }
 
 void SkillButton::RecomputeAggregateFlags()
@@ -1452,31 +1454,13 @@ bool SkillButton::Draw(bool forced)
 
 	const bool cast = this->Button->Action == CommandAction::CastSkill;
 	const uint64_t skillId = this->Button->SkillId;
-	SkillStatus* status = nullptr;
-	SkillRuntime* runtime = nullptr;
 	SkillTypeData* skill = nullptr;
 
 	if (cast)
 	{
 		skill = SkillTypeRegistry::Get(skillId);
-		for (TechnoClass* unit : this->Units)
-		{
-			TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
-			SkillRuntime* unitRuntime = unitStatus ? unitStatus->GetRuntime(skillId) : nullptr;
-			if (unitStatus && unitRuntime && unitStatus->HasSkill(skillId))
-			{
-				status = unitStatus;
-				runtime = unitRuntime;
-				break;
-			}
-		}
-		if (!runtime || !skill || !status)
-		{
-			return false;
-		}
-
-		if (status->EvaluateAvailabilityRaw(skill) == SkillAvailability::Hide)
+		if (!skill || this->UnitContributions.empty()
+			|| !this->Availability.Visible)
 		{
 			return false;
 		}
@@ -1606,9 +1590,9 @@ bool SkillButton::Draw(bool forced)
 
 	RectangleStruct bounds = surface->GetRect();
 
-	if (cast && runtime->Cooldown > 0)
+	if (cast && clock.Remain > 0)
 	{
-		std::wstring cooldown = std::to_wstring(runtime->Cooldown);
+		std::wstring cooldown = std::to_wstring(clock.Remain);
 		Point2D cooldownPos{ this->X + 2, this->Y + this->Height - 14 };
 		surface->DrawText(cooldown.c_str(), &bounds, &cooldownPos,
 			Drawing::RGB_To_Int(255, 220, 120), 0,
@@ -1654,20 +1638,8 @@ bool SkillButton::Draw(bool forced)
 				TextPrintType::Point8 | TextPrintType::FullShadow);
 		}
 	}
-	bool autoCastOn = cast && skill && skill->AutoCast && runtime->AutoCastEnabled;
-	if (cast && skill && skill->AutoCast && !autoCastOn)
-	{
-		for (TechnoClass* unit : this->Units)
-		{
-			TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
-			if (unitStatus && unitStatus->IsAutoCastEnabled(skillId))
-			{
-				autoCastOn = true;
-				break;
-			}
-		}
-	}
+	bool autoCastOn = cast && skill && skill->AutoCast
+		&& aggregate && aggregate->TotalAutoCast > 0;
 	if (autoCastOn)
 	{
 		RectangleStruct dot{ this->X + 4, this->Y + this->Height - 8, 4, 4 };
