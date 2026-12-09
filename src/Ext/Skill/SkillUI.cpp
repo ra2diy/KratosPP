@@ -3565,39 +3565,7 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 	const UnitKey key = MakeUnitKey(unit);
 	this->GlobalCarrierIndex.erase(key);
 
-	for (auto it = this->Groups.begin(); it != this->Groups.end();)
-	{
-		GroupRuntime& group = it->second;
-		if (!group.Global || group.Members.find(key) == group.Members.end())
-		{
-			++it;
-			continue;
-		}
-		group.Members.erase(key);
-		for (ButtonRuntime& button : group.Buttons)
-		{
-			button.Contributions.erase(key);
-			button.Aggregate = BuildButtonAggregate(button, button.SkillId);
-		}
-		group.Cooldowns.EraseUnit(key);
-		group.MemberOrder.erase(
-			std::remove(group.MemberOrder.begin(), group.MemberOrder.end(), key),
-			group.MemberOrder.end());
-		if (group.Focus == key)
-		{
-			group.Focus = UnitKey{};
-		}
-		this->RecomputeGroupFocus(group);
-		group.Dirty = true;
-		if (group.Members.empty() && !this->GroupHasVisibleButton(group))
-		{
-			it = this->Groups.erase(it);
-		}
-		else
-		{
-			++it;
-		}
-	}
+	this->RemoveUnitFromGroupScope(unit, true);
 
 	if (IsPanelUnit(unit))
 	{
@@ -3760,7 +3728,7 @@ static std::vector<SkillPanel*> DisplayablePanels()
 	return active;
 }
 
-void SkillUIManager::RemoveUnitFromLocalGroups(TechnoClass* unit)
+void SkillUIManager::RemoveUnitFromGroupScope(TechnoClass* unit, bool global)
 {
 	if (!unit)
 	{
@@ -3770,7 +3738,7 @@ void SkillUIManager::RemoveUnitFromLocalGroups(TechnoClass* unit)
 	for (auto it = this->Groups.begin(); it != this->Groups.end();)
 	{
 		GroupRuntime& group = it->second;
-		if (group.Global || group.Members.find(key) == group.Members.end())
+		if (group.Global != global || group.Members.find(key) == group.Members.end())
 		{
 			++it;
 			continue;
@@ -3800,6 +3768,11 @@ void SkillUIManager::RemoveUnitFromLocalGroups(TechnoClass* unit)
 			++it;
 		}
 	}
+}
+
+void SkillUIManager::RemoveUnitFromLocalGroups(TechnoClass* unit)
+{
+	this->RemoveUnitFromGroupScope(unit, false);
 }
 
 void SkillUIManager::ApplyLocalSelectionDelta(
