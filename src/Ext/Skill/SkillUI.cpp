@@ -1132,12 +1132,11 @@ void SkillUIManager::SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId
 		}
 		if (value)
 		{
-			member->second = *value;
+			member->second.Contributions[skillId] = *value;
 		}
 		else
 		{
-			member->second = UnitContribution{};
-			member->second.Unit = key;
+			member->second.Contributions.erase(skillId);
 		}
 		for (ButtonRuntime& button : group.Buttons)
 		{
@@ -1194,13 +1193,35 @@ void SkillButton::EnsureIcon()
 	}
 }
 
+bool SkillButton::HasOtherButtonContribution(TechnoClass* unit) const
+{
+	if (!unit || !this->Button || !this->Panel)
+	{
+		return false;
+	}
+	for (SkillButton* button : this->Panel->Buttons)
+	{
+		if (!button || button == this || !button->Button)
+		{
+			continue;
+		}
+		if (button->Button->SkillId == this->Button->SkillId
+			&& std::find(button->Units.begin(), button->Units.end(), unit)
+				!= button->Units.end())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void SkillButton::RefreshAvailability()
 {
 	this->EnsureIcon();
 	for (const auto& [unit, contribution] : this->UnitContributions)
 	{
 		(void)contribution;
-		if (this->Button)
+		if (this->Button && !this->HasOtherButtonContribution(unit))
 		{
 			SkillUIManager::Instance.SyncRuntimeContribution(unit,
 				this->Button->SkillId, nullptr);
@@ -1430,8 +1451,16 @@ void SkillButton::ApplyContribution(TechnoClass* unit,
 		this->UnitContributions[unit] = *newValue;
 		this->AddAggregateContribution(*newValue, 1);
 	}
-	SkillUIManager::Instance.SyncRuntimeContribution(unit, this->Button->SkillId,
-		newValue ? &this->UnitContributions[unit] : nullptr);
+	if (newValue)
+	{
+		SkillUIManager::Instance.SyncRuntimeContribution(unit, this->Button->SkillId,
+			&this->UnitContributions[unit]);
+	}
+	else if (!this->HasOtherButtonContribution(unit))
+	{
+		SkillUIManager::Instance.SyncRuntimeContribution(unit, this->Button->SkillId,
+			nullptr);
+	}
 	if (this->UnitContributions.empty())
 	{
 		this->AvailabilityValid = false;
@@ -1455,7 +1484,7 @@ void SkillButton::RemoveContribution(TechnoClass* unit)
 		this->AddAggregateContribution(old->second, -1);
 		this->UnitContributions.erase(old);
 	}
-	if (this->Button)
+	if (this->Button && !this->HasOtherButtonContribution(unit))
 	{
 		SkillUIManager::Instance.SyncRuntimeContribution(unit,
 			this->Button->SkillId, nullptr);
@@ -2723,9 +2752,9 @@ void SkillUIManager::AddUnitToGroup(GroupRuntime& group, TechnoClass* unit)
 	}
 	if (group.Members.find(key) == group.Members.end())
 	{
-		UnitContribution contribution{};
-		contribution.Unit = key;
-		group.Members.emplace(key, contribution);
+		UnitRuntime runtime{};
+		runtime.Unit = key;
+		group.Members.emplace(key, std::move(runtime));
 		if (std::find(group.MemberOrder.begin(), group.MemberOrder.end(), key)
 			== group.MemberOrder.end())
 		{
@@ -3776,11 +3805,18 @@ bool SkillUIManager::ValidateGroups() const
 		{
 			return false;
 		}
-		for (const auto& [key, contribution] : group.Members)
+		for (const auto& [key, runtime] : group.Members)
 		{
-			if (!key.Ptr || contribution.Unit != key)
+			if (!key.Ptr || runtime.Unit != key)
 			{
 				return false;
+			}
+			for (const auto& [skillId, contribution] : runtime.Contributions)
+			{
+				if (contribution.Unit != key || contribution.SkillId != skillId)
+				{
+					return false;
+				}
 			}
 		}
 		for (const ButtonRuntime& button : group.Buttons)

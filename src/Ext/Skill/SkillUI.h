@@ -283,13 +283,19 @@ struct ButtonRuntime
 	bool Dirty = true;
 };
 
+struct UnitRuntime
+{
+	UnitKey Unit{};
+	std::map<uint64_t, UnitContribution> Contributions{};
+};
+
 struct GroupRuntime
 {
 	GroupPreset* Preset = nullptr;
 	std::vector<CommandSetData*> Sets{};
 	bool Global = false;
 	bool Attached = false;
-	std::map<UnitKey, UnitContribution> Members{};
+	std::map<UnitKey, UnitRuntime> Members{};
 	std::vector<UnitKey> MemberOrder{};
 	UnitKey Focus{};
 	CooldownHeap Cooldowns{};
@@ -311,6 +317,7 @@ public:
 	const wchar_t* GetTooltipText();
 	void RefreshAvailability();
 	void EnsureIcon();
+	bool HasOtherButtonContribution(TechnoClass* unit) const;
 	void ApplyContribution(TechnoClass* unit, const SkillContribution* newValue);
 	void RemoveContribution(TechnoClass* unit);
 	void RebuildAggregate();
