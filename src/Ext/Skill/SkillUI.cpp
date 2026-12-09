@@ -2832,6 +2832,43 @@ void SkillUIManager::RecomputeGroupFocus(GroupRuntime& group)
 	}
 }
 
+void SkillUIManager::SortGroupSets(GroupRuntime& group)
+{
+	if (!group.Preset)
+	{
+		return;
+	}
+	std::vector<CommandSetData*> sorted{};
+	sorted.reserve(group.Sets.size());
+	auto append = [&](const CommandSetData* set)
+	{
+		if (!set)
+		{
+			return;
+		}
+		CommandSetData* mutableSet = const_cast<CommandSetData*>(set);
+		if (std::find(group.Sets.begin(), group.Sets.end(), mutableSet)
+			!= group.Sets.end()
+			&& std::find(sorted.begin(), sorted.end(), mutableSet) == sorted.end())
+		{
+			sorted.push_back(mutableSet);
+		}
+	};
+	append(group.Preset->BaseSet);
+	for (const CommandSetData* set : group.Preset->AddSets)
+	{
+		append(set);
+	}
+	for (CommandSetData* set : group.Sets)
+	{
+		if (std::find(sorted.begin(), sorted.end(), set) == sorted.end())
+		{
+			sorted.push_back(set);
+		}
+	}
+	group.Sets = std::move(sorted);
+}
+
 void SkillUIManager::RebuildGroupPresets()
 {
 	this->GroupPresets.clear();
@@ -2851,7 +2888,7 @@ void SkillUIManager::RebuildGroupPresets()
 		if (!exists)
 		{
 			group.Buttons.push_back(ButtonPreset{
-				button->SkillId, button, set, slot });
+				button->SkillId, button, set, {}, slot });
 		}
 	};
 
@@ -2883,9 +2920,23 @@ void SkillUIManager::RebuildGroupPresets()
 		}
 		for (const auto& [slot, ids] : set->SlotButtons)
 		{
-			for (const std::string& buttonId : ids)
+			if (ids.empty())
 			{
-				addButton(group, set, buttonId, slot);
+				continue;
+			}
+			const bool exists = std::any_of(group.Buttons.begin(), group.Buttons.end(),
+				[&](const ButtonPreset& entry)
+				{
+					return entry.Set == set && entry.Slot == slot
+						&& !entry.ChoiceIds.empty();
+				});
+			if (!exists)
+			{
+				ButtonPreset preset{};
+				preset.Set = set;
+				preset.ChoiceIds = ids;
+				preset.Slot = slot;
+				group.Buttons.push_back(std::move(preset));
 			}
 		}
 	}
@@ -2899,7 +2950,17 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 	{
 		return false;
 	}
+	const GroupPreset* preset = nullptr;
+	auto presetIt = this->GroupPresets.find(panel.Group);
+	if (presetIt != this->GroupPresets.end())
+	{
+		preset = &presetIt->second;
+	}
 	CommandSetData* base = sets.front();
+	if (preset && preset->BaseSet)
+	{
+		base = const_cast<CommandSetData*>(preset->BaseSet);
+	}
 	const std::vector<TechnoClass*> carrierUnits =
 		panel.Global ? this->GetGlobalCarrierUnits() : std::vector<TechnoClass*>{};
 	const std::vector<TechnoClass*>& sourceUnits =
@@ -2929,42 +2990,82 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 		}
 	};
 
-	for (CommandSetData* set : sets)
+	if (preset && !preset->Buttons.empty())
 	{
-		if (!set)
+		for (const ButtonPreset& entry : preset->Buttons)
 		{
-			continue;
-		}
-		if (!set->SlotButtons.empty())
-		{
-			for (const auto& [slotNumber, ids] : set->SlotButtons)
+			CommandButtonData* button = entry.Button;
+			if (!button && !entry.ChoiceIds.empty())
 			{
 				for (SkillStatus* ownerStatus : ownerStatuses)
 				{
-					CommandButtonData* button = PickSlotButton(ids, ownerStatus, true);
+					button = PickSlotButton(entry.ChoiceIds, ownerStatus, true);
 					if (button)
 					{
-						add(set, button);
 						break;
 					}
 				}
 			}
-		}
-		else
-		{
-			for (const std::string& id : set->Buttons)
+			if (!button)
 			{
-				CommandButtonData* button = CommandSetRegistry::GetButton(id);
-				if (!button)
+				continue;
+			}
+			bool visible = false;
+			for (SkillStatus* ownerStatus : ownerStatuses)
+			{
+				if (IsCommandButtonVisible(button, ownerStatus, true))
 				{
-					continue;
+					visible = true;
+					break;
 				}
-				for (SkillStatus* ownerStatus : ownerStatuses)
+			}
+			if (visible && slot < this->MaxSlots)
+			{
+				CommandSetData* set = const_cast<CommandSetData*>(
+					entry.Set ? entry.Set : preset->BaseSet);
+				entries.push_back(PanelSlotEntry{ button, set, entry.Slot, nullptr });
+			}
+		}
+	}
+	else
+	{
+		for (CommandSetData* set : sets)
+		{
+			if (!set)
+			{
+				continue;
+			}
+			if (!set->SlotButtons.empty())
+			{
+				for (const auto& [slotNumber, ids] : set->SlotButtons)
 				{
-					if (IsCommandButtonVisible(button, ownerStatus, true))
+					for (SkillStatus* ownerStatus : ownerStatuses)
 					{
-						add(set, button);
-						break;
+						CommandButtonData* button = PickSlotButton(ids, ownerStatus, true);
+						if (button)
+						{
+							add(set, button);
+							break;
+						}
+					}
+				}
+			}
+			else
+			{
+				for (const std::string& id : set->Buttons)
+				{
+					CommandButtonData* button = CommandSetRegistry::GetButton(id);
+					if (!button)
+					{
+						continue;
+					}
+					for (SkillStatus* ownerStatus : ownerStatuses)
+					{
+						if (IsCommandButtonVisible(button, ownerStatus, true))
+						{
+							add(set, button);
+							break;
+						}
 					}
 				}
 			}
@@ -3651,6 +3752,13 @@ void SkillUIManager::RebuildGroupsForUnits(
 		}
 	}
 
+	for (auto& [groupId, group] : this->Groups)
+	{
+		if (group.Global == global)
+		{
+			this->SortGroupSets(group);
+		}
+	}
 	for (auto& [groupId, group] : this->Groups)
 	{
 		auto previous = previousFocus.find(groupId);

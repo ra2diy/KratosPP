@@ -242,6 +242,7 @@ struct ButtonPreset
 	uint64_t SkillId = 0;
 	CommandButtonData* Button = nullptr;
 	const CommandSetData* Set = nullptr;
+	std::vector<std::string> ChoiceIds{};
 	int Slot = 0;
 };
 
@@ -397,6 +398,7 @@ public:
 	void AddUnitToGroup(GroupRuntime& group, TechnoClass* unit);
 	void RemoveUnitFromGroup(GroupRuntime& group, const UnitKey& unit);
 	void RecomputeGroupFocus(GroupRuntime& group);
+	void SortGroupSets(GroupRuntime& group);
 	static UnitKey MakeUnitKey(TechnoClass* unit);
 	void EnsureGlobalCarrierIndex();
 	void RefreshGlobalCandidatesForUnit(TechnoClass* unit);
