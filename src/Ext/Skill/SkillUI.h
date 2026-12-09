@@ -205,6 +205,8 @@ public:
 	void ApplyContribution(TechnoClass* unit, const SkillContribution* newValue);
 	void RemoveContribution(TechnoClass* unit);
 	void RebuildAggregate();
+	void AddAggregateContribution(const SkillContribution& contribution, int sign);
+	void RecomputeAggregateFlags();
 	SkillClockState ComputeClock(const SkillAggregate* aggregate,
 		const SkillTypeData* skill) const;
 
@@ -222,6 +224,8 @@ public:
 	SkillAggregate Availability{};
 	bool AvailabilityValid = false;
 	std::unordered_map<TechnoClass*, SkillContribution> UnitContributions{};
+	int VisibleContributionCount = 0;
+	int CastableContributionCount = 0;
 };
 
 struct SkillPanel;

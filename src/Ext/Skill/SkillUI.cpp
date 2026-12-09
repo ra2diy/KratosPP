@@ -1108,20 +1108,75 @@ void SkillButton::RefreshAvailability()
 	this->RebuildAggregate();
 }
 
+void SkillButton::AddAggregateContribution(
+	const SkillContribution& contribution, int sign)
+{
+	if (sign == 0)
+	{
+		return;
+	}
+	this->VisibleContributionCount += contribution.Visible ? sign : 0;
+	this->CastableContributionCount += contribution.CanCast ? sign : 0;
+	if (contribution.Visible && contribution.Unit
+		&& contribution.Unit->IsAlive && !contribution.Unit->InLimbo)
+	{
+		this->Availability.TotalCharges += contribution.Charges * sign;
+	}
+	const int inFlight = (contribution.Active > 0 || contribution.Held > 0
+		|| contribution.NoFunds > 0) ? 1 : 0;
+	this->Availability.TotalOrders += (contribution.Orders + inFlight) * sign;
+	this->Availability.TotalActive += contribution.Active * sign;
+	this->Availability.TotalHeld += contribution.Held * sign;
+	this->Availability.TotalNoFunds += contribution.NoFunds * sign;
+	this->Availability.TotalReady += contribution.Ready * sign;
+}
+
+void SkillButton::RecomputeAggregateFlags()
+{
+	this->Availability.Visible = this->VisibleContributionCount > 0;
+	this->Availability.CanCast = this->CastableContributionCount > 0;
+	if (this->Availability.TotalHeld > 0)
+	{
+		this->Availability.ProdState = SkillProductionState::OnHoldManual;
+	}
+	else if (this->Availability.TotalActive > 0)
+	{
+		this->Availability.ProdState = SkillProductionState::Producing;
+	}
+	else if (this->Availability.TotalNoFunds > 0)
+	{
+		this->Availability.ProdState = SkillProductionState::OnHoldNoFunds;
+	}
+	else if (this->Availability.TotalReady > 0)
+	{
+		this->Availability.ProdState = SkillProductionState::Ready;
+	}
+	else
+	{
+		this->Availability.ProdState = SkillProductionState::Idle;
+	}
+	this->AvailabilityValid = true;
+	this->CastDisabled = !this->Availability.CanCast;
+}
+
 void SkillButton::RebuildAggregate()
 {
+	this->VisibleContributionCount = 0;
+	this->CastableContributionCount = 0;
+	this->Availability = SkillAggregate{};
 	if (!this->Button || this->Button->Action != CommandAction::CastSkill
 		|| !this->Button->SkillId || this->Units.empty())
 	{
-		this->Availability = SkillAggregate{};
 		this->AvailabilityValid = false;
 		this->CastDisabled = false;
 		return;
 	}
-	this->Availability = SkillUIManager::Instance.BuildAggregateFromContributions(
-		this->UnitContributions, this->Button->SkillId);
-	this->AvailabilityValid = true;
-	this->CastDisabled = !this->Availability.CanCast;
+	for (const auto& [unit, contribution] : this->UnitContributions)
+	{
+		(void)unit;
+		this->AddAggregateContribution(contribution, 1);
+	}
+	this->RecomputeAggregateFlags();
 }
 
 SkillClockState SkillButton::ComputeClock(
@@ -1239,15 +1294,26 @@ void SkillButton::ApplyContribution(TechnoClass* unit,
 	{
 		return;
 	}
+	auto old = this->UnitContributions.find(unit);
+	if (old != this->UnitContributions.end())
+	{
+		this->AddAggregateContribution(old->second, -1);
+		this->UnitContributions.erase(old);
+	}
 	if (newValue)
 	{
 		this->UnitContributions[unit] = *newValue;
+		this->AddAggregateContribution(*newValue, 1);
+	}
+	if (this->UnitContributions.empty())
+	{
+		this->AvailabilityValid = false;
+		this->CastDisabled = false;
 	}
 	else
 	{
-		this->UnitContributions.erase(unit);
+		this->RecomputeAggregateFlags();
 	}
-	this->RebuildAggregate();
 }
 
 void SkillButton::RemoveContribution(TechnoClass* unit)
@@ -1256,8 +1322,21 @@ void SkillButton::RemoveContribution(TechnoClass* unit)
 	{
 		return;
 	}
-	this->UnitContributions.erase(unit);
-	this->RebuildAggregate();
+	auto old = this->UnitContributions.find(unit);
+	if (old != this->UnitContributions.end())
+	{
+		this->AddAggregateContribution(old->second, -1);
+		this->UnitContributions.erase(old);
+	}
+	if (this->UnitContributions.empty())
+	{
+		this->AvailabilityValid = false;
+		this->CastDisabled = false;
+	}
+	else
+	{
+		this->RecomputeAggregateFlags();
+	}
 }
 
 static SHPStruct* GetPanelCloak(CommandSetData* set)
