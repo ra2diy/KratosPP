@@ -940,14 +940,31 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 	SkillContribution contribution = BuildContribution(unit, status, skillId, runtime, data);
 
 	const UnitKey unitKey = MakeUnitKey(unit);
+	const int deadline = static_cast<int>(Unsorted::CurrentFrame.get())
+		+ runtime->Cooldown;
 	if (runtime->Cooldown > 0)
 	{
-		SkillUIManager::Instance.Cooldowns.Push(skillId, unitKey,
-			static_cast<int>(Unsorted::CurrentFrame.get()) + runtime->Cooldown);
+		SkillUIManager::Instance.Cooldowns.Push(skillId, unitKey, deadline);
 	}
 	else
 	{
 		SkillUIManager::Instance.Cooldowns.Erase(skillId, unitKey);
+	}
+	for (auto& [groupId, group] : SkillUIManager::Instance.Groups)
+	{
+		(void)groupId;
+		if (group.Members.find(unitKey) == group.Members.end())
+		{
+			continue;
+		}
+		if (runtime->Cooldown > 0)
+		{
+			group.Cooldowns.Push(skillId, unitKey, deadline);
+		}
+		else
+		{
+			group.Cooldowns.Erase(skillId, unitKey);
+		}
 	}
 
 	if (structural)
@@ -1247,6 +1264,20 @@ SkillClockState SkillButton::ComputeClock(
 
 	int maxCharge = -1;
 	int maxCooldown = -1;
+	if (this->Panel && !this->Panel->Group.empty())
+	{
+		auto group = SkillUIManager::Instance.Groups.find(this->Panel->Group);
+		if (group != SkillUIManager::Instance.Groups.end())
+		{
+			const CooldownHeapEntry* top =
+				group->second.Cooldowns.TopForSkill(this->Button->SkillId);
+			if (top)
+			{
+				maxCooldown = std::max(0,
+					top->Deadline - static_cast<int>(Unsorted::CurrentFrame.get()));
+			}
+		}
+	}
 	for (TechnoClass* unit : this->Units)
 	{
 		TechnoExt::ExtData* unitExt = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
@@ -1260,10 +1291,6 @@ SkillClockState SkillButton::ComputeClock(
 			&& unitRuntime->ChargeCount < skill->MaxCharges)
 		{
 			maxCharge = std::max(maxCharge, std::max(0, unitRuntime->RechargeTimer));
-		}
-		if (unitRuntime->Cooldown > 0)
-		{
-			maxCooldown = std::max(maxCooldown, std::max(0, unitRuntime->Cooldown));
 		}
 	}
 	if (maxCharge > 0 && maxCooldown > 0)
@@ -2669,6 +2696,20 @@ void SkillUIManager::AddUnitToGroup(GroupRuntime& group, TechnoClass* unit)
 	if (!group.Focus.IsValid())
 	{
 		group.Focus = key;
+	}
+
+	TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (status)
+	{
+		for (const auto& [skillId, runtime] : status->GetRuntimes())
+		{
+			if (runtime.Cooldown > 0)
+			{
+				group.Cooldowns.Push(skillId, key,
+					static_cast<int>(Unsorted::CurrentFrame.get()) + runtime.Cooldown);
+			}
+		}
 	}
 	group.Dirty = true;
 }

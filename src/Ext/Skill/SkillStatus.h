@@ -146,6 +146,7 @@ public:
 	SkillAvailability PublishAvailability(const SkillTypeData* data);
 	void PublishAllAvailability();
 	SkillRuntime* GetRuntime(uint64_t skillId);
+	const std::map<uint64_t, SkillRuntime>& GetRuntimes() const;
 	bool GrantSkill(const std::string& skill);
 	bool GrantCommandSet(const std::string& commandSet);
 	bool RevokeCommandSet(const std::string& commandSet);

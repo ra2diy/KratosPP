@@ -2225,6 +2225,11 @@ SkillRuntime* SkillStatus::GetRuntime(uint64_t skillId)
 	return it == this->Runtimes.end() ? nullptr : &it->second;
 }
 
+const std::map<uint64_t, SkillRuntime>& SkillStatus::GetRuntimes() const
+{
+	return this->Runtimes;
+}
+
 AttachEffect* SkillStatus::GetAE()
 {
 	return GetAEManager<TechnoExt>(this->pTechno);

@@ -166,6 +166,18 @@ public:
 		return Entries.empty() ? nullptr : &*Entries.begin();
 	}
 
+	const CooldownHeapEntry* TopForSkill(uint64_t skillId) const
+	{
+		for (const CooldownHeapEntry& entry : Entries)
+		{
+			if (entry.SkillId == skillId)
+			{
+				return &entry;
+			}
+		}
+		return nullptr;
+	}
+
 	void EraseUnit(const UnitKey& unit)
 	{
 		for (auto it = Deadlines.begin(); it != Deadlines.end();)
