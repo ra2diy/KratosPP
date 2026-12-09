@@ -3354,22 +3354,7 @@ void SkillUIManager::RefreshLocalCandidatesForUnit(TechnoClass* unit)
 	{
 		return;
 	}
-	this->FocusedGroup.clear();
-	this->FocusedPriority = 0;
-	for (auto it = this->LocalCandidates.begin(); it != this->LocalCandidates.end();)
-	{
-		it->Units.erase(std::remove(it->Units.begin(), it->Units.end(), unit), it->Units.end());
-		it = it->Units.empty() ? this->LocalCandidates.erase(it) : std::next(it);
-	}
-	this->CollectCandidates({ unit }, false, this->LocalCandidates);
-	for (const std::string& id : this->ActiveOverrides)
-	{
-		CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
-		if (set && !set->IsGlobal)
-		{
-			this->AddCandidate(this->LocalCandidates, set, { unit }, false);
-		}
-	}
+	this->RebuildGroupsForUnits(this->SelectedUnits, false);
 	this->LocalApplyRequested = true;
 }
 
@@ -4367,24 +4352,14 @@ void SkillUIManager::Update()
 		this->Subject = panelUnits.empty()
 			? (this->SelectedUnits.empty() ? nullptr : this->SelectedUnits.front())
 			: panelUnits.front();
-		this->LocalCandidates.clear();
-		this->CollectCandidates(panelUnits, false, this->LocalCandidates);
-		for (const std::string& id : this->ActiveOverrides)
-		{
-			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
-			if (set && !set->IsGlobal)
-			{
-				this->AddCandidate(this->LocalCandidates, set, panelUnits, false);
-			}
-		}
+		this->RebuildGroupsForUnits(panelUnits, false);
 	}
 
-	std::vector<PanelCandidate> candidates = this->LocalCandidates;
-	for (const PanelCandidate& candidate : this->GlobalCandidates)
+	if (globalRefresh)
 	{
-		candidates.push_back(candidate);
+		this->RebuildGroupsForUnits(this->GlobalUnits, true);
 	}
-	this->ApplyCandidates(candidates, localRefresh || localApply, globalRefresh);
+	this->ApplyGroups(localRefresh || localApply, globalRefresh);
 }
 
 void SkillUIManager::OnButtonClick(SkillButton* button)
