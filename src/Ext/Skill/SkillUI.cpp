@@ -1538,8 +1538,8 @@ static SHPStruct* GetPanelDarken(CommandSetData* set)
 bool SkillButton::Draw(bool forced)
 {
 	if (this->Panel && !this->Panel->Global
-		&& !SkillUIManager::Instance.FocusedGroup.empty()
-		&& this->Panel->Group != SkillUIManager::Instance.FocusedGroup)
+		&& !SkillUIManager::Instance.DisplayedGroup.empty()
+		&& this->Panel->Group != SkillUIManager::Instance.DisplayedGroup)
 	{
 		return false;
 	}
@@ -1836,8 +1836,8 @@ void SkillButton::OnMouseLeave()
 bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 {
 	if (this->Panel && !this->Panel->Global
-		&& !SkillUIManager::Instance.FocusedGroup.empty()
-		&& this->Panel->Group != SkillUIManager::Instance.FocusedGroup)
+		&& !SkillUIManager::Instance.DisplayedGroup.empty()
+		&& this->Panel->Group != SkillUIManager::Instance.DisplayedGroup)
 	{
 		return false;
 	}
@@ -1901,8 +1901,8 @@ namespace
 bool SkillBar::Draw(bool forced)
 {
 	if (this->Panel && !this->Panel->Global
-		&& !SkillUIManager::Instance.FocusedGroup.empty()
-		&& this->Panel->Group != SkillUIManager::Instance.FocusedGroup)
+		&& !SkillUIManager::Instance.DisplayedGroup.empty()
+		&& this->Panel->Group != SkillUIManager::Instance.DisplayedGroup)
 	{
 		return false;
 	}
@@ -2232,9 +2232,8 @@ void SkillUIManager::InitClear()
 	this->LocalRefreshRequested = false;
 	this->LocalApplyRequested = false;
 	this->GlobalSetsRegistered = false;
-	this->FocusedGroup.clear();
-	this->FocusedPriority = 0;
-	this->FocusCycleRequested = false;
+	this->DisplayedGroup.clear();
+	this->DisplayCycleRequested = false;
 	this->Visible = false;
 	this->Subject = nullptr;
 	this->SelectedUnits.clear();
@@ -3655,7 +3654,7 @@ static int PanelGroupCreationOrder(const SkillPanel* panel)
 		: static_cast<int>(std::distance(order.begin(), it));
 }
 
-static std::vector<SkillPanel*> FocusPanels()
+static std::vector<SkillPanel*> DisplayablePanels()
 {
 	std::vector<SkillPanel*> active{};
 	for (SkillPanel& panel : SkillUIManager::Instance.Panels)
@@ -3963,7 +3962,7 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
 	{
 		++this->GroupInvariantFailures;
 	}
-	this->EnsureFocus();
+	this->EnsureDisplayedGroup();
 	this->RebuildActivePanels();
 }
 
@@ -4013,53 +4012,36 @@ bool SkillUIManager::ValidateGroups() const
 	return true;
 }
 
-void SkillUIManager::EnsureFocus()
+void SkillUIManager::EnsureDisplayedGroup()
 {
-	const std::vector<SkillPanel*> active = FocusPanels();
+	const std::vector<SkillPanel*> active = DisplayablePanels();
 	if (active.empty())
 	{
-		this->FocusedGroup.clear();
-		this->FocusedPriority = 0;
+		this->DisplayedGroup.clear();
 		return;
 	}
 	for (SkillPanel* panel : active)
 	{
-		if (panel->Group == this->FocusedGroup)
+		if (panel->Group == this->DisplayedGroup)
 		{
-			this->FocusedPriority = PanelGroupPriority(panel);
 			return;
 		}
 	}
-	SkillPanel* next = nullptr;
-	for (SkillPanel* panel : active)
-	{
-		if (PanelGroupPriority(panel) < this->FocusedPriority)
-		{
-			next = panel;
-			break;
-		}
-	}
-	if (!next)
-	{
-		next = active.front();
-	}
-	this->FocusedGroup = next->Group;
-	this->FocusedPriority = PanelGroupPriority(next);
+	this->DisplayedGroup = active.front()->Group;
 }
 
-void SkillUIManager::CycleFocus()
+void SkillUIManager::CycleDisplayedGroup()
 {
-	const std::vector<SkillPanel*> active = FocusPanels();
+	const std::vector<SkillPanel*> active = DisplayablePanels();
 	if (active.empty())
 	{
-		this->FocusedGroup.clear();
-		this->FocusedPriority = 0;
+		this->DisplayedGroup.clear();
 		return;
 	}
 	size_t current = active.size();
 	for (size_t i = 0; i < active.size(); ++i)
 	{
-		if (active[i]->Group == this->FocusedGroup)
+		if (active[i]->Group == this->DisplayedGroup)
 		{
 			current = i;
 			break;
@@ -4067,12 +4049,11 @@ void SkillUIManager::CycleFocus()
 	}
 	if (current == active.size())
 	{
-		this->EnsureFocus();
+		this->EnsureDisplayedGroup();
 		return;
 	}
 	const size_t next = (current + 1) % active.size();
-	this->FocusedGroup = active[next]->Group;
-	this->FocusedPriority = PanelGroupPriority(active[next]);
+	this->DisplayedGroup = active[next]->Group;
 }
 
 void SkillUIManager::RebuildActivePanels()
@@ -4124,7 +4105,7 @@ void SkillUIManager::RebuildActivePanels()
 	for (SkillPanel& panel : this->Panels)
 	{
 		const bool active = panel.Global
-			|| (!this->FocusedGroup.empty() && panel.Group == this->FocusedGroup);
+			|| (!this->DisplayedGroup.empty() && panel.Group == this->DisplayedGroup);
 		if (!active || !panel.Set || !panel.Bar || panel.Buttons.empty())
 		{
 			deactivate(panel);
@@ -4271,9 +4252,8 @@ void SkillUIManager::ApplySelectionFromEngine()
 	}
 	else
 	{
-		this->FocusedGroup.clear();
-		this->FocusedPriority = 0;
-		this->ActiveOverrides.clear();
+		this->DisplayedGroup.clear();
+				this->ActiveOverrides.clear();
 		if (this->Targeting || this->PlacementMode)
 		{
 			this->CancelTargetingAndPending();
@@ -4481,7 +4461,7 @@ void SkillUIManager::Update()
 	const bool focusDown = (GetAsyncKeyState(this->FocusKey) & 0x8000) != 0;
 	if (focusDown && !focusWasDown)
 	{
-		this->FocusCycleRequested = true;
+		this->DisplayCycleRequested = true;
 	}
 	focusWasDown = focusDown;
 
@@ -4489,18 +4469,18 @@ void SkillUIManager::Update()
 	this->LocalRefreshRequested = false;
 	const bool localApply = this->LocalApplyRequested;
 	this->LocalApplyRequested = false;
-	if (!localRefresh && !localApply && !globalRefresh && !this->FocusCycleRequested)
+	if (!localRefresh && !localApply && !globalRefresh && !this->DisplayCycleRequested)
 	{
 		return;
 	}
-	if (this->FocusCycleRequested && !localRefresh && !globalRefresh)
+	if (this->DisplayCycleRequested && !localRefresh && !globalRefresh)
 	{
-		this->CycleFocus();
-		this->FocusCycleRequested = false;
+		this->CycleDisplayedGroup();
+		this->DisplayCycleRequested = false;
 		this->RebuildActivePanels();
 		for (const SkillPanel& panel : this->Panels)
 		{
-			if (panel.Group == this->FocusedGroup && panel.Subject)
+			if (panel.Group == this->DisplayedGroup && panel.Subject)
 			{
 				this->Subject = panel.Subject;
 				break;
@@ -4508,7 +4488,7 @@ void SkillUIManager::Update()
 		}
 		return;
 	}
-	if (this->FocusCycleRequested)
+	if (this->DisplayCycleRequested)
 	{
 		this->LocalRefreshRequested = true;
 	}

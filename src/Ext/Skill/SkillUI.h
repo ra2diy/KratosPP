@@ -419,8 +419,8 @@ public:
 	bool ValidateGroups() const;
 	void RefreshLocalCandidatesForUnit(TechnoClass* unit);
 	void RebuildActivePanels();
-	void EnsureFocus();
-	void CycleFocus();
+	void EnsureDisplayedGroup();
+	void CycleDisplayedGroup();
 	void ReleasePanelButtons(SkillPanel& panel);
 	void RegisterButton(SkillButton* button);
 	void UnregisterButton(SkillButton* button);
@@ -500,9 +500,8 @@ public:
 	bool GlobalTargetedRefresh = false;
 	bool LocalRefreshRequested = false;
 	bool LocalApplyRequested = false;
-	bool FocusCycleRequested = false;
-	std::string FocusedGroup{};
-	int FocusedPriority = 0;
+	bool DisplayCycleRequested = false;
+	std::string DisplayedGroup{};
 	int FocusKey = 0xC0;
 	TechnoClass* LastSelectedSubject = nullptr;
 	int LastSelectedCount = -1;
