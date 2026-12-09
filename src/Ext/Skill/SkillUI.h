@@ -241,6 +241,7 @@ struct ButtonPreset
 {
 	uint64_t SkillId = 0;
 	CommandButtonData* Button = nullptr;
+	const CommandSetData* Set = nullptr;
 	int Slot = 0;
 };
 
@@ -249,6 +250,8 @@ struct GroupPreset
 	std::string GroupId{};
 	int Priority = 0;
 	bool IsGlobal = false;
+	const CommandSetData* BaseSet = nullptr;
+	std::vector<const CommandSetData*> AddSets{};
 	std::vector<ButtonPreset> Buttons{};
 };
 

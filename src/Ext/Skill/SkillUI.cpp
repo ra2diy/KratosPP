@@ -2838,7 +2838,8 @@ void SkillUIManager::RebuildGroupPresets()
 	this->GroupCreationOrder.clear();
 	this->Groups.clear();
 
-	auto addButton = [&](GroupPreset& group, const std::string& buttonId, int slot)
+	auto addButton = [&](GroupPreset& group, const CommandSetData* set,
+		const std::string& buttonId, int slot)
 	{
 		CommandButtonData* button = CommandSetRegistry::GetButton(buttonId);
 		if (!button)
@@ -2849,33 +2850,42 @@ void SkillUIManager::RebuildGroupPresets()
 			[&](const ButtonPreset& entry) { return entry.Button == button; });
 		if (!exists)
 		{
-			group.Buttons.push_back(ButtonPreset{ button->SkillId, button, slot });
+			group.Buttons.push_back(ButtonPreset{
+				button->SkillId, button, set, slot });
 		}
 	};
 
-	for (const auto& [id, set] : CommandSetRegistry::GetAllSets())
+	for (const auto& [id, setValue] : CommandSetRegistry::GetAllSets())
 	{
 		(void)id;
-		const std::string groupId = NormalizeGroupId(set.Group);
+		const CommandSetData* set = &setValue;
+		const std::string groupId = NormalizeGroupId(set->Group);
 		auto [groupIt, inserted] = this->GroupPresets.try_emplace(groupId);
 		GroupPreset& group = groupIt->second;
 		if (inserted)
 		{
 			group.GroupId = groupId;
+			group.BaseSet = set;
 			this->GroupCreationOrder.push_back(groupId);
 		}
-		group.Priority = std::max(group.Priority, set.Priority);
-		group.IsGlobal = group.IsGlobal || set.IsGlobal;
-
-		for (size_t index = 0; index < set.Buttons.size(); ++index)
+		else if (set != group.BaseSet
+			&& std::find(group.AddSets.begin(), group.AddSets.end(), set)
+				== group.AddSets.end())
 		{
-			addButton(group, set.Buttons[index], static_cast<int>(index));
+			group.AddSets.push_back(set);
 		}
-		for (const auto& [slot, ids] : set.SlotButtons)
+		group.Priority = std::max(group.Priority, set->Priority);
+		group.IsGlobal = group.IsGlobal || set->IsGlobal;
+
+		for (size_t index = 0; index < set->Buttons.size(); ++index)
+		{
+			addButton(group, set, set->Buttons[index], static_cast<int>(index));
+		}
+		for (const auto& [slot, ids] : set->SlotButtons)
 		{
 			for (const std::string& buttonId : ids)
 			{
-				addButton(group, buttonId, slot);
+				addButton(group, set, buttonId, slot);
 			}
 		}
 	}
