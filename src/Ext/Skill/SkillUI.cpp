@@ -2256,9 +2256,9 @@ void SkillUIManager::InitClear()
 	this->GlobalCarrierIndex.clear();
 	this->GlobalCarrierOrder.clear();
 	this->GlobalCarrierOrderDirty = true;
+	this->DirtyGlobalGroups.clear();
 	this->PlacedBuildingOwners.clear();
 	this->GlobalIndexInitialized = false;
-	this->GlobalTargetedRefresh = false;
 	this->LocalRefreshRequested = false;
 	this->LocalApplyRequested = false;
 	this->GlobalSetsRegistered = false;
@@ -3557,7 +3557,6 @@ void SkillUIManager::UnregisterGlobalUnit(TechnoClass* unit)
 		SkillUIManager::Instance.InvalidateGlobalCarrierOrder();
 	}
 	SkillUIManager::Instance.UnitCreationOrder.erase(key);
-	SkillUIManager::Instance.GlobalTargetedRefresh = true;
 }
 
 void SkillUIManager::RegisterPlacedBuilding(TechnoClass* building, TechnoClass* owner)
@@ -3675,6 +3674,13 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 	{
 		return;
 	}
+	for (const auto& [groupId, group] : this->Groups)
+	{
+		if (group.Global && group.Members.find(key) != group.Members.end())
+		{
+			this->DirtyGlobalGroups.insert(groupId);
+		}
+	}
 	this->GlobalCarrierIndex.erase(key);
 	this->InvalidateGlobalCarrierOrder();
 
@@ -3684,8 +3690,14 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 	{
 		this->CollectGroupsForUnits({ unit }, true);
 	}
+	for (const auto& [groupId, group] : this->Groups)
+	{
+		if (group.Global && group.Members.find(key) != group.Members.end())
+		{
+			this->DirtyGlobalGroups.insert(groupId);
+		}
+	}
 	this->RebuildGlobalIndexForUnit(key);
-	this->GlobalTargetedRefresh = true;
 }
 
 void SkillUIManager::EnsureGlobalCarrierIndex()
@@ -3765,7 +3777,6 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 			this->InvalidateGlobalCarrierOrder();
 		}
 	}
-	this->GlobalTargetedRefresh = true;
 }
 
 static int PanelGroupPriority(const SkillPanel* panel)
@@ -4082,7 +4093,7 @@ void SkillUIManager::RebuildGroupsForUnits(
 	}
 }
 
-void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
+void SkillUIManager::ApplyGroups(bool localDirty, bool fullGlobalRefresh)
 {
 	std::unordered_set<std::string> active{};
 	for (auto& [groupId, group] : this->Groups)
@@ -4091,7 +4102,9 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
 		{
 			continue;
 		}
-		const bool dirty = (group.Global ? globalDirty : localDirty)
+		const bool globalDirtyForGroup = fullGlobalRefresh
+			|| this->DirtyGlobalGroups.find(groupId) != this->DirtyGlobalGroups.end();
+		const bool dirty = (group.Global ? globalDirtyForGroup : localDirty)
 			|| group.Dirty;
 		if (group.Dormant && !dirty)
 		{
@@ -4207,6 +4220,7 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
 			this->ClearPanel(panel);
 		}
 	}
+	this->DirtyGlobalGroups.clear();
 	if (!this->ValidateGroups())
 	{
 		++this->GroupInvariantFailures;
@@ -4479,7 +4493,6 @@ void SkillUIManager::FlushSkillUiEvents()
 				this->Cooldowns.EraseUnit(MakeUnitKey(event.Unit));
 			}
 			this->RefreshGlobalCandidatesForUnit(event.Unit);
-			this->GlobalTargetedRefresh = true;
 			this->LocalRefreshRequested = true;
 			break;
 		case SkillUiEventType::SkillReport:
@@ -4491,7 +4504,13 @@ void SkillUIManager::FlushSkillUiEvents()
 			break;
 		case SkillUiEventType::HouseTechChanged:
 			this->LocalRefreshRequested = true;
-			this->GlobalTargetedRefresh = true;
+			for (const auto& [groupId, group] : this->Groups)
+			{
+				if (group.Global)
+				{
+					this->DirtyGlobalGroups.insert(groupId);
+				}
+			}
 			break;
 		}
 	}
@@ -4581,13 +4600,11 @@ void SkillUIManager::Update()
 		return;
 	}
 	const bool fullGlobalRefresh = !this->GlobalIndexInitialized;
-	const bool targetedGlobalRefresh = this->GlobalTargetedRefresh;
-	this->GlobalTargetedRefresh = false;
 	if (fullGlobalRefresh)
 	{
 		this->EnsureGlobalCarrierIndex();
 	}
-	bool globalRefresh = fullGlobalRefresh || targetedGlobalRefresh;
+	const bool globalRefresh = fullGlobalRefresh || !this->DirtyGlobalGroups.empty();
 	static bool lastShiftDown = false;
 	const bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 	if (shiftDown != lastShiftDown)
@@ -4804,7 +4821,7 @@ void SkillUIManager::Update()
 		this->RebuildGroupsForUnits(panelUnits, false);
 	}
 
-	this->ApplyGroups(localRefresh, globalRefresh);
+	this->ApplyGroups(localRefresh, fullGlobalRefresh);
 }
 
 void SkillUIManager::OnButtonClick(SkillButton* button)

@@ -411,7 +411,7 @@ public:
 	void RebuildGlobalIndexForUnit(const UnitKey& key);
 	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
-	void ApplyGroups(bool localDirty, bool globalDirty);
+	void ApplyGroups(bool localDirty, bool fullGlobalRefresh);
 	void SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
 		const UnitContribution* value, bool markDirty = true);
 	ButtonRuntime* EnsureButtonRuntime(const std::string& groupId,
@@ -502,6 +502,7 @@ public:
 	uint64_t GroupInvariantFailures = 0;
 	std::deque<SkillUiEvent> SkillUiEvents{};
 	std::map<UnitKey, std::vector<std::string>> GlobalCarrierIndex{};
+	std::set<std::string> DirtyGlobalGroups{};
 	mutable std::vector<TechnoClass*> GlobalCarrierOrder{};
 	mutable bool GlobalCarrierOrderDirty = true;
 	std::unordered_map<TechnoClass*, TechnoClass*> PlacedBuildingOwners{};
@@ -510,7 +511,6 @@ public:
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsRegistered = false;
 	bool GlobalIndexInitialized = false;
-	bool GlobalTargetedRefresh = false;
 	bool LocalRefreshRequested = false;
 	bool LocalApplyRequested = false;
 	bool DisplayCycleRequested = false;
