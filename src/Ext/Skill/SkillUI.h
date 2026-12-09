@@ -405,6 +405,7 @@ public:
 	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	void ApplyGroups(bool localDirty, bool globalDirty);
+	bool ValidateGroups() const;
 	void RefreshLocalCandidatesForUnit(TechnoClass* unit);
 	void RebuildActivePanels();
 	void EnsureFocus();
@@ -474,6 +475,7 @@ public:
 	std::map<std::string, GroupPreset> GroupPresets{};
 	std::map<std::string, GroupRuntime> Groups{};
 	std::vector<std::string> GroupCreationOrder{};
+	uint64_t GroupInvariantFailures = 0;
 	std::deque<SkillUiEvent> SkillUiEvents{};
 	std::map<UnitKey, std::vector<std::string>> GlobalCarrierIndex{};
 	std::unordered_map<TechnoClass*, TechnoClass*> PlacedBuildingOwners{};

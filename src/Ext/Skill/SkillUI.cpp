@@ -3665,8 +3665,51 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
 			this->ClearPanel(panel);
 		}
 	}
+	if (!this->ValidateGroups())
+	{
+		++this->GroupInvariantFailures;
+	}
 	this->EnsureFocus();
 	this->RebuildActivePanels();
+}
+
+bool SkillUIManager::ValidateGroups() const
+{
+	for (const auto& [groupId, group] : this->Groups)
+	{
+		(void)groupId;
+		for (CommandSetData* set : group.Sets)
+		{
+			if (!set)
+			{
+				return false;
+			}
+		}
+		if (group.Focus.IsValid()
+			&& group.Members.find(group.Focus) == group.Members.end())
+		{
+			return false;
+		}
+		for (const auto& [key, contribution] : group.Members)
+		{
+			if (!key.Ptr || contribution.Unit != key)
+			{
+				return false;
+			}
+		}
+		for (const ButtonRuntime& button : group.Buttons)
+		{
+			for (const auto& [key, contribution] : button.Contributions)
+			{
+				(void)contribution;
+				if (group.Members.find(key) == group.Members.end())
+				{
+					return false;
+				}
+			}
+		}
+	}
+	return true;
 }
 
 void SkillUIManager::EnsureFocus()
