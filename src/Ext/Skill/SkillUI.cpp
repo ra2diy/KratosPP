@@ -1024,7 +1024,11 @@ static SkillAggregate BuildAggregateFromList(
 		}
 		aggregate.Visible = aggregate.Visible || contribution.Visible;
 		aggregate.CanCast = aggregate.CanCast || contribution.CanCast;
-		aggregate.TotalCharges += contribution.Charges;
+		if (contribution.Visible && contribution.Unit
+			&& contribution.Unit->IsAlive && !contribution.Unit->InLimbo)
+		{
+			aggregate.TotalCharges += contribution.Charges;
+		}
 		const int inFlight = (contribution.Active > 0 || contribution.Held > 0
 			|| contribution.NoFunds > 0) ? 1 : 0;
 		aggregate.TotalOrders += contribution.Orders + inFlight;
