@@ -2188,13 +2188,14 @@ void SkillUIManager::DetachReferences()
 {
 	// Registries are about to be cleared. Tear down every panel/button/reference
 	// first so no UI object can read a dead CommandSetData/SkillTypeData.
-	SkillStatus::ClearReportCaches();
 	this->InitClear();
 }
 
 void SkillUIManager::InitClear()
 {
 	this->ResetTargetingState();
+	SkillStatus::ClearReportCaches();
+	this->Cooldowns.Clear();
 	this->CurrentButton = nullptr;
 	for (SkillPanel& panel : this->Panels)
 	{
