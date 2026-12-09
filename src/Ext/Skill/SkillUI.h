@@ -296,7 +296,6 @@ struct SkillUiEvent
 {
 	SkillUiEventType Type = SkillUiEventType::SelectionChanged;
 	TechnoClass* Unit = nullptr;
-	HouseClass* House = nullptr;
 	uint64_t SkillId = 0;
 	uint8_t Kind = 0;
 	int OldValue = 0;
@@ -350,7 +349,6 @@ struct ButtonRuntime
 	CommandButtonData* Button = nullptr;
 	std::map<UnitKey, UnitContribution> Contributions{};
 	SkillAggregate Aggregate{};
-	bool Dirty = true;
 };
 
 struct UnitRuntime

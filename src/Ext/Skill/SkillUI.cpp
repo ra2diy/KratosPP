@@ -1294,7 +1294,6 @@ void SkillButton::RefreshAvailability()
 	}
 
 	runtime->Aggregate = BuildButtonAggregate(*runtime, this->Button->SkillId);
-	runtime->Dirty = false;
 	this->CastDisabled = !runtime->Aggregate.CanCast;
 
 	for (const UnitKey& key : oldKeys)
@@ -1451,7 +1450,6 @@ void SkillButton::ApplyContribution(TechnoClass* unit,
 		runtime->Contributions.erase(key);
 	}
 	runtime->Aggregate = BuildButtonAggregate(*runtime, this->Button->SkillId);
-	runtime->Dirty = false;
 	this->CastDisabled = !runtime->Aggregate.CanCast;
 
 	if (newValue)
@@ -1480,7 +1478,6 @@ void SkillButton::RemoveContribution(TechnoClass* unit)
 	runtime->Contributions.erase(SkillUIManager::MakeUnitKey(unit));
 	runtime->Aggregate = BuildButtonAggregate(*runtime,
 		this->Button ? this->Button->SkillId : 0);
-	runtime->Dirty = false;
 	this->CastDisabled = !runtime->Aggregate.CanCast;
 	if (this->Button && !this->HasOtherButtonContribution(unit))
 	{
@@ -2828,7 +2825,6 @@ void SkillUIManager::RemoveUnitFromGroup(GroupRuntime& group, const UnitKey& uni
 	{
 		button.Contributions.erase(unit);
 		button.Aggregate = BuildButtonAggregate(button, button.SkillId);
-		button.Dirty = true;
 	}
 	group.Cooldowns.EraseUnit(unit);
 	group.MemberOrder.erase(
@@ -3584,7 +3580,6 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 		{
 			button.Contributions.erase(key);
 			button.Aggregate = BuildButtonAggregate(button, button.SkillId);
-			button.Dirty = true;
 		}
 		group.Cooldowns.EraseUnit(key);
 		group.MemberOrder.erase(
@@ -3787,7 +3782,6 @@ void SkillUIManager::RemoveUnitFromLocalGroups(TechnoClass* unit)
 		{
 			button.Contributions.erase(key);
 			button.Aggregate = BuildButtonAggregate(button, button.SkillId);
-			button.Dirty = true;
 		}
 		group.Cooldowns.EraseUnit(key);
 		group.MemberOrder.erase(
@@ -4123,10 +4117,6 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
 			}
 			group.Dormant = false;
 			group.Dirty = false;
-			for (ButtonRuntime& button : group.Buttons)
-			{
-				button.Dirty = false;
-			}
 			active.insert(groupId);
 		}
 		else
@@ -4188,10 +4178,22 @@ bool SkillUIManager::ValidateGroups() const
 {
 	for (const auto& [groupId, group] : this->Groups)
 	{
-		(void)groupId;
+		if (!group.Preset || group.Preset->GroupId != groupId)
+		{
+			return false;
+		}
 		for (CommandSetData* set : group.Sets)
 		{
 			if (!set)
+			{
+				return false;
+			}
+		}
+		std::set<UnitKey> ordered{};
+		for (const UnitKey& key : group.MemberOrder)
+		{
+			if (!ordered.insert(key).second
+				|| group.Members.find(key) == group.Members.end())
 			{
 				return false;
 			}
@@ -4221,6 +4223,20 @@ bool SkillUIManager::ValidateGroups() const
 			{
 				(void)contribution;
 				if (group.Members.find(key) == group.Members.end())
+				{
+					return false;
+				}
+			}
+		}
+		if (group.Global)
+		{
+			for (const auto& [key, runtime] : group.Members)
+			{
+				(void)runtime;
+				auto index = this->GlobalCarrierIndex.find(key);
+				if (index == this->GlobalCarrierIndex.end()
+					|| std::find(index->second.begin(), index->second.end(), groupId)
+						== index->second.end())
 				{
 					return false;
 				}
@@ -4356,9 +4372,9 @@ void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* uni
 
 void SkillUIManager::NotifyHouseTechChanged(HouseClass* house)
 {
+	(void)house;
 	SkillUiEvent event{};
 	event.Type = SkillUiEventType::HouseTechChanged;
-	event.House = house;
 	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
 
