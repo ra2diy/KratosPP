@@ -486,6 +486,8 @@ public:
 	const ButtonRuntime* FindButtonRuntime(const std::string& groupId,
 		CommandButtonData* button) const;
 	bool ValidateGroups() const;
+	bool PanelHasVisibleButton(const SkillPanel& panel) const;
+	bool GroupHasVisibleButton(const GroupRuntime& group) const;
 	void RefreshLocalCandidatesForUnit(TechnoClass* unit);
 	void RebuildActivePanels();
 	void EnsureDisplayedGroup();

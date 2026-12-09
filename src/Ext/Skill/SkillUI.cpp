@@ -1139,6 +1139,7 @@ void SkillUIManager::SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId
 		{
 			member->second.Contributions.erase(skillId);
 		}
+		group.Dirty = true;
 	}
 }
 
@@ -2845,7 +2846,7 @@ void SkillUIManager::RemoveUnitFromGroup(GroupRuntime& group, const UnitKey& uni
 	RecomputeGroupFocus(group);
 	group.Dirty = true;
 
-	if (group.Members.empty())
+	if (group.Members.empty() && !this->GroupHasVisibleButton(group))
 	{
 		const std::string groupId = group.Preset ? group.Preset->GroupId : std::string{};
 		if (!groupId.empty())
@@ -3500,7 +3501,14 @@ void SkillUIManager::UnregisterGlobalUnit(TechnoClass* unit)
 		return;
 	}
 	const UnitKey key = MakeUnitKey(unit);
-	SkillUIManager::Instance.GlobalCarrierIndex.erase(key);
+	if (SkillUIManager::Instance.GlobalIndexInitialized)
+	{
+		SkillUIManager::Instance.RefreshGlobalCandidatesForUnit(unit);
+	}
+	else
+	{
+		SkillUIManager::Instance.GlobalCarrierIndex.erase(key);
+	}
 	SkillUIManager::Instance.UnitCreationOrder.erase(key);
 	SkillUIManager::Instance.GlobalTargetedRefresh = true;
 }
@@ -3568,6 +3576,42 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 	}
 	const UnitKey key = MakeUnitKey(unit);
 	this->GlobalCarrierIndex.erase(key);
+
+	for (auto it = this->Groups.begin(); it != this->Groups.end();)
+	{
+		GroupRuntime& group = it->second;
+		if (!group.Global || group.Members.find(key) == group.Members.end())
+		{
+			++it;
+			continue;
+		}
+		group.Members.erase(key);
+		for (ButtonRuntime& button : group.Buttons)
+		{
+			button.Contributions.erase(key);
+			button.Aggregate = BuildButtonAggregate(button, button.SkillId);
+			button.Dirty = true;
+		}
+		group.Cooldowns.EraseUnit(key);
+		group.MemberOrder.erase(
+			std::remove(group.MemberOrder.begin(), group.MemberOrder.end(), key),
+			group.MemberOrder.end());
+		if (group.Focus == key)
+		{
+			group.Focus = UnitKey{};
+		}
+		this->RecomputeGroupFocus(group);
+		group.Dirty = true;
+		if (group.Members.empty() && !this->GroupHasVisibleButton(group))
+		{
+			it = this->Groups.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+
 	if (IsPanelUnit(unit))
 	{
 		this->CollectGroupsForUnits({ unit }, true);
@@ -3584,7 +3628,6 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 			this->GlobalCarrierIndex[key] = std::move(groups);
 		}
 	}
-	this->RebuildGroupsForUnits(this->GetGlobalCarrierUnits(), true);
 	this->GlobalTargetedRefresh = true;
 }
 
@@ -3990,6 +4033,12 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
 
 		if (this->RefreshPanel(*panel, group.Sets, units))
 		{
+			if (!this->PanelHasVisibleButton(*panel))
+			{
+				group.Dormant = true;
+				this->ClearPanel(*panel);
+				continue;
+			}
 			group.Dormant = false;
 			group.Dirty = false;
 			for (ButtonRuntime& button : group.Buttons)
@@ -4017,6 +4066,40 @@ void SkillUIManager::ApplyGroups(bool localDirty, bool globalDirty)
 	}
 	this->EnsureDisplayedGroup();
 	this->RebuildActivePanels();
+}
+
+bool SkillUIManager::PanelHasVisibleButton(const SkillPanel& panel) const
+{
+	for (SkillButton* button : panel.Buttons)
+	{
+		if (!button || !button->Button)
+		{
+			continue;
+		}
+		if (button->Button->Action != CommandAction::CastSkill)
+		{
+			return true;
+		}
+		const ButtonRuntime* runtime = this->FindButtonRuntime(
+			panel.Group, button->Button);
+		if (runtime && runtime->Aggregate.Visible)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool SkillUIManager::GroupHasVisibleButton(const GroupRuntime& group) const
+{
+	for (const ButtonRuntime& button : group.Buttons)
+	{
+		if (button.Aggregate.Visible)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 bool SkillUIManager::ValidateGroups() const
