@@ -286,6 +286,7 @@ struct ButtonRuntime
 	CommandButtonData* Button = nullptr;
 	std::map<UnitKey, UnitContribution> Contributions{};
 	SkillAggregate Aggregate{};
+	bool Dirty = true;
 };
 
 struct UnitRuntime
@@ -410,6 +411,7 @@ public:
 	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	void ApplyGroups(bool fullGlobalRefresh);
+	void RefreshDirtyButtons();
 	void SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
 		const UnitContribution* value, bool markDirty = true);
 	ButtonRuntime* EnsureButtonRuntime(const std::string& groupId,

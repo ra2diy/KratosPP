@@ -1317,6 +1317,7 @@ void SkillButton::RefreshAvailability(const std::vector<TechnoClass*>& units)
 
 	runtime->Aggregate = BuildButtonAggregate(*runtime, this->Button->SkillId);
 	this->CastDisabled = !runtime->Aggregate.CanCast;
+	runtime->Dirty = false;
 
 	for (const UnitKey& key : oldKeys)
 	{
@@ -1466,8 +1467,7 @@ void SkillButton::ApplyContribution(TechnoClass* unit,
 	{
 		runtime->Contributions.erase(key);
 	}
-	runtime->Aggregate = BuildButtonAggregate(*runtime, this->Button->SkillId);
-	this->CastDisabled = !runtime->Aggregate.CanCast;
+	runtime->Dirty = true;
 
 	if (newValue)
 	{
@@ -1493,9 +1493,7 @@ void SkillButton::RemoveContribution(TechnoClass* unit)
 		return;
 	}
 	runtime->Contributions.erase(SkillUIManager::MakeUnitKey(unit));
-	runtime->Aggregate = BuildButtonAggregate(*runtime,
-		this->Button ? this->Button->SkillId : 0);
-	this->CastDisabled = !runtime->Aggregate.CanCast;
+	runtime->Dirty = true;
 	if (this->Button && !this->HasOtherButtonContribution(unit))
 	{
 		SkillUIManager::Instance.SyncRuntimeContribution(unit,
@@ -4085,6 +4083,29 @@ void SkillUIManager::RebuildGroupsForUnits(
 	}
 }
 
+void SkillUIManager::RefreshDirtyButtons()
+{
+	for (SkillPanel& panel : this->Panels)
+	{
+		for (SkillButton* button : panel.Buttons)
+		{
+			if (!button || !button->Button)
+			{
+				continue;
+			}
+			ButtonRuntime* runtime = button->Runtime();
+			if (!runtime || !runtime->Dirty)
+			{
+				continue;
+			}
+			runtime->Aggregate = BuildButtonAggregate(
+				*runtime, button->Button->SkillId);
+			button->CastDisabled = !runtime->Aggregate.CanCast;
+			runtime->Dirty = false;
+		}
+	}
+}
+
 void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 {
 	std::unordered_set<std::string> active{};
@@ -4582,6 +4603,7 @@ void SkillUIManager::Update()
 {
 	++SkillPerf::UIRenderTicks;
 	this->FlushSkillUiEvents();
+	this->RefreshDirtyButtons();
 	if (this->CastAttempt.Active && this->UpdateCastAttempt())
 	{
 		return;
@@ -4813,6 +4835,7 @@ void SkillUIManager::Update()
 	}
 
 	this->ApplyGroups(fullGlobalRefresh);
+	this->RefreshDirtyButtons();
 }
 
 void SkillUIManager::OnButtonClick(SkillButton* button)
