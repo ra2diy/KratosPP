@@ -3042,53 +3042,34 @@ void SkillUIManager::RefreshGlobalCandidatesForUnit(TechnoClass* unit)
 	{
 		return;
 	}
-	std::vector<std::string> groups{};
-	auto addGroup = [&](const std::string& group)
+
+	// Remove only this unit's contribution from each merged candidate. The
+	// other casters stay in candidate.Units, so a group does not blink out
+	// merely because one E2 was transferred or killed.
+	for (auto it = this->GlobalCandidates.begin();
+		it != this->GlobalCandidates.end();)
 	{
-		if (!group.empty() && std::find(groups.begin(), groups.end(), group) == groups.end())
-		{
-			groups.push_back(group);
-		}
-	};
-	auto oldIt = this->GlobalUnitCandidates.find(unit);
-	if (oldIt != this->GlobalUnitCandidates.end())
-	{
-		for (const PanelCandidate& candidate : oldIt->second)
-		{
-			addGroup(candidate.Group);
-		}
-		this->GlobalUnitCandidates.erase(oldIt);
+		it->Units.erase(std::remove(it->Units.begin(), it->Units.end(), unit),
+			it->Units.end());
+		it = it->Units.empty() ? this->GlobalCandidates.erase(it) : std::next(it);
 	}
+
 	const bool tracked = std::find(this->GlobalUnits.begin(), this->GlobalUnits.end(), unit)
 		!= this->GlobalUnits.end();
-	std::vector<PanelCandidate> fresh{};
-	if (tracked && unit->IsAlive && !unit->InLimbo && unit->Owner
-		&& unit->Owner->IsControlledByCurrentPlayer())
+	if (tracked && IsPanelUnit(unit))
 	{
+		std::vector<PanelCandidate> fresh{};
 		this->CollectCandidates({ unit }, true, fresh);
 		for (const PanelCandidate& candidate : fresh)
 		{
-			addGroup(candidate.Group);
+			this->AddCandidate(this->GlobalCandidates, candidate.Set,
+				candidate.Units, candidate.Attached);
 		}
 		this->GlobalUnitCandidates[unit] = fresh;
 	}
-	for (const std::string& group : groups)
+	else
 	{
-		this->GlobalCandidates.erase(
-			std::remove_if(this->GlobalCandidates.begin(), this->GlobalCandidates.end(),
-				[&](const PanelCandidate& candidate) { return candidate.Group == group; }),
-			this->GlobalCandidates.end());
-	}
-	for (const auto& [owner, candidates] : this->GlobalUnitCandidates)
-	{
-		for (const PanelCandidate& candidate : candidates)
-		{
-			if (std::find(groups.begin(), groups.end(), candidate.Group) != groups.end())
-			{
-				this->AddCandidate(this->GlobalCandidates, candidate.Set,
-					candidate.Units, candidate.Attached);
-			}
-		}
+		this->GlobalUnitCandidates.erase(unit);
 	}
 	this->GlobalTargetedRefresh = true;
 }

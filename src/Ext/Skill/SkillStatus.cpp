@@ -1084,7 +1084,7 @@ int SkillStatus::GetProductionDuration(uint64_t skillId) const
 void SkillStatus::PlayEVA(const char* name)
 {
 	if (this->pTechno && this->pTechno->Owner
-		&& this->pTechno->Owner->IsControlledByCurrentPlayer())
+		&& this->pTechno->IsOwnedByCurrentPlayer)
 	{
 		VoxClass::Play(name);
 	}
