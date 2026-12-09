@@ -844,10 +844,6 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 	{
 		return;
 	}
-	if (!structural && !SkillUIManager::ShouldReport(unit, skillId))
-	{
-		return;
-	}
 	for (SkillUiEvent& event : SkillUIManager::Instance.SkillUiEvents)
 	{
 		if (event.Type == SkillUiEventType::SkillReport
@@ -1951,28 +1947,6 @@ bool SkillBar::Draw(bool forced)
 
 		}
 		return false;
-	}
-
-	if (SkillPerf::UIRenderTicks % 60 == 0)
-	{
-		int buttons = 0;
-		int units = 0;
-		if (this->Panel)
-		{
-			for (SkillButton* button : this->Panel->Buttons)
-			{
-				if (button && button->Button)
-				{
-					++buttons;
-					units += static_cast<int>(button->Units.size());
-				}
-			}
-		}
-		Debug::Log("[PanelDraw] type=%s set=%s global=%d buttons=%d units=%d x=%d y=%d w=%d h=%d\n",
-			this->Panel ? this->Panel->Group.c_str() : "none",
-			this->Panel && this->Panel->Set ? this->Panel->Set->ID.c_str() : "none",
-			this->GlobalPanel ? 1 : 0,
-			buttons, units, this->X, this->Y, this->Width, this->Height);
 	}
 
 	const auto drawStart = std::chrono::steady_clock::now();
@@ -4580,25 +4554,6 @@ void SkillUIManager::Update()
 		this->EnsureGlobalCarrierIndex();
 	}
 	bool globalRefresh = fullGlobalRefresh || targetedGlobalRefresh;
-	if (SkillPerf::UIRenderTicks % 100 == 0)
-	{
-		Debug::Log("[Perf] frame=%llu selScan=%llu statusCalls=%llu statusTicks=%llu panelBuilds=%llu statusUs=%llu uiUs=%llu drawUs=%llu\n",
-			static_cast<unsigned long long>(SkillPerf::UIRenderTicks),
-			static_cast<unsigned long long>(SkillPerf::SelectionScanUnits),
-			static_cast<unsigned long long>(SkillPerf::StatusUpdateCalls),
-			static_cast<unsigned long long>(SkillPerf::StatusUpdateTicks),
-			static_cast<unsigned long long>(SkillPerf::PanelBuilds),
-			static_cast<unsigned long long>(SkillPerf::StatusUpdateUs),
-			static_cast<unsigned long long>(SkillPerf::UIUpdateUs),
-			static_cast<unsigned long long>(SkillPerf::DrawUs));
-		SkillPerf::SelectionScanUnits = 0;
-		SkillPerf::StatusUpdateCalls = 0;
-		SkillPerf::StatusUpdateTicks = 0;
-		SkillPerf::PanelBuilds = 0;
-		SkillPerf::StatusUpdateUs = 0;
-		SkillPerf::UIUpdateUs = 0;
-		SkillPerf::DrawUs = 0;
-	}
 	static bool lastShiftDown = false;
 	const bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 	if (shiftDown != lastShiftDown)
