@@ -3311,9 +3311,9 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 					}
 				}
 			}
-			this->GlobalSetsRegistered = true;
-			this->RebuildGroupPresets();
 		}
+		this->GlobalSetsRegistered = true;
+		this->RebuildGroupPresets();
 	}
 
 	if (!this->GlobalIndexInitialized)
