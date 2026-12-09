@@ -3495,6 +3495,73 @@ void SkillUIManager::RefreshLocalCandidatesForUnit(TechnoClass* unit)
 	this->LocalApplyRequested = true;
 }
 
+bool SkillUIManager::CollectGroupsForUnits(
+	const std::vector<TechnoClass*>& units, bool global)
+{
+	bool any = false;
+	for (TechnoClass* unit : units)
+	{
+		if (!IsPanelUnit(unit))
+		{
+			continue;
+		}
+		TechnoTypeExt::TypeData* typeData =
+			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
+		if (typeData)
+		{
+			for (const std::string& id : typeData->CommandSets)
+			{
+				CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
+				if (!set || set->IsGlobal != global)
+				{
+					continue;
+				}
+				GroupRuntime* group = this->FindOrCreateGroup(set->Group);
+				if (!group)
+				{
+					continue;
+				}
+				group->Global = global;
+				if (std::find(group->Sets.begin(), group->Sets.end(), set)
+					== group->Sets.end())
+				{
+					group->Sets.push_back(set);
+				}
+				this->AddUnitToGroup(*group, unit);
+				any = true;
+			}
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (!status)
+		{
+			continue;
+		}
+		for (const std::string& id : status->GetGrantedCommandSets())
+		{
+			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
+			if (!set || set->IsGlobal != global)
+			{
+				continue;
+			}
+			GroupRuntime* group = this->FindOrCreateGroup(set->Group);
+			if (!group)
+			{
+				continue;
+			}
+			group->Global = global;
+			if (std::find(group->Sets.begin(), group->Sets.end(), set)
+				== group->Sets.end())
+			{
+				group->Sets.push_back(set);
+			}
+			this->AddUnitToGroup(*group, unit);
+			any = true;
+		}
+	}
+	return any;
+}
+
 void SkillUIManager::RebuildGroupsForUnits(
 	const std::vector<TechnoClass*>& units, bool global)
 {
@@ -3523,46 +3590,32 @@ void SkillUIManager::RebuildGroupsForUnits(
 		}
 	}
 
-	std::vector<PanelCandidate> candidates{};
-	this->CollectCandidates(units, global, candidates);
+	this->CollectGroupsForUnits(units, global);
 	if (!global)
 	{
 		for (const std::string& id : this->ActiveOverrides)
 		{
 			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
-			if (set && !set->IsGlobal)
+			if (!set || set->IsGlobal)
 			{
-				this->AddCandidate(candidates, set, units, false);
+				continue;
 			}
-		}
-	}
-
-	for (const PanelCandidate& candidate : candidates)
-	{
-		if (!candidate.Set || candidate.Units.empty())
-		{
-			continue;
-		}
-		GroupRuntime* group = this->FindOrCreateGroup(candidate.Group);
-		if (!group)
-		{
-			continue;
-		}
-		group->Global = global;
-		group->Attached = group->Attached || candidate.Attached;
-		for (CommandSetData* set : candidate.Sets)
-		{
-			if (set && std::find(group->Sets.begin(), group->Sets.end(), set)
+			GroupRuntime* group = this->FindOrCreateGroup(set->Group);
+			if (!group)
+			{
+				continue;
+			}
+			group->Global = false;
+			if (std::find(group->Sets.begin(), group->Sets.end(), set)
 				== group->Sets.end())
 			{
 				group->Sets.push_back(set);
 			}
+			for (TechnoClass* unit : units)
+			{
+				this->AddUnitToGroup(*group, unit);
+			}
 		}
-		for (TechnoClass* unit : candidate.Units)
-		{
-			this->AddUnitToGroup(*group, unit);
-		}
-		group->Dirty = true;
 	}
 
 	for (auto& [groupId, group] : this->Groups)

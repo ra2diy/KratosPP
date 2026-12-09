@@ -417,6 +417,7 @@ public:
 	static void UnregisterPlacedBuilding(TechnoClass* building);
 	std::vector<TechnoClass*> GetGlobalCarrierUnits() const;
 	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
+	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
 	void ApplyGroups(bool localDirty, bool globalDirty);
 	void RefreshLocalCandidatesForUnit(TechnoClass* unit);
 	void RebuildActivePanels();
