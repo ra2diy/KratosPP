@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <string>
 #include <vector>
@@ -140,6 +140,7 @@ public:
 	virtual void Awake() override;
 
 	virtual void Destroy() override;
+	virtual void Deactivate() override;
 
 	/**
 	 *@brief 启用AE，根据初始延迟设置延迟启动效果
@@ -173,6 +174,7 @@ public:
 
 	TechnoClass* pSource = nullptr; // AE来源单位
 	HouseClass* pSourceHouse = nullptr; // AE来源所属
+	uint64_t SourceSkillId = 0; // 施加本AE的技能（仅技能来源）
 
 	bool FromWarhead = false;
 	CoordStruct WarheadLocation = CoordStruct::Empty;
@@ -206,6 +208,7 @@ public:
 			.Process(this->AEData)
 			.Process(this->pSource)
 			.Process(this->pSourceHouse)
+			.Process(this->SourceSkillId)
 			.Process(this->FromWarhead)
 			.Process(this->WarheadLocation)
 			.Process(this->AEMode)

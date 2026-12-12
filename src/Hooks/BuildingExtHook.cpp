@@ -100,6 +100,9 @@ DEFINE_HOOK(0x449AC5, BuildingClass_MissionConstruction_BeforeIdle, 0x5)
 		// ActiveAnim（NACNST 的钳子）删掉了，这里必须重新生成。
 		ScenarioInitScope scope;
 		pBuilding->BeginMode(BStateType::Idle);
+
+		// BeginMode(Idle) 已重建 Idle/Active；只补 SuperAnim 对应的 Super 槽
+		pBuilding->PlayNthAnim(BuildingAnimSlot::Super);
 	}
 	else
 	{

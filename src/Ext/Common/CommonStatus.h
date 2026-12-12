@@ -11,6 +11,9 @@ public:
 	CoordStruct NoHelipadPutOffset{};
 	bool ForcePutOffset = false;
 
+	// Kratos
+	int QueueLimit = 5;
+
 	// Phobos
 	bool BuildingWaypoints = false; // 允许建筑使用路径点
 
@@ -31,6 +34,8 @@ public:
 		PadAircraft = reader->GetList("PadAircraft", PadAircraft);
 		NoHelipadPutOffset = reader->Get("AircraftNoHelipadPutOffset", NoHelipadPutOffset);
 		ForcePutOffset = reader->Get("AircraftForcePutOffset", ForcePutOffset);
+
+		QueueLimit = std::max(0, reader->Get("QueueLimit", QueueLimit));
 
 		BuildingWaypoints = reader->Get("BuildingWaypoints", BuildingWaypoints);
 

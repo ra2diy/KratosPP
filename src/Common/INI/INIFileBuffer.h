@@ -45,6 +45,17 @@ public:
 		return it != m_SectionCache.end();
 	}
 
+	std::vector<std::string> GetSectionNames() const
+	{
+		std::vector<std::string> names{};
+		names.reserve(m_SectionCache.size());
+		for (const auto& [name, pairs] : m_SectionCache)
+		{
+			names.push_back(name);
+		}
+		return names;
+	}
+
 	INIBuffer *GetSection(std::string section)
 	{
 		auto it = m_Section.find(section);

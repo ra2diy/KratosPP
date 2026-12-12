@@ -1,4 +1,4 @@
-﻿#include <exception>
+#include <exception>
 #include <Windows.h>
 
 #include <TechnoClass.h>
@@ -19,6 +19,7 @@
 #include <Ext/TechnoType/Spawn.h>
 #include <Ext/TechnoType/TechnoStatus.h>
 #include <Ext/TechnoType/TurretAngle.h>
+#include <Ext/Skill/SkillStatus.h>
 
 #pragma region Unit Deploy
 DEFINE_HOOK(0x6FF8F1, TechnoClass_DeployFire, 0x6)
@@ -540,6 +541,28 @@ DEFINE_HOOK(0x706724, TechnoClass_Draw_VXL_Disguise_Blit_Flags, 0x5)
 #pragma endregion
 
 
+// Ares owns 0x73C725 (UnitClass_DrawSHP_DrawShadowEarlier). Its shadow
+// decision merges at 0x73C7AC; only override the body frame after that point.
+DEFINE_HOOK(0x73C7AC, UnitClass_DrawSHP_SkillBodyFrame, 0x6)
+{
+	GET(UnitClass*, pUnit, EBP);
+	GET(int, frame, EBX);
+
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(pUnit);
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (status)
+	{
+		const int custom = status->GetSHPBodyFrame(pUnit);
+		if (custom >= 0)
+		{
+			frame = custom;
+		}
+	}
+
+	R->EBX(frame);
+	return 0;
+}
+
 DEFINE_HOOK(0x73C485, UnitClass_Draw_Voxel_Shadow_WO_Skip, 0x8)
 {
 	GET(TechnoClass*, pTechno, EBP);
@@ -766,3 +789,4 @@ DEFINE_HOOK(0x73D317, UnitClass_Draw_It, 0x6)
 // }
 
 #pragma endregion // Balloon Jumpjet Carryall and Landing
+

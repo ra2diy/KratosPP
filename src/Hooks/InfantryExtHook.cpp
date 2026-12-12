@@ -1,4 +1,4 @@
-﻿#include <exception>
+#include <exception>
 #include <Windows.h>
 
 #include <GeneralStructures.h>
@@ -13,6 +13,7 @@
 #include <Extension/WarheadTypeExt.h>
 
 #include <Ext/TechnoType/TechnoStatus.h>
+#include <Ext/Skill/SkillStatus.h>
 
 DEFINE_HOOK(0x5194EF, InfantryClass_DrawIt_InAir_Shadow_Skip, 0x5)
 {
@@ -62,3 +63,42 @@ DEFINE_HOOK(0x5184F7, Infantry_ReceiveDamage_DeathAnim, 0x8)
 // 	}
 // 	return 0;
 // }
+
+DEFINE_HOOK_AGAIN(0x518F82, InfantryClass_GetCurrentFrame_SkillAction, 0x6)
+DEFINE_HOOK(0x518F29, InfantryClass_GetCurrentFrame_SkillAction, 0x5)
+{
+	GET(InfantryClass*, pInf, EBP);
+	int custom = -1;
+	if (TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(pInf))
+	{
+		if (SkillStatus* status = ext->GetScript<SkillStatus>())
+		{
+			custom = status->GetInfantryActionFrame(pInf);
+		}
+	}
+
+	if (custom >= 0)
+	{
+		R->EAX(custom);
+	}
+
+	if (R->Origin() == 0x518F82)
+	{
+		// add eax,ecx; pop ebx; add esp,20h
+		if (custom < 0)
+		{
+			R->EAX(R->EAX() + R->ECX());
+		}
+		R->EBX(R->Stack<int>(0));
+		R->ESP(R->ESP() + 4 + 0x20);
+		return 0x518F88;
+	}
+
+	// add eax,ecx; add esp,20h
+	if (custom < 0)
+	{
+		R->EAX(R->EAX() + R->ECX());
+	}
+	R->ESP(R->ESP() + 0x20);
+	return 0x518F2E;
+}

@@ -1,4 +1,4 @@
-﻿#include "PlacementManager.h"
+#include "PlacementManager.h"
 
 #include <FootClass.h>
 #include <BuildingClass.h>
@@ -23,14 +23,23 @@
 #include <utility>
 
 // MCV路径，大于2x2的建筑锚点要向左上方偏移1格
-CellStruct PlacementManager::GetBuildingAnchor(const BuildingClass* pBuilding, CellStruct center) noexcept
+CellStruct PlacementManager::GetBuildingAnchor(const BuildingTypeClass* pType, CellStruct center) noexcept
 {
-	if (pBuilding->Type->GetFoundationWidth() > 2 || pBuilding->Type->GetFoundationHeight(false) > 2)
+	if (pType && (pType->GetFoundationWidth() > 2 || pType->GetFoundationHeight(false) > 2))
 	{
 		--center.X;
 		--center.Y;
 	}
 	return center;
+}
+
+CellStruct PlacementManager::GetBuildingAnchor(const BuildingClass* pBuilding, CellStruct center) noexcept
+{
+	if (!pBuilding || !pBuilding->Type)
+	{
+		return center;
+	}
+	return GetBuildingAnchor(pBuilding->Type, center);
 }
 
 // 从已有建筑实际占用的 foundation 格反推左上 anchor
@@ -161,6 +170,86 @@ bool PlacementManager::CollectFootsOnFoundation(BuildingClass* pBuilding, const 
 	return found;
 }
 
+bool PlacementManager::PreviewFoundation(const BuildingTypeClass* pType,
+	const CoordStruct& location, BuildingClass* pExclude, FoundationPreview& out,
+	FoundationTerrainMode mode)
+{
+	out = {};
+	if (!pType || !pType->FoundationData)
+	{
+		return false;
+	}
+
+	std::set<CellClass*> cells{};
+	for (const CellStruct* p = pType->FoundationData;
+		p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+	{
+		const CellStruct cell
+		{
+			static_cast<short>(location.X / 256 + p->X),
+			static_cast<short>(location.Y / 256 + p->Y)
+		};
+
+		CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+		if (!pCell || !cells.insert(pCell).second)
+		{
+			continue;
+		}
+
+		out.Cells.push_back(pCell->MapCoords);
+		bool terrainOrOverlay = false;
+		switch (mode)
+		{
+		case FoundationTerrainMode::Default:
+			terrainOrOverlay = pCell->OverlayTypeIndex != -1
+				|| pCell->GetTerrain(false) != nullptr
+				|| pCell->LandType == LandType::Rock
+				|| pCell->LandType == LandType::Wall
+				|| pCell->LandType == LandType::Water;
+			break;
+		case FoundationTerrainMode::Amphibious:
+			terrainOrOverlay = pCell->OverlayTypeIndex != -1
+				|| pCell->GetTerrain(false) != nullptr
+				|| pCell->LandType == LandType::Rock
+				|| pCell->LandType == LandType::Wall;
+			break;
+		case FoundationTerrainMode::Navy:
+			terrainOrOverlay = pCell->LandType != LandType::Water
+				|| pCell->OverlayTypeIndex != -1
+				|| pCell->GetTerrain(false) != nullptr;
+			break;
+		case FoundationTerrainMode::Everywhere:
+			terrainOrOverlay = false;
+			break;
+		}
+		if (pCell->OverlayTypeIndex != -1)
+		{
+			out.HasOverlay = true;
+		}
+		if (terrainOrOverlay)
+		{
+			out.TerrainOrOverlayCells.insert(pCell);
+		}
+
+		const bool hasBuilding = CollectBuildingsOnFoundation(
+			pCell, out.Buildings, pExclude);
+		if (hasBuilding)
+		{
+			out.BuildingCells.insert(pCell);
+		}
+		// Movable units are expelled by ClearFoundation; they are not hard blockers.
+		CollectFootsOnFoundation(pCell, out.Foots);
+
+		if (terrainOrOverlay || hasBuilding)
+		{
+			out.BlockedCells.insert(pCell);
+		}
+	}
+
+	out.Valid = !out.Cells.empty();
+	return out.Valid;
+}
+
 // 清理地基：杀掉占格建筑，再清 Overlay。
 // 返回 false 表示还有无法清除的建筑，调用方不要强行 Unlimbo。
 bool PlacementManager::ClearFoundation(BuildingClass* pBuilding, const CoordStruct& location, BuildingClass* pExclude, bool boomBuilding)
@@ -191,6 +280,24 @@ bool PlacementManager::ClearFoundation(BuildingClass* pBuilding, const CoordStru
 			// 收集单位
 			CollectFootsOnFoundation(pCell, foots);
 		}
+	}
+
+	Debug::Log("[PlacementTrace] clear type=%s cells=%d buildings=%d foots=%d\n",
+		pBuilding->Type->ID, static_cast<int>(cells.size()),
+		static_cast<int>(buildings.size()), static_cast<int>(foots.size()));
+	for (CellClass* pCell : cells)
+	{
+		Debug::Log("[PlacementTrace] clear-before cell=%d,%d flags=%X\n",
+			pCell->MapCoords.X, pCell->MapCoords.Y, pCell->OccupationFlags);
+	}
+
+	// Non-destructive mode: a building on the foundation is a hard blocker.
+	// Units are still expelled below; buildings are never damaged/removed.
+	if (!boomBuilding && !buildings.empty())
+	{
+		Debug::Log("[PlacementTrace] clear-refused type=%s buildings=%d\n",
+			pBuilding->Type->ID, static_cast<int>(buildings.size()));
+		return false;
 	}
 
 	// 快速处理，如果是1x1直接用Scatter处理
@@ -244,6 +351,11 @@ bool PlacementManager::ClearFoundation(BuildingClass* pBuilding, const CoordStru
 		}
 	}
 
+	for (CellClass* pCell : cells)
+	{
+		Debug::Log("[PlacementTrace] clear-after cell=%d,%d flags=%X\n",
+			pCell->MapCoords.X, pCell->MapCoords.Y, pCell->OccupationFlags);
+	}
 	return true;
 }
 
@@ -265,6 +377,24 @@ bool PlacementManager::ForcePlace(BuildingClass* pBuilding, const CoordStruct& l
 	{
 		return false;
 	}
+	Debug::Log("[PlacementTrace] force type=%s coords=%d,%d,%d map=%d,%d\n",
+		pBuilding->Type->ID, pBuilding->Location.X, pBuilding->Location.Y,
+		pBuilding->Location.Z, pBuilding->GetMapCoords().X, pBuilding->GetMapCoords().Y);
+	if (pBuilding->Type->FoundationData)
+	{
+		for (const CellStruct* p = pBuilding->Type->FoundationData;
+			p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+		{
+			const CellStruct cell{
+				static_cast<short>(location.X / 256 + p->X),
+				static_cast<short>(location.Y / 256 + p->Y) };
+			if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
+			{
+				Debug::Log("[PlacementTrace] force-after cell=%d,%d flags=%X\n",
+					cell.X, cell.Y, pCell->OccupationFlags);
+			}
+		}
+	}
 
 	if (!noBuildup)
 	{
@@ -281,7 +411,7 @@ bool PlacementManager::ForcePlace(BuildingClass* pBuilding, const CoordStruct& l
 	}
 	else
 	{
-		// 移除所有动画，重新播放建造动画
+		// 清工作动画，保留 Buildup；落成后补回 SuperAnim
 		pBuilding->DestroyNthAnim(BuildingAnimSlot::All);
 		pBuilding->BeginMode(BStateType::Construction);
 		pBuilding->IsReadyToCommence = false;
@@ -335,7 +465,7 @@ bool PlacementManager::IsFoundationClear(BuildingClass* pBuilding, const CoordSt
 	return true;
 }
 
-bool PlacementManager::QueueBuildingPlacement(BuildingClass* pBuilding, const CoordStruct& location, DirType facing, bool noBuildup, bool boomBuilding)
+bool PlacementManager::QueueBuildingPlacement(BuildingClass* pBuilding, const CoordStruct& location, DirType facing, bool noBuildup, bool boomBuilding, int waitFrames)
 {
 	int cellCount = 0;
 	for (const CellStruct* p = pBuilding->Type->FoundationData; p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
@@ -345,7 +475,7 @@ bool PlacementManager::QueueBuildingPlacement(BuildingClass* pBuilding, const Co
 
 	PendingBuildingPlacement item;
 	item.Building = pBuilding;
-	item.MaxWaitFrames = 30 + cellCount * 3;
+	item.MaxWaitFrames = waitFrames > 0 ? waitFrames : (120 + cellCount * 3);
 	item.IsReady = [pBuilding, location]()
 		{
 			return IsFoundationClear(pBuilding, location);
@@ -416,12 +546,16 @@ bool PlacementManager::QueueBuildingPlacement(BuildingClass* pBuilding, const Co
 	return true;
 }
 
-bool PlacementManager::PutBuilding(BuildingClass* pBuilding, const CoordStruct& location, CellClass* pCell, bool forceCreate, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool& deferred, const CellStruct* pAnchor)
+bool PlacementManager::PutBuilding(BuildingClass* pBuilding, const CoordStruct& location, CellClass* pCell, bool forceCreate, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool& deferred, const CellStruct* pAnchor, int waitFrames)
 {
 	deferred = false;
 
 	const CellStruct anchor = pAnchor ? *pAnchor : GetBuildingAnchor(pBuilding, pCell->MapCoords);
 	CoordStruct xyz = CellClass::Cell2Coord(anchor, location.Z);
+	Debug::Log("[PlacementTrace] put type=%s click=%d,%d anchor=%d,%d xy=%d,%d,%d force=%d noBuildup=%d\n",
+		pBuilding->Type->ID, pCell->MapCoords.X, pCell->MapCoords.Y,
+		anchor.X, anchor.Y, xyz.X, xyz.Y, xyz.Z,
+		forceCreate ? 1 : 0, noBuildup ? 1 : 0);
 
 	if (forceCreate)
 	{
@@ -431,7 +565,9 @@ bool PlacementManager::PutBuilding(BuildingClass* pBuilding, const CoordStruct& 
 			return false;
 		}
 		// 清完地基后不立即放下：先让单位离开，再延迟放置
-		deferred = QueueBuildingPlacement(pBuilding, xyz, DirType::North, noBuildup, boomBuilding);
+		deferred = QueueBuildingPlacement(pBuilding, xyz, DirType::North, noBuildup, boomBuilding, waitFrames);
+		Debug::Log("[PlacementTrace] put-deferred type=%s deferred=%d\n",
+			pBuilding->Type->ID, deferred ? 1 : 0);
 		return deferred;
 	}
 
@@ -753,7 +889,8 @@ size_t PlacementManager::MoveFootsToOutside(
 }
 bool PlacementManager::SetCallbacks(BuildingClass* pBuilding,
 	std::function<void(BuildingClass*)> onPlaced,
-	std::function<void(BuildingClass*)> onFailed)
+	std::function<void(BuildingClass*)> onFailed,
+	TechnoClass* callbackOwner)
 {
 	for (PendingBuildingPlacement& item : _pendingPlacements)
 	{
@@ -761,10 +898,37 @@ bool PlacementManager::SetCallbacks(BuildingClass* pBuilding,
 		{
 			item.OnPlaced = std::move(onPlaced);
 			item.OnFailed = std::move(onFailed);
+			item.CallbackOwner = callbackOwner;
 			return true;
 		}
 	}
 	return false;
+}
+
+void PlacementManager::OnObjectUnInit(EventSystem* sender, Event e, void* args)
+{
+	(void)sender;
+	(void)e;
+	ObjectClass* object = static_cast<ObjectClass*>(args);
+	if (!object)
+	{
+		return;
+	}
+	for (auto it = _pendingPlacements.begin(); it != _pendingPlacements.end();)
+	{
+		if (it->Building == object)
+		{
+			it = _pendingPlacements.erase(it);
+			continue;
+		}
+		if (it->CallbackOwner == object)
+		{
+			it->CallbackOwner = nullptr;
+			it->OnPlaced = nullptr;
+			it->OnFailed = nullptr;
+		}
+		++it;
+	}
 }
 
 void PlacementManager::Update(EventSystem* sender, Event e, void* args)
@@ -808,7 +972,7 @@ void PlacementManager::Tick()
 
 	for (PendingBuildingPlacement& item : pending)
 	{
-		// 建筑已经被别处放置/销毁，队列里只留下空指针
+		// 对象退出事件会移除已销毁建筑；已被别处放置的建筑不再等待
 		if (!item.Building || !item.Building->InLimbo)
 		{
 			continue;
@@ -816,11 +980,26 @@ void PlacementManager::Tick()
 
 		++item.WaitedFrames;
 
-		// 先等地面清空；超时则强制执行 Place（内部会再 ClearFoundation）
-		if (item.WaitedFrames < item.MaxWaitFrames
-			&& item.IsReady && !item.IsReady())
+		// 先等地面清空；超时则取消本次放置，不能把仍被占用的地基强行盖上去。
+		const bool foundationReady = !item.IsReady || item.IsReady();
+		if (!foundationReady)
 		{
-			_pendingPlacements.push_back(std::move(item));
+			if (item.WaitedFrames < item.MaxWaitFrames)
+			{
+				_pendingPlacements.push_back(std::move(item));
+				continue;
+			}
+
+			Debug::Log("[PlacementManager] placement timeout building=%p waited=%d max=%d\n",
+				item.Building, item.WaitedFrames, item.MaxWaitFrames);
+			if (item.OnFailed)
+			{
+				item.OnFailed(item.Building);
+			}
+			else if (item.Building && item.Building->InLimbo)
+			{
+				item.Building->UnInit();
+			}
 			continue;
 		}
 

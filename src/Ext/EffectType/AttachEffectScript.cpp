@@ -1,6 +1,7 @@
-﻿#include "AttachEffectScript.h"
+#include "AttachEffectScript.h"
 
 #include <Ext/Helper/Status.h>
+#include <Ext/Skill/SkillUI.h>
 #include <Ext/Common/PrintTextManager.h>
 
 #include "EffectScript.h"
@@ -375,6 +376,17 @@ void AttachEffectScript::Awake()
 void AttachEffectScript::Destroy()
 {
 	EventSystems::General.RemoveHandler(Events::ObjectUnInitEvent, this, &AttachEffectScript::OnTechnoDelete);
+}
+
+void AttachEffectScript::Deactivate()
+{
+	const bool wasActive = this->IsActive();
+	Component::Deactivate();
+	if (wasActive)
+	{
+		SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno,
+			SkillAvailabilityChangeReason::AttachEffect);
+	}
 }
 
 void AttachEffectScript::Start(TechnoClass * pSource, HouseClass * pSourceHouse, CoordStruct warheadLocation, int aeMode, bool fromPassenger)

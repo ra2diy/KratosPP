@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <functional>
 #include <set>
@@ -23,9 +23,30 @@ static constexpr CoordStruct INF_SUBCELLS[3] =
 	{  64,  64, 0 }, // Southeast
 };
 
+enum class FoundationTerrainMode
+{
+	Default,
+	Amphibious,
+	Navy,
+	Everywhere
+};
+
+struct FoundationPreview
+{
+	bool Valid = false;
+	std::vector<CellStruct> Cells{};
+	std::set<CellClass*> BlockedCells{};
+	std::set<CellClass*> TerrainOrOverlayCells{};
+	std::set<CellClass*> BuildingCells{};
+	std::set<BuildingClass*> Buildings{};
+	std::set<FootClass*> Foots{};
+	bool HasOverlay = false;
+};
+
 struct PendingBuildingPlacement
 {
 	BuildingClass* Building = nullptr;
+	TechnoClass* CallbackOwner = nullptr;
 	int WaitedFrames = 0;
 	int MaxWaitFrames = 15; // 最多等待 15 帧
 
@@ -43,18 +64,27 @@ class PlacementManager
 {
 public:
 	// ReleaseGifts 在继承/AE 完成后补上“放置后”回调
-	static bool SetCallbacks(BuildingClass* pBuilding, std::function<void(BuildingClass*)> onPlaced, std::function<void(BuildingClass*)> onFailed = nullptr);
+	static bool SetCallbacks(BuildingClass* pBuilding, std::function<void(BuildingClass*)> onPlaced,
+		std::function<void(BuildingClass*)> onFailed = nullptr, TechnoClass* callbackOwner = nullptr);
 
 	// 放置工具
+	static CellStruct GetBuildingAnchor(const BuildingTypeClass* pType, CellStruct center) noexcept;
 	static CellStruct GetBuildingAnchor(const BuildingClass* pBuilding, CellStruct center) noexcept;
 	static CellStruct GetHostBuildingAnchor(const BuildingClass* pBuilding);
 
 	static void FinalizeVirtualBuilding(BuildingClass* pBuilding);
 
+	// 预览：不做任何修改，只按 GiftBox ClearFoundation 的同一套收集逻辑
+	// 返回该 Foundation 上会被清理的格子/建筑/单位/Overlay。
+	static bool PreviewFoundation(const BuildingTypeClass* pType,
+		const CoordStruct& location, BuildingClass* pExclude,
+		FoundationPreview& out,
+		FoundationTerrainMode mode = FoundationTerrainMode::Default);
+
 	// 放置建筑，含延迟放置，返回是否成功放置
 	static bool PutBuilding(BuildingClass* pBuilding, const CoordStruct& location, CellClass* pCell,
 		bool forceCreate, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool& deferred,
-		const CellStruct* pAnchor = nullptr);
+		const CellStruct* pAnchor = nullptr, int waitFrames = 0);
 	// 放置单位，返回是否成功放置，虚拟建筑也走这条逻辑（虚拟单位不占用格子）
 	static bool PutMobile(TechnoClass* pTechno, CellClass* pCell,
 		bool virtualUnit, bool forceCreate, CoordStruct& outCoords);
@@ -67,6 +97,7 @@ public:
 	static void Update(EventSystem* sender, Event e, void* args);
 	// Events::ScenarioStartEvent / ScenarioClearClassesEvent
 	static void Clear(EventSystem* sender, Event e, void* args);
+	static void OnObjectUnInit(EventSystem* sender, Event e, void* args);
 
 	// 存读档：存档前把队列全部强制放下；读档后清空运行时队列
 	static void SaveQueue(EventSystem* sender, Event e, void* args);
@@ -94,7 +125,7 @@ private:
 		const std::set<FootClass*>& foots,
 		std::vector<FootClass*>& unassigned);
 
-	static bool QueueBuildingPlacement(BuildingClass* pBuilding, const CoordStruct& location, DirType facing, bool noBuildup, bool boomBuilding);
+	static bool QueueBuildingPlacement(BuildingClass* pBuilding, const CoordStruct& location, DirType facing, bool noBuildup, bool boomBuilding, int waitFrames = 0);
 
 	static void Tick();
 	static void Flush();

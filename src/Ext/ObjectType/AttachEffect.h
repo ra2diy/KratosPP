@@ -130,7 +130,7 @@ public:
 	 */
 	void Attach(const std::vector<std::string>& types, const std::vector<double>& chances = {}, bool onceCheck = false,
 		ObjectClass* pSource = nullptr, HouseClass* pSourceHouse = nullptr,
-		CoordStruct warheadLocation = CoordStruct::Empty, int aeMode = -1, bool fromPassenger = false);
+		CoordStruct warheadLocation = CoordStruct::Empty, int aeMode = -1, bool fromPassenger = false, uint64_t sourceSkillId = 0);
 
 	/**
 	 *@brief 按照AE的Section来附加
@@ -145,7 +145,7 @@ public:
 	 */
 	void Attach(const std::string& type, bool onceCheck = false,
 		ObjectClass* pSource = nullptr, HouseClass* pSourceHouse = nullptr,
-		CoordStruct warheadLocation = CoordStruct::Empty, int aeMode = -1, bool fromPassenger = false);
+		CoordStruct warheadLocation = CoordStruct::Empty, int aeMode = -1, bool fromPassenger = false, uint64_t sourceSkillId = 0);
 
 	/**
 	 *@brief 附加一个AE
@@ -159,7 +159,7 @@ public:
 	 */
 	void Attach(const AttachEffectData& data,
 		ObjectClass* pSource = nullptr, HouseClass* pSourceHouse = nullptr,
-		CoordStruct warheadLocation = CoordStruct::Empty, int aeMode = -1, bool fromPassenger = false);
+		CoordStruct warheadLocation = CoordStruct::Empty, int aeMode = -1, bool fromPassenger = false, uint64_t sourceSkillId = 0);
 
 	/**
 	 *@brief 由自身武器发射赋予自身AE

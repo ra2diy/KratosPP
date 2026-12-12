@@ -1,7 +1,9 @@
-﻿#include "AttachEffect.h"
+#include "AttachEffect.h"
 
 #include <BuildingClass.h>
 #include <MissionClass.h>
+
+#include <Ext/Skill/SkillUI.h>
 
 #include <Common/INI/INI.h>
 
@@ -324,7 +326,7 @@ void AttachEffect::Attach(const AttachEffectTypeData* typeData)
 
 void AttachEffect::Attach(const std::vector<std::string>& types, const std::vector<double>& chances, bool onceCheck,
 	ObjectClass* pSource, HouseClass* pSourceHouse,
-	CoordStruct warheadLocation, int aeMode, bool fromPassenger)
+	CoordStruct warheadLocation, int aeMode, bool fromPassenger, uint64_t sourceSkillId)
 {
 	if (!types.empty())
 	{
@@ -333,7 +335,7 @@ void AttachEffect::Attach(const std::vector<std::string>& types, const std::vect
 		{
 			if (Bingo(chances, index))
 			{
-				Attach(type, onceCheck, pSource, pSourceHouse, warheadLocation, aeMode, fromPassenger);
+				Attach(type, onceCheck, pSource, pSourceHouse, warheadLocation, aeMode, fromPassenger, sourceSkillId);
 			}
 			index++;
 		}
@@ -342,7 +344,7 @@ void AttachEffect::Attach(const std::vector<std::string>& types, const std::vect
 
 void AttachEffect::Attach(const std::string& type, bool onceCheck,
 	ObjectClass* pSource, HouseClass* pSourceHouse,
-	CoordStruct warheadLocation, int aeMode, bool fromPassenger)
+	CoordStruct warheadLocation, int aeMode, bool fromPassenger, uint64_t sourceSkillId)
 {
 	if (IsNotNone(type))
 	{
@@ -353,14 +355,14 @@ void AttachEffect::Attach(const std::string& type, bool onceCheck,
 			{
 				return;
 			}
-			Attach(*data, pSource, pSourceHouse, warheadLocation, aeMode, fromPassenger);
+			Attach(*data, pSource, pSourceHouse, warheadLocation, aeMode, fromPassenger, sourceSkillId);
 		}
 	}
 }
 
 void AttachEffect::Attach(const AttachEffectData& data,
 	ObjectClass* pSource, HouseClass* pSourceHouse,
-	CoordStruct warheadLocation, int aeMode, bool fromPassenger)
+	CoordStruct warheadLocation, int aeMode, bool fromPassenger, uint64_t sourceSkillId)
 {
 	if (!data.Enable)
 	{
@@ -699,9 +701,12 @@ void AttachEffect::Attach(const AttachEffectData& data,
 			// 初始化AE
 			auto ae = dynamic_cast<AttachEffectScript*>(c);
 			ae->AEData = data;
+			ae->SourceSkillId = sourceSkillId;
 			// 激活AE
 			ae->EnsureAwaked();
 			ae->Start(pAttacker, pAttackingHouse, warheadLocation, aeMode, fromPassenger);
+			SkillUIManager::NotifyUnitAvailabilityChanged(pTechno,
+				SkillAvailabilityChangeReason::AttachEffect);
 		}
 
 	}

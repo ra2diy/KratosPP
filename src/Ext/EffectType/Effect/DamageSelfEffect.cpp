@@ -1,4 +1,4 @@
-﻿#include "DamageSelfEffect.h"
+#include "DamageSelfEffect.h"
 
 #include <Ext/Helper/Finder.h>
 #include <Ext/Helper/FLH.h>
@@ -10,6 +10,7 @@
 #include <Extension/WarheadTypeExt.h>
 
 #include <Ext/BulletType/BulletStatus.h>
+#include <Ext/Skill/SkillStatus.h>
 #include <Ext/TechnoType/TechnoStatus.h>
 
 void DamageSelfEffect::OnStart()
@@ -147,7 +148,13 @@ void DamageSelfEffect::OnUpdate()
 						if (!_isToyWarhead)
 						{
 							// 血量可以减到负数不死
+							const int oldHealth = pTechno->Health;
 							pTechno->Health -= *args.Damage;
+							if (oldHealth != pTechno->Health)
+							{
+								SkillStatus::OnHealthChanged(
+									pTechno, oldHealth, pTechno->Health);
+							}
 						}
 
 						_gameObject->Foreach([&](Component* c)

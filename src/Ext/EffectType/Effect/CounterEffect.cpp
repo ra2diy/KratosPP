@@ -1,11 +1,42 @@
-﻿#include "CounterEffect.h"
+#include "CounterEffect.h"
 
 #include <Ext/Helper/Finder.h>
 #include <Ext/Helper/FLH.h>
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/Status.h>
+#include <algorithm>
 
 #include <Extension/WarheadTypeExt.h>
+
+namespace CounterChange
+{
+	std::vector<Handler> Handlers;
+
+	void Subscribe(Handler handler)
+	{
+		if (handler)
+		{
+			Handlers.push_back(handler);
+		}
+	}
+
+	void Unsubscribe(Handler handler)
+	{
+		Handlers.erase(std::remove(Handlers.begin(), Handlers.end(), handler),
+			Handlers.end());
+	}
+
+	void Notify(TechnoClass* unit, const std::string& mark,
+		double oldValue, double newValue)
+	{
+		Debug::Log("[CounterEvent] unit=%p mark=%s old=%.2f new=%.2f handlers=%d\n",
+			unit, mark.c_str(), oldValue, newValue, static_cast<int>(Handlers.size()));
+		for (Handler handler : Handlers)
+		{
+			handler(unit, mark, oldValue, newValue);
+		}
+	}
+}
 
 void CounterEffect::Watch()
 {
@@ -83,6 +114,7 @@ void CounterEffect::RemoveSelfFromManager()
 void CounterEffect::OnStart()
 {
 	ResetNum();
+	RecoverTimer = Data->RecoverRate > 0 ? Data->RecoverRate : 0;
 	// 向AE管理器注册自己
 	AddSelfToManager();
 }
@@ -95,6 +127,10 @@ void CounterEffect::OnPause()
 
 void CounterEffect::OnRecover()
 {
+	if (RecoverTimer <= 0 && Data->RecoverRate > 0)
+	{
+		RecoverTimer = Data->RecoverRate;
+	}
 	// 向AE管理器注册自己
 	AddSelfToManager();
 }
@@ -103,14 +139,33 @@ void CounterEffect::OnUpdate()
 {
 	if (!AE->OwnerIsDead())
 	{
+		Recover();
 		Watch();
 	}
+}
+
+void CounterEffect::Recover()
+{
+	if (Data->RecoverAmount == 0 || Data->RecoverRate <= 0)
+	{
+		return;
+	}
+
+	if (RecoverTimer > 0)
+	{
+		--RecoverTimer;
+		return;
+	}
+
+	ModifyCount(CounterAction::ADD, Data->RecoverAmount);
+	RecoverTimer = Data->RecoverRate;
 }
 
 void CounterEffect::OnWarpUpdate()
 {
 	if (!AE->OwnerIsDead())
 	{
+		Recover();
 		Watch();
 	}
 }
@@ -141,6 +196,7 @@ void CounterEffect::OnReceiveDamageReal(int* pRealDamage, WarheadTypeClass* pWH,
 
 void CounterEffect::ModifyCount(CounterAction action, double num)
 {
+	const double oldCount = this->CountNum;
 	switch (action)
 	{
 	case CounterAction::INIT:
@@ -165,10 +221,16 @@ void CounterEffect::ModifyCount(CounterAction action, double num)
 	{
 		CountNum = Data->Max;
 	}
+	if (oldCount != CountNum)
+	{
+		CounterChange::Notify(abstract_cast<TechnoClass*>(pObject),
+			Data->Mark, oldCount, CountNum);
+	}
 }
 
 void CounterEffect::ResetNum()
 {
+	const double oldCount = this->CountNum;
 	double num = Data->Num;
 	if (Data->NumType != CounterType::Number)
 	{
@@ -197,6 +259,11 @@ void CounterEffect::ResetNum()
 		}
 	}
 	CountNum = num;
+	if (oldCount != CountNum)
+	{
+		CounterChange::Notify(abstract_cast<TechnoClass*>(pObject),
+			Data->Mark, oldCount, CountNum);
+	}
 }
 
 void CounterEffect::RemoveCounter()
