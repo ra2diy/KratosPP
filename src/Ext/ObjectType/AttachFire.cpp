@@ -1,4 +1,4 @@
-﻿#include "AttachFire.h"
+#include "AttachFire.h"
 
 void AttachFire::FireMissionDone()
 {
@@ -14,7 +14,7 @@ void AttachFire::FireOwnWeapon(int weaponIdx, AbstractClass* pTarget, int delay,
 
 bool AttachFire::FireCustomWeapon(TechnoClass* pAttacker, AbstractClass* pTarget, HouseClass* pAttackingHouse,
 	WeaponTypeClass* pWeapon, WeaponTypeExt::TypeData weaponTypeData,
-	CoordStruct flh, bool isOnBody, bool isOnTarget, FireBulletToTarget callback, CoordStruct sourcePos)
+	CoordStruct flh, bool isOnBody, bool isOnTarget, FireBulletToTarget callback, CoordStruct sourcePos, int rangeOverride)
 {
 	// 不允许朝这个目标发射
 	if (!weaponTypeData.CanFireToTarget(pTarget, abstract_cast<ObjectClass*>(pObject), pAttacker, pAttackingHouse, pWeapon))
@@ -70,6 +70,7 @@ bool AttachFire::FireCustomWeapon(TechnoClass* pAttacker, AbstractClass* pTarget
 			}
 			// 模拟burst发射武器
 			SimulateBurst newBurst{ pTarget, pAttacker, pAttackingHouse, pWeapon, weaponTypeData, minRange, maxRange, flh, isOnBody, isOnTarget, burst, flipY, callback };
+			newBurst.RangeOverride = rangeOverride;
 			SimulateBurstFire(newBurst);
 			// 入队
 			_simulateBurst.emplace_back(newBurst);
@@ -103,6 +104,10 @@ bool AttachFire::FireCustomWeapon(TechnoClass* pAttacker, AbstractClass* pTarget
 				}
 				// 发射武器，全射出去
 				BulletClass* pBullet = FireBulletTo(abstract_cast<ObjectClass*>(pObject), pAttacker, pTarget, pAttackingHouse, pWeapon, srcPos, targetPos, bulletVelocity, flh, !isOnBody);
+				if (pBullet && rangeOverride > 0)
+				{
+					pBullet->Range = rangeOverride;
+				}
 				// 记录下子机发射器的开火坐标
 				if (pWeapon->Spawner)
 				{
@@ -121,14 +126,14 @@ bool AttachFire::FireCustomWeapon(TechnoClass* pAttacker, AbstractClass* pTarget
 
 bool AttachFire::FireCustomWeapon(TechnoClass* pAttacker, AbstractClass* pTarget, HouseClass* pAttackingHouse,
 	std::string weaponId,
-	CoordStruct flh, bool isOnBody, bool isOnTarget, FireBulletToTarget callback, CoordStruct sourcePos)
+	CoordStruct flh, bool isOnBody, bool isOnTarget, FireBulletToTarget callback, CoordStruct sourcePos, int rangeOverride)
 {
 	bool isFire = false;
 	WeaponTypeClass* pWeapon = WeaponTypeClass::Find(weaponId.c_str());
 	if (pWeapon)
 	{
 		WeaponTypeExt::TypeData weaponTypeData = *GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(pWeapon);
-		isFire = FireCustomWeapon(pAttacker, pTarget, pAttackingHouse, pWeapon, weaponTypeData, flh, isOnBody, isOnTarget, callback, sourcePos);
+		isFire = FireCustomWeapon(pAttacker, pTarget, pAttackingHouse, pWeapon, weaponTypeData, flh, isOnBody, isOnTarget, callback, sourcePos, rangeOverride);
 	}
 	return isFire;
 }
@@ -208,6 +213,10 @@ void AttachFire::SimulateBurstFireOnce(SimulateBurst& burst)
 	CoordStruct tempFLH = burst.FLH;
 	tempFLH.Y *= burst.FlipY;
 	BulletClass* pBullet = FireBulletTo(abstract_cast<ObjectClass*>(pObject), burst.pAttacker, burst.pTarget, burst.pAttackingHouse, pWeapon, sourcePos, targetPos, bulletVelocity, tempFLH, !burst.IsOnBody);
+	if (pBullet && burst.RangeOverride > 0)
+	{
+		pBullet->Range = burst.RangeOverride;
+	}
 	// 记录下子机发射器的开火坐标
 	if (pWeapon->Spawner)
 	{

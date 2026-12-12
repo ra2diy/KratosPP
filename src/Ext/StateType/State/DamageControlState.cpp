@@ -1,8 +1,9 @@
-﻿#include "DamageControlState.h"
+#include "DamageControlState.h"
 
 #include <algorithm>
 
 #include <Ext/EffectType/Effect/DamageControlEffect.h>
+#include <Ext/Skill/SkillStatus.h>
 #include <Ext/Helper/MathEx.h>
 #include <Ext/Helper/Scripts.h>
 
@@ -276,7 +277,13 @@ void DamageControlState::OnReceiveDamage(args_ReceiveDamage* args)
 			{
 				// 管线只能改原始伤害，而它之后还要被护甲与 verses 缩小，
 				// 所以这里直接把血量设成 1，保证单位精确剩 1 血
+				const int oldHealth = pTechno->Health;
 				pTechno->Health = 1;
+				if (oldHealth != pTechno->Health)
+				{
+					SkillStatus::OnHealthChanged(
+						pTechno, oldHealth, pTechno->Health);
+				}
 			}
 		}
 	}
@@ -294,7 +301,10 @@ void DamageControlState::OnReceiveDamage(args_ReceiveDamage* args)
 			// 负数写回伤害通道到不了治疗，所以把治疗量直接加到血量，伤害写 0
 			if (damage < 0)
 			{
+				const int oldHealth = pTechno->Health;
 				pTechno->Health += -damage;
+				SkillStatus::OnHealthChanged(
+					pTechno, oldHealth, pTechno->Health);
 			}
 			*args->Damage = 0;
 		}

@@ -29,6 +29,7 @@ public:
 	{
 		EffectScript::Clean();
 		CountNum = 0;
+		RecoverTimer = 0;
 	}
 
 	virtual void OnStart() override;
@@ -46,12 +47,14 @@ public:
 
 	// 计数器数值，支持小数
 	double CountNum = 0;
+	int RecoverTimer = 0;
 
 #pragma region Save/Load
 	template <typename T>
 	bool Serialize(T& stream) {
 		return stream
 			.Process(this->CountNum)
+			.Process(this->RecoverTimer)
 			.Success();
 	};
 
@@ -71,6 +74,7 @@ public:
 #pragma endregion
 private:
 	void Watch();
+	void Recover();
 
 	int CalculateRemainingDamage(int Damage);
 

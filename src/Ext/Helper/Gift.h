@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <functional>
 #include <string>
@@ -17,12 +17,16 @@
 #include <Ext/StateType/State/GiftBoxData.h>
 
 class AttachEffect;
+class BuildingClass;
 
-bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell = nullptr, bool virtualUnit = false, bool forceCreate = true, bool noBuildup = false, bool boomBuilding = true, BuildingClass* pExclude = nullptr, bool* pDeferred = nullptr, const CellStruct* pAnchor = nullptr);
+void BeginBuildingConstruction(BuildingClass* pBuilding);
 
-TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup = false, bool boomBuilding = true, BuildingClass* pExclude = nullptr, bool* pDeferred = nullptr);
+bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell = nullptr, bool virtualUnit = false, bool forceCreate = true, bool noBuildup = false, bool boomBuilding = true, BuildingClass* pExclude = nullptr, bool* pDeferred = nullptr, const CellStruct* pAnchor = nullptr,
+	bool legacyMobile = false, int placementWaitFrames = 0);
 
-TechnoClass* CreateAndPutTechno(std::string id, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup = false, bool boomBuilding = true, BuildingClass* pExclude = nullptr, bool* pDeferred = nullptr);
+TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup = false, bool boomBuilding = true, BuildingClass* pExclude = nullptr, bool* pDeferred = nullptr, const CellStruct* pAnchor = nullptr, bool legacyMobile = false, int placementWaitFrames = 0);
+
+TechnoClass* CreateAndPutTechno(std::string id, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup = false, bool boomBuilding = true, BuildingClass* pExclude = nullptr, bool* pDeferred = nullptr, const CellStruct* pAnchor = nullptr, bool legacyMobile = false, int placementWaitFrames = 0);
 
 bool RealReleaseGift(std::string id, ObjectClass* pOwner, HouseClass* pHouse,
 	CoordStruct location, // 预订投放位置

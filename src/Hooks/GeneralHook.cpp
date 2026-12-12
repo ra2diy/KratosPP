@@ -11,6 +11,7 @@
 #include <Common/INI/INI.h>
 #include <Common/INI/INIConstant.h>
 #include <Ext/Common/PlacementManager.h>
+#include <Ext/Skill/SkillStatus.h>
 
 #include <Ext/Helper/MathEx.h>
 
@@ -39,6 +40,7 @@ public:
 		EventSystems::General.AddHandler(Events::ScenarioStartEvent, TechnoExt::ClearPreOcc);
 		// 对象销毁时释放它的预占用，防止悬垂 key 与幽灵占格
 		EventSystems::General.AddHandler(Events::ObjectUnInitEvent, TechnoExt::OnObjectUnInit);
+		EventSystems::General.AddHandler(Events::ObjectUnInitEvent, PlacementManager::OnObjectUnInit);
 		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, INI::ClearBuffer);
 		// 必须排在 INI::ClearBuffer 之后（同一事件按注册顺序执行）：让 4 个规则缓存失效
 		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, ClearCommonStatusCache);
@@ -46,6 +48,7 @@ public:
 		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, PlacementManager::Clear);
 		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, FireSuperManager::Update);
 		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, PlacementManager::Update);
+		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, SkillStatus::OnLogicUpdate);
 	}
 };
 

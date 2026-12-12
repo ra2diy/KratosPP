@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <cstdint>
 #include <cstddef>
@@ -80,6 +80,11 @@ public:
 		/// 载荷 = TechnoScriptCommandEvent::EventData = 6 字节（TargetClass 5B + 命令字节 1B）
 		/// ⇒ 不超过 SmallPayloadMax(6) ⇒ 自动走**小隧道 0x50**（0x51 大隧道仍空闲）</summary>
 		TechnoScriptCommand = 2,
+
+		/// <summary>技能施法命令：caster + 技能稳定 Index + 目标类型/目标。</summary>
+		SkillCast = 3,
+
+		SkillCommand = 4,
 	};
 
 	/// <summary>隧道内层信封头</summary>

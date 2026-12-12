@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <string>
 #include <map>
@@ -564,6 +564,19 @@ public:
 	std::string GetSection()
 	{
 		return m_Buffer->Section;
+	}
+
+	std::map<std::string, std::string> GetAllUnparsed() const
+	{
+		std::map<std::string, std::string> result = m_Buffer->Unparsed;
+		if (m_LinkedBuffer)
+		{
+			for (const auto& [key, value] : m_LinkedBuffer->GetAllUnparsed())
+			{
+				result.emplace(key, value);
+			}
+		}
+		return result;
 	}
 
 	void ClearBuffer() {}

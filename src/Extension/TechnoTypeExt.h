@@ -1,4 +1,7 @@
-﻿#pragma once
+#pragma once
+
+#include <string>
+#include <vector>
 
 #include <TechnoTypeClass.h>
 
@@ -55,6 +58,10 @@ public:
 		int DeployedCrushableLevel_Veteran = -1;
 		int DeployedCrushableLevel_Elite = -1;
 
+		// Kratos Skill / UI
+		std::vector<std::string> Skills{};
+		std::vector<std::string> CommandSets{};
+
 		virtual void Read(INIBufferReader* reader) override
 		{
 			// 读取全局设置
@@ -105,6 +112,9 @@ public:
 			DeployedCrushableLevel = reader->Get("DeployedCrushableLevel", DeployedCrushableLevel);
 			DeployedCrushableLevel_Veteran = reader->Get("DeployedCrushableLevel.Veteran", DeployedCrushableLevel_Veteran);
 			DeployedCrushableLevel_Elite = reader->Get("DeployedCrushableLevel.Elite", DeployedCrushableLevel_Elite);
+
+			Skills = reader->GetList<std::string>("Skills", std::vector<std::string>{});
+			CommandSets = reader->GetList<std::string>("UI.CommandSets", std::vector<std::string>{});
 		}
 	};
 

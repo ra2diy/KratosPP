@@ -202,6 +202,7 @@ bool Common::DetachFromDebugger()
 					{
 						BOOL ret = TerminateProcess(hDbgProcess, EXIT_SUCCESS);
 						CloseHandle(hDbgProcess);
+						NtClose(hDebug);
 						return ret;
 					}
 				}

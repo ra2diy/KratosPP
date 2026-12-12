@@ -236,6 +236,7 @@ public:
 	}
 	virtual bool Save(ExStreamWriter& stream) const override
 	{
+		EffectData::Save(stream);
 		return const_cast<AmmoTriggerData*>(this)->Serialize(stream);
 	}
 #pragma endregion

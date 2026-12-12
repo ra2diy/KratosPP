@@ -25,7 +25,7 @@
 
 
 
-bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell, bool virtualUnit, bool forceCreate, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool* pDeferred, const CellStruct* pAnchor)
+bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell, bool virtualUnit, bool forceCreate, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool* pDeferred, const CellStruct* pAnchor, bool legacyMobile, int placementWaitFrames)
 {
 	if (pDeferred)
 	{
@@ -50,7 +50,7 @@ bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell, 
 	if (realBuilding)
 	{
 		bool deferred = false;
-		const bool result = PlacementManager::PutBuilding(pBuilding, location, pCell, forceCreate, noBuildup, boomBuilding, pExclude, deferred, pAnchor);
+		const bool result = PlacementManager::PutBuilding(pBuilding, location, pCell, forceCreate, noBuildup, boomBuilding, pExclude, deferred, pAnchor, placementWaitFrames);
 		if (pDeferred)
 		{
 			*pDeferred = deferred;
@@ -70,6 +70,44 @@ bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell, 
 			pBuilding->Owner->RecheckTechTree = true;
 		}
 
+		return true;
+	}
+
+	// GiftBox 移动礼物：恢复旧路径。旧实现直接 Unlimbo + SetLocation，
+	// 不因 Unlimbo 返回 false 丢弃礼物；找格由引擎 Unlimbo 负责。
+	if (legacyMobile)
+	{
+		const DWORD occFlags = pCell->OccupationFlags;
+		CoordStruct xyz = pCell->GetCoordsWithBridge();
+		if (pTechno->WhatAmI() == AbstractType::Infantry)
+		{
+			const int x = xyz.X;
+			const int y = xyz.Y;
+			const int dX = location.X - x;
+			const int dY = location.Y - y;
+			if (dX > 0 && dY < 0)
+			{
+				xyz = CoordStruct{ x + 64, y - 64 };
+			}
+			else if (dX < 0 && dY > 0)
+			{
+				xyz = CoordStruct{ x - 64, y + 64 };
+			}
+			else if (dX > 0 && dY > 0)
+			{
+				xyz = CoordStruct{ x + 64, y + 64 };
+			}
+		}
+		{
+			ScenarioInitScope scope;
+			pTechno->Unlimbo(xyz, DirType::East);
+		}
+		if (virtualUnit)
+		{
+			pCell->OccupationFlags = occFlags;
+		}
+		xyz.Z = location.Z;
+		pTechno->SetLocation(xyz);
 		return true;
 	}
 
@@ -97,7 +135,7 @@ bool TryPutTechno(TechnoClass* pTechno, CoordStruct location, CellClass* pCell, 
 }
 
 
-TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool* pDeferred)
+TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool* pDeferred, const CellStruct* pAnchor, bool legacyMobile, int placementWaitFrames)
 {
 	if (!pType)
 	{
@@ -105,7 +143,9 @@ TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, Coor
 	}
 
 	TechnoClass* pTechno = abstract_cast<TechnoClass*, true>(pType->CreateObject(pHouse));
-	if (pTechno && TryPutTechno(pTechno, location, pCell, false, true, noBuildup, boomBuilding, pExclude, pDeferred))
+	Debug::Log("[PlacementTrace] tryput anchor=%p cell=%d,%d\n",
+		pAnchor, pAnchor ? pAnchor->X : -1, pAnchor ? pAnchor->Y : -1);
+	if (pTechno && TryPutTechno(pTechno, location, pCell, false, true, noBuildup, boomBuilding, pExclude, pDeferred, pAnchor, legacyMobile, placementWaitFrames))
 	{
 		return pTechno;
 	}
@@ -116,14 +156,14 @@ TechnoClass* CreateAndPutTechno(TechnoTypeClass* pType, HouseClass* pHouse, Coor
 	return nullptr;
 }
 
-TechnoClass* CreateAndPutTechno(std::string id, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool* pDeferred)
+TechnoClass* CreateAndPutTechno(std::string id, HouseClass* pHouse, CoordStruct location, CellClass* pCell, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool* pDeferred, const CellStruct* pAnchor, bool legacyMobile, int placementWaitFrames)
 {
 	if (IsNotNone(id))
 	{
 		TechnoTypeClass* pType = TechnoTypeClass::Find(id.c_str());
 		if (pType)
 		{
-			return CreateAndPutTechno(pType, pHouse, location, pCell, noBuildup, boomBuilding, pExclude, pDeferred);
+			return CreateAndPutTechno(pType, pHouse, location, pCell, noBuildup, boomBuilding, pExclude, pDeferred, pAnchor, legacyMobile, placementWaitFrames);
 		}
 	}
 	return nullptr;
@@ -406,7 +446,7 @@ void ReleaseGifts(std::vector<std::string> gifts, GiftBoxEntity data, BoxStateCa
 		bool deferred = false;
 		if (!TryPutTechno(item.Gift, item.Location, item.Cell,
 			false, true, item.NoBuildup, item.BoomBuilding, pExclude, &deferred,
-			item.HasAnchor ? &item.Anchor : nullptr))
+			item.HasAnchor ? &item.Anchor : nullptr, true, 0))
 		{
 			Debug::Log("Warning: Gift box release gift failed to place [%s]\n", item.Type ? item.Type->ID : "?");
 			item.Gift->UnInit();

@@ -1,4 +1,4 @@
-﻿#include "EffectScript.h"
+#include "EffectScript.h"
 
 #include <Ext/Helper/Status.h>
 

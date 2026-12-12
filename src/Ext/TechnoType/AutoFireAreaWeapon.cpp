@@ -1,10 +1,11 @@
-﻿#include "AutoFireAreaWeapon.h"
+#include "AutoFireAreaWeapon.h"
 
 #include <Extension/WeaponTypeExt.h>
 
 #include <Ext/Helper/Scripts.h>
 
 #include <Ext/ObjectType/AttachEffect.h>
+#include <Ext/Skill/SkillStatus.h>
 
 AutoFireAreaWeaponData* AutoFireAreaWeapon::GetAutoAreaData()
 {
@@ -69,6 +70,7 @@ void AutoFireAreaWeapon::OnUpdate()
 				{
 					pTechno->Ammo = leftAmmo;
 					pTechno->StartReloading();
+					SkillStatus::OnAmmoChanged(pTechno, technoAmmo, leftAmmo);
 				}
 			}
 			int rof = pWeapon->ROF;

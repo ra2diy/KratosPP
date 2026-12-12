@@ -1,9 +1,11 @@
-﻿#include <exception>
+#include <exception>
 #include <Windows.h>
 
 #include <GeneralStructures.h>
 #include <SpecificStructures.h>
 #include <TechnoClass.h>
+#include <BuildingClass.h>
+#include <MapClass.h>
 #include <VoxelAnimTypeClass.h>
 #include <DriveLocomotionClass.h>
 #include <JumpjetLocomotionClass.h>
@@ -22,6 +24,8 @@
 #include <Ext/Helper/Weapon.h>
 
 #include <Ext/Common/CommonStatus.h>
+#include <Ext/Skill/SkillStatus.h>
+#include <Ext/Skill/SkillUI.h>
 #include <Ext/Common/ExpandAnimsManager.h>
 #include <Ext/EffectType/Effect/StandEffect.h>
 #include <Ext/ObjectType/AttachEffect.h>
@@ -37,14 +41,15 @@
 
 DEFINE_HOOK(0x6F3260, TechnoClass_CTOR, 0x5)
 {
+	GET(TechnoClass*, pItem, ESI);
+
 	// skip this Allocate just left TechnoClass_Load_Suffix => LoadKey to Allocate
 	// when is loading a save game.
 	if (!Common::IsLoadGame)
 	{
-		GET(TechnoClass*, pItem, ESI);
-
 		TechnoExt::ExtMap.TryAllocate(pItem);
 	}
+	SkillOwnerHook_Install(pItem);
 	return 0;
 }
 
@@ -362,6 +367,9 @@ DEFINE_HOOK(0x701DFF, TechnoClass_ReceiveDamageEnd, 0x7)
 	{
 		pExt->_GameObject->Foreach([&](Component* c)
 			{ if (auto cc = dynamic_cast<ITechnoScript*>(c)) { cc->OnReceiveDamageEnd(pRealDamage, pWH, damageState, pAttacker, pAttackingHouse); } });
+
+		const int oldHealth = pThis->Health + *pRealDamage;
+		SkillStatus::OnHealthChanged(pThis, oldHealth, pThis->Health);
 	}
 
 	return 0;
@@ -1377,6 +1385,29 @@ DEFINE_HOOK(0x44A04C, BuildingClass_Selling_TransferAE, 0x6)
 	GET(BuildingClass*, pBuilding, EBP);
 	GET(UnitClass*, pUnit, EBX);
 
+	if (pBuilding && pBuilding->Type)
+	{
+		const CellStruct map = pBuilding->GetMapCoords();
+		Debug::Log("[PlacementTrace] sell-before type=%s map=%d,%d location=%d,%d\n",
+			pBuilding->Type->ID, map.X, map.Y,
+			pBuilding->Location.X, pBuilding->Location.Y);
+		if (pBuilding->Type->FoundationData)
+		{
+			for (const CellStruct* p = pBuilding->Type->FoundationData;
+				p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+			{
+				const CellStruct cell{
+					static_cast<short>(map.X + p->X),
+					static_cast<short>(map.Y + p->Y) };
+				if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
+				{
+					Debug::Log("[PlacementTrace] sell-before-cell cell=%d,%d flags=%X\n",
+						cell.X, cell.Y, pCell->OccupationFlags);
+				}
+			}
+		}
+	}
+
 	TechnoStatus* status = nullptr;
 	if (TryGetStatus<TechnoExt>(static_cast<TechnoClass*>(pBuilding), status))
 	{
@@ -1385,4 +1416,96 @@ DEFINE_HOOK(0x44A04C, BuildingClass_Selling_TransferAE, 0x6)
 	}
 
 	return 0;
+}
+
+DEFINE_HOOK(0x6F5E37, TechnoClass_DrawExtras_HoverHealthBar, 0x6)
+{
+	enum { Permanent = 0x6F5E41 };
+	GET(TechnoClass*, pThis, EBP);
+
+	if (pThis && pThis->IsMouseHovering)
+	{
+		return Permanent;
+	}
+
+	return 0;
+}
+
+DEFINE_HOOK(0x43FE69, BuildingClass_AI_ConstructionAnims, 0xA)
+{
+	GET(BuildingClass*, pThis, ESI);
+	if (pThis->BState == BStateType::Construction && !pThis->IsReadyToCommence)
+	{
+		for (int slot = 0; slot <= static_cast<int>(BuildingAnimSlot::SuperLowPower); ++slot)
+		{
+			pThis->DestroyNthAnim(static_cast<BuildingAnimSlot>(slot));
+		}
+	}
+	return 0;
+}
+
+DEFINE_HOOK(0x6FA145, TechnoClass_Update_RankChanged, 0x6)
+{
+	GET(TechnoClass*, pThis, ESI);
+	GET(int, newRank, EAX);
+	const int oldRank = static_cast<int>(pThis->CurrentRanking);
+	pThis->CurrentRanking = static_cast<Rank>(newRank);
+	if (oldRank != static_cast<int>(Rank::Invalid) && oldRank != newRank)
+	{
+		SkillUIManager::NotifyUnitAvailabilityChanged(pThis,
+			SkillAvailabilityChangeReason::Veterancy);
+	}
+	return 0x6FA14B;
+}
+
+DEFINE_HOOK(0x6FA751, TechnoClass_Update_SelfHeal_Report, 0x5)
+{
+	GET(TechnoClass*, pThis, ESI);
+	const int oldHealth = pThis->Health;
+	SkillStatus::OnHealthChanged(pThis, oldHealth, oldHealth + 1);
+	R->EAX(oldHealth);
+	R->ECX(pThis);
+	return 0x6FA756;
+}
+
+DEFINE_HOOK(0x6F4D59, TechnoClass_Repair_HealthStore, 0x6)
+{
+	GET(TechnoClass*, pThis, ESI);
+	GET(int, repairStep, EDI);
+	const int oldHealth = pThis->Health;
+	const int newHealth = oldHealth + repairStep;
+	pThis->Health = newHealth;
+	pThis->EstimatedHealth += repairStep;
+	SkillStatus::OnHealthChanged(pThis, oldHealth, newHealth);
+	return 0x6F4D5F;
+}
+DEFINE_HOOK(0x4F995C, HouseClass_GiveMoney_Report, 0x6)
+{
+	GET(HouseClass*, pThis, ECX);
+	GET(int, newBalance, EDX);
+	GET_STACK(int, amount, 0x4);
+	const int oldBalance = newBalance - amount;
+	pThis->Balance = newBalance;
+	SkillStatus::OnMoneyChanged(pThis, oldBalance, newBalance);
+	return 0x4F9962;
+}
+
+DEFINE_HOOK(0x4F98BF, HouseClass_TakeMoney_ReportA, 0x6)
+{
+	GET(HouseClass*, pThis, EBX);
+	GET(int, newBalance, EAX);
+	const int oldBalance = pThis->Balance;
+	pThis->Balance = newBalance;
+	SkillStatus::OnMoneyChanged(pThis, oldBalance, newBalance);
+	return 0x4F98C5;
+}
+
+DEFINE_HOOK(0x4F98D5, HouseClass_TakeMoney_ReportB, 0x6)
+{
+	GET(HouseClass*, pThis, EBX);
+	GET(int, newBalance, ECX);
+	const int oldBalance = pThis->Balance;
+	pThis->Balance = newBalance;
+	SkillStatus::OnMoneyChanged(pThis, oldBalance, newBalance);
+	return 0x4F98DB;
 }
