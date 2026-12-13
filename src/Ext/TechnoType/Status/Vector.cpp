@@ -1,5 +1,6 @@
 #include "../TechnoStatus.h"
 
+#include <AircraftTrackerClass.h>
 #include <JumpjetLocomotionClass.h>
 
 #include <Ext/Helper/FLH.h>
@@ -16,6 +17,8 @@ void TechnoStatus::VectorCancel()
 
 	if (!IsBuilding() && !IsDeadOrInvisible(pTechno))
 	{
+		// 退出空中索引：交还引擎前把单位从 AircraftTracker 摘干净
+		AircraftTrackerClass::Instance->Remove_Entry(pTechno);
 		pFoot->Locomotor->Unlock();
 		// 恢复原 Locomotor
 		if (dynamic_cast<JumpjetLocomotionClass*>(pFoot->Locomotor.get()))
@@ -134,10 +137,10 @@ void TechnoStatus::OnUpdate_Vector()
 			{
 				// Force 模式：跳过路径校验，直接 SetLocation（允许高空/穿墙等非地面位）
 				_vectorDesiredPos = nextPos;
-				pTechno->UpdatePlacement(PlacementType::Remove);
-				pTechno->OnBridge = onBridge;
+				// 空中索引：位移前按当前格摘除，位移后按新格登记（DamageArea 空中道 0x4893C3 靠它命中）
+				AircraftTrackerClass::Instance->Remove_Entry(pTechno);
 				pTechno->SetLocation(nextPos);
-				pTechno->UpdatePlacement(PlacementType::Put);
+				AircraftTrackerClass::Instance->Add_Entry(pTechno);
 				MapClass::Instance->RevealArea2(&nextPos, pTechno->LastSightRange, pTechno->Owner, false, false, false, true, 0);
 				MapClass::Instance->RevealArea2(&nextPos, pTechno->LastSightRange, pTechno->Owner, false, false, false, true, 1);
 			}
